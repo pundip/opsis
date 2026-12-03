@@ -24,6 +24,12 @@ export function formatDuration(seconds: number): string {
 }
 
 /** "5 minutes ago" style text for a past ISO timestamp. */
+/** Who wrote a version: a change by the assistant names the person it worked for. */
+export function authorOf(version: { authorType: string; authorName: string }): string {
+  if (version.authorType !== "agent" || version.authorName === "Assistant") return version.authorName;
+  return `Assistant for ${version.authorName}`;
+}
+
 export function timeAgo(iso: string, now: Date = new Date()): string {
   const seconds = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 1000));
   if (seconds < 10) return "just now";

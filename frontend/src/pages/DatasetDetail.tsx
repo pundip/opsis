@@ -1,9 +1,11 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { ColumnTypes, DataQualityCard, JobQuality } from "../components/DataQuality";
 import { DatasetAccessPanel } from "../components/DatasetAccessPanel";
 import { ScheduleCard } from "../components/ScheduleCard";
+import type { GridColumn } from "../components/table/DataGrid";
+import { TableView } from "../components/table/TableView";
 import type { AppConfig, Me } from "../lib/config";
 import {
   type Job,
@@ -11,13 +13,11 @@ import {
   useDataset,
   useDeleteDataset,
   useJobs,
-  usePreview,
   useRefreshDataset,
   useSnapshots,
 } from "../lib/data";
-import {
-  formatBytes, formatCell, formatDateTime, formatDuration, formatNumber, timeAgo,
-} from "../lib/format";
+import { formatBytes, formatDateTime, formatDuration, formatNumber, timeAgo } from "../lib/format";
+import { type QuickAction, type TransformStep, quickStep } from "../lib/transforms";
 import {
   Badge, Button, Card, Empty, ErrorNote, PageHeader, ROW, StatusBadge, TD, TH,
 } from "../components/ui";
@@ -60,7 +60,6 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
   const client = useQueryClient();
   const dataset = useDataset(id);
   const snapshotId = dataset.data?.snapshot?.id;
-  const preview = usePreview(id, snapshotId);
   const snapshots = useSnapshots(id, snapshotId);
   const jobs = useJobs(id);
   const refresh = useRefreshDataset();
@@ -85,7 +84,25 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
     );
   }
   const data = dataset.data;
+  // A transform has a page of its own.
+  if (data.kind === "transform") return <Navigate to={`/transforms/${id}`} replace />;
   const busy = isActive(data.lastJob);
+
+  /** A quick action starts a transform of this dataset: its rows, then the action. */
+  async function startTransform(action: QuickAction, columns: GridColumn[]) {
+    const source: TransformStep = { id: "source", name: "Source", sql: `SELECT *\nFROM ${data.name}` };
+    const made = await quickStep(columns, action, [source.id]);
+    navigate("/transforms/new", {
+      state: {
+        definition: {
+          name: `${data.name}_clean`.slice(0, 63),
+          label: `${data.label} (cleaned)`.slice(0, 200),
+          mode: "steps",
+          steps: [source, made],
+        },
+      },
+    });
+  }
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -174,67 +191,18 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
 
       <DataQualityCard report={data.snapshot?.report} />
 
-      <h2 className="mb-2 text-base font-semibold">Preview</h2>
+      <h2 className="mb-2 text-base font-semibold">Table view</h2>
       <Card className="mb-5">
         {!data.snapshot ? (
           <Empty>{busy ? "The first refresh is running." : "No data yet. Run a refresh."}</Empty>
-        ) : preview.isError ? (
-          <div className="p-4">
-            <ErrorNote error={preview.error} />
-          </div>
-        ) : preview.data ? (
-          <>
-            <div className="max-h-[28rem] overflow-auto">
-              <table className="w-full border-separate border-spacing-0 text-sm">
-                <thead>
-                  <tr>
-                    {preview.data.columns.map((column) => (
-                      <th
-                        key={column.name}
-                        scope="col"
-                        className="sticky top-0 border-b border-zinc-200 bg-zinc-50 px-3 py-2 text-left whitespace-nowrap dark:border-zinc-800 dark:bg-zinc-900"
-                      >
-                        <span className="font-medium">{column.name}</span>
-                        <span className="block text-xs font-normal text-zinc-500">
-                          {column.type}
-                        </span>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.data.rows.map((row, index) => (
-                    <tr key={index} className="odd:bg-zinc-50/60 dark:odd:bg-zinc-800/30">
-                      {row.map((cell, cellIndex) => {
-                        const type = preview.data.columns[cellIndex]?.type;
-                        const numeric = type === "integer" || type === "float" || type === "decimal";
-                        return (
-                          <td
-                            key={cellIndex}
-                            className={`max-w-xs truncate border-b border-zinc-100 px-3 py-1.5 whitespace-nowrap dark:border-zinc-800 ${numeric ? "text-right tabular-nums" : ""}`}
-                            title={cell === null ? undefined : formatCell(cell, type)}
-                          >
-                            {cell === null ? (
-                              <span className="text-zinc-400 italic">null</span>
-                            ) : (
-                              formatCell(cell, type)
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="border-t border-zinc-200 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
-              {preview.data.rowCount === null
-                ? `Showing ${formatNumber(preview.data.rows.length)} rows, ${preview.data.columns.length} columns. Row-level security applies to you: only rows you may see are shown.`
-                : `Showing ${formatNumber(preview.data.rows.length)} of ${formatNumber(preview.data.rowCount)} rows, ${preview.data.columns.length} columns.`}
-            </p>
-          </>
         ) : (
-          <Empty>Loading preview...</Empty>
+          <TableView
+            datasetId={id}
+            snapshotId={data.snapshot.id}
+            label={`Rows of ${data.name}`}
+            quickActionHint="Each starts a transform of this dataset with the step, which you can edit before you save it. The dataset itself does not change."
+            onQuickAction={startTransform}
+          />
         )}
       </Card>
 

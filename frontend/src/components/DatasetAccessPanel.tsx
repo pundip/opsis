@@ -7,7 +7,39 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useDatasetAccess, useDirectory, useSetDatasetAccess } from "../lib/access";
+import { useMe } from "../lib/config";
+import { useSetInheritance } from "../lib/transforms";
 import { Button, Card, ErrorNote } from "./ui";
+
+/** A transform reads restricted datasets: their lists decide who may use it too, unless
+ * an admin waives that (ADR-032 R6). */
+function Inherited({ datasetId, inherited, waived, waivedBy }: { datasetId: string; inherited: string[]; waived: boolean; waivedBy: string | null }) {
+  const me = useMe();
+  const waive = useSetInheritance(datasetId);
+  if (inherited.length === 0 && !waived) {
+    return <p className="mb-3 text-sm text-zinc-600 dark:text-zinc-400">It reads no restricted dataset, so only its own list below applies.</p>;
+  }
+  return (
+    <div role="note" className="mb-3 space-y-2 rounded-md border border-sky-300 bg-sky-50 p-3 text-sm dark:border-sky-900 dark:bg-sky-950/40">
+      <p>
+        It reads the restricted {inherited.length === 1 ? "dataset" : "datasets"} {inherited.join(", ")}.{" "}
+        {waived
+          ? `An admin${waivedBy ? ` (${waivedBy})` : ""} lets everyone who may use this transform use it, whatever ${inherited.length === 1 ? "that list says" : "those lists say"}.`
+          : `Only people on ${inherited.length === 1 ? "its list" : "each one's list"} (and admins) may use this transform.`}
+      </p>
+      {me.data?.role === "admin" && (
+        <label className="flex items-start gap-2">
+          <input type="checkbox" className="mt-1" checked={waived} disabled={waive.isPending} onChange={(e) => waive.mutate(e.target.checked)} />
+          <span>
+            Let everyone who may use this transform use it, whatever its inputs&apos; lists say
+            <span className="block text-xs text-zinc-500">For a transform that keeps nothing that should stay restricted, such as totals. It is recorded in the audit log.</span>
+          </span>
+        </label>
+      )}
+      <ErrorNote error={waive.error} />
+    </div>
+  );
+}
 
 export function DatasetAccessPanel({ datasetId }: { datasetId: string }) {
   const access = useDatasetAccess(datasetId, true);
@@ -33,6 +65,9 @@ export function DatasetAccessPanel({ datasetId }: { datasetId: string }) {
         Owner: {data.owner?.name ?? "nobody (deleted)"}. The owner and admins manage this.
         {data.restricted && data.restrictedBy && ` Restricted by ${data.restrictedBy}${data.restrictedByAdmin ? " (an admin)" : ""}.`}
       </p>
+      {data.inherited !== undefined && (
+        <Inherited datasetId={datasetId} inherited={data.inherited} waived={data.inheritanceWaived ?? false} waivedBy={data.inheritanceWaivedBy ?? null} />
+      )}
       <label className="mb-3 flex items-start gap-2 text-sm">
         <input
           type="checkbox"

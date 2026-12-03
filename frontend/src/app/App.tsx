@@ -11,12 +11,15 @@ import { Datasets } from "../pages/Datasets";
 import { Guide } from "../pages/Guide";
 import { Home } from "../pages/Home";
 import { Jobs } from "../pages/Jobs";
+import { Lineage } from "../pages/Lineage";
 import { ModelDetail } from "../pages/ModelDetail";
 import { ModelView } from "../pages/ModelView";
 import { Models } from "../pages/Models";
 import { Placeholder } from "../pages/Placeholder";
 import { Schedules } from "../pages/Schedules";
 import { Settings } from "../pages/Settings";
+import { SqlLab } from "../pages/SqlLab";
+import { TransformEditor } from "../pages/TransformEditor";
 import { Account, ForcedPasswordChange } from "../pages/Account";
 import { Audit } from "../pages/Audit";
 import { Login } from "../pages/Login";
@@ -90,6 +93,10 @@ export function App() {
         return <Jobs config={appConfig} />;
       case "/model":
         return <ModelView me={user} />;
+      case "/sql-lab":
+        return <SqlLab config={appConfig} />;
+      case "/lineage":
+        return <Lineage />;
       case "/dashboards":
         return <Dashboards me={user} />;
       case "/users":
@@ -128,7 +135,10 @@ export function App() {
           />
         ))}
         {allowed("/datasets") && (
-          <Route path="/datasets/:id" element={<DatasetDetail config={config.data} me={user} />} />
+          <>
+            <Route path="/datasets/:id" element={<DatasetDetail config={config.data} me={user} />} />
+            <Route path="/transforms/:id" element={<TransformEditor config={appConfig} me={user} />} />
+          </>
         )}
         {allowed("/dashboards") && (
           <>

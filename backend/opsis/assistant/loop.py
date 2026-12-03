@@ -50,10 +50,11 @@ T = TypeVar("T")
 
 # The MCP tools the assistant may use, in this order. Left out: creating,
 # publishing and sharing dashboards (the person does those with the editor's
-# buttons), tools that are no use from inside one dashboard, and changes to the
-# workspace model's relationships (people make those in the Model view: they change
-# every dashboard and where row-level security reaches). It reads the model, and can
-# suggest relationships for the user to add there.
+# buttons), tools that are no use from inside one dashboard, and saving changes to
+# the workspace model: those change every dashboard and where row-level security
+# reaches. It reads the model, may suggest relationships, and proposes model changes
+# (propose_model_change), which the person applies with one click or discards; nothing
+# changes until they apply one (agreed at the V2 review).
 TOOL_NAMES = (
     "list_datasets",
     "describe_dataset",
@@ -63,9 +64,9 @@ TOOL_NAMES = (
     "preview_dataset",
     "profile_column",
     "get_semantic_model",
-    "patch_semantic_model",
     "get_workspace_model",
     "suggest_relationships",
+    "propose_model_change",
     "list_dashboards",
     "get_dashboard",
     "validate_spec",
@@ -74,6 +75,13 @@ TOOL_NAMES = (
     "restore_version",
     "trigger_refresh",
     "get_job_status",
+    # Transforms and SQL (V3): read-only here. The assistant changes only the open
+    # dashboard, so it does not create or change transforms (MCP clients may).
+    "list_transforms",
+    "get_transform",
+    "preview_transform_step",
+    "run_sql",
+    "get_lineage",
 )
 # Tools that change a dashboard may only change the open one.
 ON_THIS_DASHBOARD = ("patch_dashboard", "restore_version")
@@ -103,7 +111,7 @@ ANNOUNCES = re.compile(
 
 
 def tools_for(settings: Any, principal: Any) -> list[tools.Tool]:
-    offered = {tool.name: tool for tool in tools.available(settings, principal)}
+    offered = {tool.name: tool for tool in tools.available(settings, principal, assistant=True)}
     return [offered[name] for name in TOOL_NAMES if name in offered]
 
 
@@ -538,6 +546,9 @@ class Request:
             step["writes"] = True
         if version is not None:
             step["version"] = version
+        if ok and call.name == "propose_model_change" and isinstance(result, dict):
+            # The panel shows the change with Apply and Discard.
+            step["proposal"] = {"id": result["proposal"], "summary": str(arguments["summary"])}
         await self._entry("step", step)
         return ToolResult(call.id, call.name, text, is_error=not ok)
 

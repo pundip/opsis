@@ -111,7 +111,12 @@ export interface Job {
     seconds?: number;
     /** A refresh's report: the whole of it on one job, only the count in lists. */
     dataQuality?: Partial<DataQuality>;
+    /** A transform's build: the version built, and why it failed. */
+    transformVersion?: number;
+    failure?: import("./transforms").BuildFailure;
   } | null;
+  /** The builds one change started share a chain: each runs after what it reads. */
+  chainId?: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -185,7 +190,10 @@ export interface Dataset {
   id: string;
   name: string;
   label: string;
-  connectionId: string;
+  /** A source dataset pulled from a connection, or a transform built in SQL from others. */
+  kind?: "source" | "transform";
+  transformVersion?: number | null;
+  connectionId: string | null;
   connectionName: string | null;
   connectorId: string | null;
   stream: string;

@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from opsis.auth.principal import Principal
-from opsis.db.models import Dataset, Snapshot, User, WorkspaceModelVersion
+from opsis.db.models import Dataset, SemanticModelVersion, Snapshot, User, WorkspaceModelVersion
 from opsis.errors import ApiError
 from opsis.semantic import model as semantic
 from opsis.semantic import workspace as ws
@@ -443,3 +443,50 @@ def restore(
         old["definition"],
         message=f"Restored version {number} of {dataset.name}",
     )
+
+
+# ---- the v1 history, read only (agreed at the V2 review) ---------------------------------
+
+
+def _v1_entry(row: SemanticModelVersion, author: str | None) -> dict[str, Any]:
+    return {
+        "version": row.version,
+        "authorType": row.author_type,
+        "authorName": author
+        or {"system": "System", "agent": "Assistant"}.get(row.author_type, "Deleted user"),
+        "message": row.message,
+        "createdAt": row.created_at.isoformat(),
+    }
+
+
+def v1_history(db: Session, dataset: Dataset) -> list[dict[str, Any]]:
+    """The table's model versions from before the workspace model (v1's
+    semantic_model_versions), newest first. Kept as they were at the migration and
+    only ever read: nothing restores from them."""
+    rows = db.execute(
+        select(SemanticModelVersion, User.display_name)
+        .outerjoin(User, User.id == SemanticModelVersion.author_id)
+        .where(SemanticModelVersion.dataset_id == dataset.id)
+        .order_by(SemanticModelVersion.version.desc())
+    ).all()
+    return [_v1_entry(row, author) for row, author in rows]
+
+
+def v1_version(db: Session, principal: Principal, dataset: Dataset, number: int) -> dict[str, Any]:
+    """One v1 version of the table, as the YAML it was saved as. Its joins to tables
+    the person may not use are left out, as the current model leaves them out."""
+    found = db.execute(
+        select(SemanticModelVersion, User.display_name)
+        .outerjoin(User, User.id == SemanticModelVersion.author_id)
+        .where(
+            SemanticModelVersion.dataset_id == dataset.id, SemanticModelVersion.version == number
+        )
+    ).first()
+    if found is None:
+        raise ApiError(404, "not_found", f"There is no v1 version {number} of {dataset.name!r}.")
+    row, author = found
+    definition = dict(row.definition)
+    if definition.get("joins"):
+        allowed = wm.visible_to(db, principal)
+        definition["joins"] = [j for j in definition["joins"] if j.get("to") in allowed]
+    return {**_v1_entry(row, author), "yaml": to_yaml(dataset.name, definition)}

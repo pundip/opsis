@@ -36,15 +36,29 @@ AfterCommit = Callable[[Session, Job, Settings], None]
 
 HANDLERS: dict[str, Handler] = {}
 AFTER_COMMIT: dict[str, AfterCommit] = {}
+# Runs after a failed job is recorded (a transform chain carrying on without it).
+AFTER_FAILURE: dict[str, AfterCommit] = {}
 
 
 def register_handlers() -> None:
     """Register every job type. Imported lazily to avoid import cycles."""
-    from opsis.services import backups, demo, maintenance, refresh, schedules, subscriptions
+    from opsis.services import (
+        backups,
+        demo,
+        maintenance,
+        refresh,
+        schedules,
+        subscriptions,
+        transforms,
+    )
     from opsis.services.datasets import REFRESH_JOB
 
     HANDLERS.setdefault(REFRESH_JOB, refresh.run_refresh)
-    AFTER_COMMIT.setdefault(REFRESH_JOB, refresh.prune_snapshots)
+    AFTER_COMMIT.setdefault(REFRESH_JOB, transforms.after_refresh)
+    AFTER_FAILURE.setdefault(REFRESH_JOB, transforms.after_failure)
+    HANDLERS.setdefault(transforms.BUILD_JOB, transforms.run_build_job)
+    AFTER_COMMIT.setdefault(transforms.BUILD_JOB, transforms.after_build)
+    AFTER_FAILURE.setdefault(transforms.BUILD_JOB, transforms.after_failure)
     HANDLERS.setdefault(schedules.BACKUP_JOB, backups.run_backup)
     HANDLERS.setdefault(schedules.CLEANUP_JOB, maintenance.run_cleanup)
     HANDLERS.setdefault(schedules.SNAPSHOT_JOB, subscriptions.run_snapshot)
@@ -65,12 +79,14 @@ def run_one(db: Session, worker_id: str, settings: Settings) -> bool:
         queue.finish(db, job, result=result)  # one commit: handler writes + job status
     except JobError as exc:
         db.rollback()
-        queue.finish(db, job, error=str(exc))
+        queue.finish(db, job, error=str(exc), result=exc.result)
+        _after_failure(db, job, settings)
         return True
     except Exception as exc:  # a failing job must never stop the runner
         db.rollback()
         log.exception("Job %s (%s) failed", job.id, job.type)
         queue.finish(db, job, error=f"Unexpected error ({type(exc).__name__}): {exc}")
+        _after_failure(db, job, settings)
         return True
     after = AFTER_COMMIT.get(job.type)
     if after is not None:
@@ -80,6 +96,17 @@ def run_one(db: Session, worker_id: str, settings: Settings) -> bool:
             db.rollback()
             log.exception("Cleanup after job %s (%s) failed", job.id, job.type)
     return True
+
+
+def _after_failure(db: Session, job: Job, settings: Settings) -> None:
+    after = AFTER_FAILURE.get(job.type)
+    if after is None:
+        return
+    try:
+        after(db, job, settings)
+    except Exception:
+        db.rollback()
+        log.exception("Follow-up after failed job %s (%s) failed", job.id, job.type)
 
 
 def _tick(session_factory: sessionmaker[Session], settings: Settings) -> None:

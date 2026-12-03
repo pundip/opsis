@@ -89,6 +89,11 @@ class Join:
 class RlsRule:
     filter: str
     roles: tuple[str, ...]
+    # On a transform's table (ADR-032 R4): the input whose rules this rule takes the
+    # place of where they cannot be carried over, and the hash of that input's rules
+    # when someone allowed confirmed it. It counts only while the hash still matches.
+    replaces: str | None = None
+    rules_hash: str | None = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +110,18 @@ class Model:
     hidden: bool = False
     description: str | None = None
     date_column: str | None = None  # set when this is the date table
+
+
+def _rls_rule(rule: Mapping[str, Any]) -> RlsRule:
+    replaces = rule.get("replaces")
+    return RlsRule(
+        filter=rule["filter"],
+        roles=tuple(rule.get("applies_to_roles") or DEFAULT_RLS_ROLES),
+        replaces=str(replaces["table"]) if isinstance(replaces, Mapping) else None,
+        rules_hash=str(replaces.get("rulesHash") or "") or None
+        if isinstance(replaces, Mapping)
+        else None,
+    )
 
 
 def humanize(name: str) -> str:
@@ -165,10 +182,7 @@ def parse_model(dataset: str, definition: Mapping[str, Any]) -> Model:
             )
             for j in definition.get("joins") or []
         ),
-        rls=tuple(
-            RlsRule(filter=r["filter"], roles=tuple(r.get("applies_to_roles") or DEFAULT_RLS_ROLES))
-            for r in definition.get("rls") or []
-        ),
+        rls=tuple(_rls_rule(r) for r in definition.get("rls") or []),
         hidden=bool(definition.get("hidden", False)),
         description=definition.get("description"),
         date_column=date_table.get("column") if isinstance(date_table, Mapping) else None,

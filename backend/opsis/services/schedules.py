@@ -149,6 +149,13 @@ def refresh_schedule(db: Session, settings: Settings, dataset: Dataset) -> dict[
 def set_refresh(
     db: Session, settings: Settings, actor: Principal, dataset: Dataset, cron: str | None
 ) -> dict[str, Any] | None:
+    if dataset.kind == "transform":
+        raise ApiError(
+            409,
+            "transform_schedule",
+            "A transform is built again whenever a dataset it reads is refreshed, so it has "
+            "no schedule of its own. Schedule the refreshes of the datasets it reads.",
+        )
     checked = check_cron(cron) if cron is not None else None
     row = put_schedule(
         db,

@@ -9,8 +9,12 @@
 // decide the next step. Asked to "build" a dashboard, it describes the dataset,
 // lists the visuals, patches the dashboard with a KPI card and a bar chart, and
 // says so, naming the last four characters of the key it was called with (or
-// "no key" for Ollama), so a test can see whose key answered. Anything else gets
-// a one-line answer. A key with "bad" in it is refused, as a provider would.
+// "no key" for Ollama), so a test can see whose key answered. Asked to "propose a
+// measure" for a dataset, it proposes a row count measure (propose_model_change),
+// which the person applies or discards. Asked for SQL by SQL Lab or the transform
+// editor, it tries a draft and proposes it, or explains the SQL it was given (V3).
+// Anything else gets a one-line answer. A key
+// with "bad" in it is refused, as a provider would.
 //
 // A request that is not streamed is the Account page's "Send a test message": one
 // short request, answered "OK" with its usage. A key with "broke" in it is accepted
@@ -118,11 +122,50 @@ function conversation(body, anthropic) {
   return { request, results };
 }
 
+/** "Propose a measure for <dataset>": a row count measure, proposed and not saved. */
+function propose(ask, datasets, results) {
+  const dataset = datasets.find((d) => ask.includes(d)) ?? datasets[0];
+  if (!dataset) return { parts: [["text", "There is no dataset to propose a measure for."]] };
+  if (results.length === 0) {
+    const ops = [{ op: "add", path: `/tables/${dataset}/measures/proposed_rows`, value: { agg: "count", label: "Rows (proposed)" } }];
+    return {
+      parts: [
+        ["text", `I'll propose a row count measure for ${dataset}.`],
+        ["call", "propose_model_change", { summary: `Add a row count measure to ${dataset}`, ops }],
+      ],
+    };
+  }
+  const proposed = results[0]?.saved === false && results[0]?.proposal;
+  return { parts: [["text", proposed ? "I proposed a row count measure: apply it to save it." : `It was not proposed: ${JSON.stringify(results[0]).slice(0, 500)}`]] };
+}
+
+/** The SQL helper of SQL Lab and the transform editor (V3): asked to explain, it
+ * explains; otherwise it tries a draft (in a step, the amount with GST when asked for
+ * GST, else prev as it is; in SQL Lab, a count of the first table listed), then
+ * proposes it if it ran. */
+function sqlHelper(request, results) {
+  if (/^Explain this SQL:/m.test(request)) return { parts: [["text", "It counts the rows of each group (the fake model's explanation)."]] };
+  const tables = [...request.matchAll(/^- (\S+) \((?:source|transform)\):/gm)].map((m) => m[1]);
+  const inStep = /^`prev`/m.test(request);
+  const ask = (/^The request: (.*)$/m.exec(request)?.[1] ?? "").toLowerCase();
+  const sql = inStep
+    ? /gst/.test(ask)
+      ? "SELECT *, amount * 1.1 AS amount_with_gst\nFROM prev"
+      : "SELECT *\nFROM prev"
+    : `SELECT COUNT(*) AS n\nFROM ${tables[0] ?? "missing"}`;
+  if (results.length === 0) return { parts: [["text", "I'll try a draft."], ["call", "try_sql", { sql }]] };
+  if (results[0]?.error) return { parts: [["text", `The draft did not run: ${results[0].error.message ?? ""}`]] };
+  const explanation = inStep ? "Adds the amount with 10% GST, keeping every column." : "Counts the rows.";
+  return { parts: [["call", "propose_sql", { sql, explanation }]] };
+}
+
 function decide({ request, results }, key) {
+  if (/^Where: (SQL Lab|the transform editor)/m.test(request)) return sqlHelper(request, results);
   const ask = request.split("</context>").pop().trim();
   const found = /id ([0-9a-f-]{36}), version (\d+)/.exec(request);
   const listed = request.split("Datasets you may use:")[1] ?? "";
   const datasets = [...listed.matchAll(/^- (\S+) \(/gm)].map((m) => m[1]);
+  if (/propose a measure/i.test(ask)) return propose(ask, datasets, results);
   if (!/build/i.test(ask)) return { parts: [["text", "I can build dashboards: ask me to build one."]] };
   const dataset = datasets.find((d) => ask.includes(d)) ?? datasets[0];
   if (!found || !dataset) return { parts: [["text", "There is no dataset to build from."]] };

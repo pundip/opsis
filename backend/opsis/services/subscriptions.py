@@ -146,6 +146,7 @@ def _runtime(settings: Settings) -> QueryRuntime:
                 memory_limit_mb=settings.query_memory_limit_mb,
                 threads=settings.query_threads,
                 temp_dir=settings.data_dir / "tmp" / "duckdb",
+                data_root=settings.data_dir,
             ),
             cache=ResultCache(settings.query_cache_entries),
             max_concurrent=1,

@@ -21,6 +21,7 @@ import {
   useStopAssistant,
 } from "../../lib/assistant";
 import type { Item } from "../../lib/dashboard";
+import { type PatchOp, useDecideProposal, useModelProposal } from "../../lib/workspaceModel";
 import { Button, ErrorNote } from "../ui";
 
 interface Props {
@@ -165,6 +166,84 @@ function StepRow({ step, onUndo, undoing }: { step: Step; onUndo: (v: number) =>
   );
 }
 
+const VERB = { add: "Add", replace: "Change", remove: "Remove" } as const;
+
+function OpLine({ op }: { op: PatchOp }) {
+  const path = op.path.split("/").slice(1).map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"));
+  const value = op.value === undefined ? null : JSON.stringify(op.value);
+  return (
+    <li className="break-all">
+      <span className="font-medium">{VERB[op.op]}</span> <code className="font-mono">{path.join(" / ")}</code>
+      {value !== null && <code className="mt-0.5 block font-mono text-zinc-600 dark:text-zinc-400">{value.length > 400 ? `${value.slice(0, 400)}...` : value}</code>}
+    </li>
+  );
+}
+
+/** A model change the assistant proposed: what it changes, with Apply and Discard.
+ * Nothing changes until the person clicks Apply. */
+function ProposalCard({ id, summary }: { id: string; summary: string }) {
+  const proposal = useModelProposal(id);
+  const decide = useDecideProposal(id);
+  const data = proposal.data;
+  const where = data ? [...data.changes.tables.map((t) => `table ${t}`), ...data.changes.relationships.map((r) => `relationship ${r}`)] : [];
+  return (
+    <section aria-label="Proposed model change" data-proposal={id} className="space-y-2 rounded-md border border-sky-300 bg-sky-50 p-2 text-sm dark:border-sky-900 dark:bg-sky-950/40">
+      <div>
+        <p className="text-xs font-medium tracking-wide text-sky-800 uppercase dark:text-sky-300">Proposed model change</p>
+        <p>{data?.summary ?? summary}</p>
+      </div>
+      {proposal.isPending && <p className="text-xs text-zinc-500">Loading the change...</p>}
+      {proposal.error && <ErrorNote error={proposal.error} />}
+      {data && (
+        <>
+          {where.length > 0 && <p className="text-xs text-zinc-600 dark:text-zinc-400">Changes {where.join(", ")}.</p>}
+          <ul aria-label="What it changes" className="max-h-48 space-y-1 overflow-auto rounded bg-white p-2 text-xs dark:bg-zinc-950">
+            {data.changes.ops.map((op, index) => (
+              <OpLine key={index} op={op} />
+            ))}
+          </ul>
+          {data.problems.length > 0 && (
+            <ul aria-label="Problems" className="list-disc pl-5 text-xs text-red-700 dark:text-red-400">
+              {data.problems.map((problem, index) => (
+                <li key={index}>{problem.message}</li>
+              ))}
+            </ul>
+          )}
+          {data.warnings.length > 0 && (
+            <ul aria-label="Warnings" className="list-disc pl-5 text-xs text-amber-800 dark:text-amber-300">
+              {data.warnings.map((warning, index) => (
+                <li key={index}>{warning.message}</li>
+              ))}
+            </ul>
+          )}
+          {data.status === "pending" ? (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {!data.canApply && <p className="mr-auto text-xs text-zinc-600 dark:text-zinc-400">It cannot be applied as it is.</p>}
+              <Button onClick={() => decide.mutate("discard")} disabled={decide.isPending}>
+                Discard
+              </Button>
+              {data.canApply && (
+                <Button variant="primary" onClick={() => decide.mutate("apply")} busy={decide.isPending && decide.variables === "apply"} disabled={decide.isPending}>
+                  Apply
+                </Button>
+              )}
+            </div>
+          ) : (
+            <p role="status" className="text-xs text-zinc-600 dark:text-zinc-400">
+              {data.status === "applied"
+                ? data.appliedVersion != null
+                  ? `Applied as model version ${data.appliedVersion}.`
+                  : "Applied: the model was already like that."
+                : "Discarded: nothing was changed."}
+            </p>
+          )}
+        </>
+      )}
+      {decide.error && <ErrorNote error={decide.error} />}
+    </section>
+  );
+}
+
 const NOTICE = {
   info: "border-sky-300 bg-sky-50 dark:border-sky-900 dark:bg-sky-950/40",
   warning: "border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40",
@@ -206,7 +285,12 @@ function EntryRow({ entry, items, onUndo, undoing }: { entry: Entry; items: Item
     case "update":
       return <p className="text-xs text-zinc-500 italic whitespace-pre-wrap">{entry.data.text}</p>;
     case "step":
-      return <StepRow step={entry.data} onUndo={onUndo} undoing={undoing} />;
+      return (
+        <>
+          <StepRow step={entry.data} onUndo={onUndo} undoing={undoing} />
+          {entry.data.proposal && <ProposalCard id={entry.data.proposal.id} summary={entry.data.proposal.summary} />}
+        </>
+      );
     case "notice":
       return (
         <p role={entry.data.level === "error" ? "alert" : "note"} className={`rounded-md border px-3 py-2 text-sm ${NOTICE[entry.data.level]}`}>

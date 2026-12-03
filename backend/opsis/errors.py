@@ -6,7 +6,13 @@ from typing import Any
 
 
 class JobError(Exception):
-    """A job failure whose message is safe and useful to show to the user as is."""
+    """A job failure whose message is safe and useful to show to the user as is.
+    `result`, if given, is stored as the failed job's result (details such as the step
+    that failed), which the API may show to fewer people than the message."""
+
+    def __init__(self, message: str, result: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.result = result
 
 
 class ApiError(Exception):

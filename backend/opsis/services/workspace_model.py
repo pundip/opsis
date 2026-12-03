@@ -37,7 +37,7 @@ from opsis.errors import ApiError
 from opsis.query.engine import TableRef
 from opsis.semantic import model as semantic
 from opsis.semantic import workspace as ws
-from opsis.semantic.security import Source
+from opsis.semantic.security import Inheritance, Security, Source
 from opsis.semantic.workspace import TableData, Workspace
 from opsis.services import access, audit, model_yaml
 from opsis.settings import Settings
@@ -143,6 +143,21 @@ def current(db: Session) -> State:
     return _state(_record(db), _rows(db))
 
 
+# A transform's table whose build did not record its inputs reads an input no one has:
+# its rows are hidden from everyone a rule could apply to (R3 fails closed).
+UNKNOWN_INPUT = "__opsis_unknown__"
+
+
+def inheritance_of(snapshot: Snapshot) -> Inheritance:
+    """How a transform's table inherits its inputs' rules, from its build's record."""
+    provenance = snapshot.provenance if isinstance(snapshot.provenance, dict) else {}
+    inputs = provenance.get("inputs")
+    analysis = provenance.get("analysis")
+    if not isinstance(inputs, dict) or not isinstance(analysis, dict):
+        return Inheritance((UNKNOWN_INPUT,), {"error": "its build did not record its inputs"})
+    return Inheritance(tuple(str(name) for name in inputs), analysis)
+
+
 def workspace_of(
     settings: Settings, state: State, document: Mapping[str, Any] | None = None
 ) -> Workspace:
@@ -161,6 +176,7 @@ def workspace_of(
             table=TableRef(name, str(dataset.id), str(snapshot.id), str(path)),
             timezones={c["name"]: c["tz"] for c in snapshot.columns if c.get("tz")},
             restricted=dataset.restricted,
+            transform=inheritance_of(snapshot) if dataset.kind == "transform" else None,
         )
     relationships = tuple(
         rel
@@ -245,6 +261,7 @@ def _tables_info(state: State, document: Mapping[str, Any]) -> list[dict[str, An
             {
                 "name": name,
                 "datasetId": str(dataset.id),
+                "kind": dataset.kind,
                 "label": entry.get("label") or dataset.label,
                 "hasData": True,
                 "restricted": dataset.restricted,
@@ -255,6 +272,29 @@ def _tables_info(state: State, document: Mapping[str, Any]) -> list[dict[str, An
             }
         )
     return info
+
+
+def inheritance_notes(security: Security, table: str, allowed: Visible) -> list[dict[str, Any]]:
+    """What the Model view says about a transform's table (R3, R4): each rule of its
+    inputs, carried onto which columns or why not, and the replacements that count or
+    went stale. Rules of tables the person may not use are left out, and a rule that
+    reaches an input from such a table is not named."""
+    try:
+        found = security.inheritance(table)
+    except ApiError:
+        return []
+    notes = []
+    for entry in found:
+        if entry["input"] not in allowed:
+            continue
+        if entry.get("via") not in allowed:
+            entry = {
+                **entry,
+                "rule": f"a rule that reaches {entry['input']} from a table you may not use",
+                "via": None,
+            }
+        notes.append(entry)
+    return notes
 
 
 def describe(
@@ -268,12 +308,18 @@ def describe(
     allowed = visible_to(db, principal)
     document = ws.visible_part(state.effective, allowed)
     found = problems_of(settings, state.stored, state, allowed)
+    tables = _tables_info(state, document)
+    if any(t.get("kind") == "transform" for t in tables):
+        security = workspace_of(settings, state).security
+        for table in tables:
+            if table.get("kind") == "transform":
+                table["inheritance"] = inheritance_notes(security, table["name"], allowed)
     return {
         "version": state.version,
         "document": document,
         "yaml": to_yaml(document),
         "layout": visible_layout(state, allowed),
-        "tables": _tables_info(state, document),
+        "tables": tables,
         "problems": [p for p in found if not _hidden(p["path"], allowed, state.effective)],
         "warnings": [
             w
@@ -531,6 +577,7 @@ def save(
             db, settings, state, allowed, document=document, ops=ops, base_version=base_version
         )
         stored = ws.normalise(full, state.stored, state.datasets)
+        redeclared = _stamp(db, settings, actor, state, allowed, stored)
         changed = not _same(stored, state.stored)
         if changed:
             new, _ = check(settings, state, allowed, full)
@@ -564,8 +611,46 @@ def save(
             target_id="workspace",
             detail=_audit_detail(state.stored, stored, record.version),
         )
+        for detail in redeclared:
+            audit.record(
+                db,
+                action="model.rls_redeclared",
+                actor=actor,
+                actor_type=author_type,
+                target_type="workspace_model",
+                target_id=str(detail["table"]),
+                detail={**detail, "version": record.version},
+            )
     db.commit()
     return current(db)
+
+
+def _stamp(
+    db: Session,
+    settings: Settings,
+    actor: Principal,
+    state: State,
+    allowed: Visible,
+    stored: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Rules of transform tables that replace an input's (R4): who may write them, and
+    the input's rules hash they are confirmed against (`opsis.services.replacements`)."""
+    from opsis.services import replacements, transforms  # avoids an import cycle
+
+    if not replacements.replacements(stored):
+        return []
+    effective, _ = ws.effective(stored, state.datasets)
+    workspace = workspace_of(settings, state, effective)
+    graph = transforms.graph(db)
+    inputs_of: dict[str, set[str]] = {name: set(inputs) for name, inputs in graph.items()}
+    for name, source in workspace.sources.items():
+        if source.transform is not None:
+            inputs_of.setdefault(name, set()).update(source.transform.inputs)
+    kinds = {name: row[0].kind for name, row in state.rows.items()}
+    kinds.update({name: "transform" for name in graph})
+    return replacements.stamp(
+        db, actor, stored, state.stored, workspace.security, inputs_of, kinds, allowed
+    )
 
 
 def save_layout(db: Session, settings: Settings, actor: Principal, layout: Any) -> dict[str, Any]:

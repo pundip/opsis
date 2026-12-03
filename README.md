@@ -117,6 +117,23 @@ More that a model can say:
 - **Filters and security both ways:** `crossFilter: both` lets a filter on gifts reach donors, and `securityFilter: both` lets a rule on gifts limit donors too.
 - **Version history:** every save is a version of the whole model, with who and when.
 - **The model as files:** on the tables page, **Export all** downloads a zip of `models/<table>.yml` and `models/workspace-model.yml` (the relationships) for version control, and **Import** takes such a zip (or v1 `models/<dataset>.yml` files) back. Every file is checked first and nothing is saved unless all of them are valid.
+- **The assistant can propose model changes** (a measure, a relationship, a table's or field's label, description, format or hidden setting): the conversation shows what the change does, with **Apply** and **Discard**. Nothing changes until you apply it, and it is then saved as a version by the assistant. A table's page also has a read-only **v1 history** link: its versions from before the workspace model.
+
+### Preparing data
+
+**The Table view.** A dataset's page shows its rows a page at a time, read on the server. Sort by a column, filter each column (type `vic` for contains, `=VIC`, `!=VIC`, `^V` for starts with, `>100`, `<=2026-06-30`, `empty` or `not empty`) and search every column. Choose a column's name for its profile: its type, empty values, distinct values, lowest and highest, a distribution chart, its most common values and its data quality notes. You only ever see your own rows: row-level security and restrictions apply.
+
+**Transforms** are datasets made in SQL from other datasets and transforms. **New transform** on the Datasets page starts one. A transform is a list of steps, each a SELECT, where `prev` is the step before. Steps can be named, switched off and moved; **Preview** shows a step's first 100 rows and its row count. **One query** writes the whole transform as one SELECT instead.
+
+- **Quick actions** on a column (in the Table view, or in a step's preview) write a step for you as SQL you can edit: rename, change type, hide, remove columns, split, trim spaces, replace values, fill empty values. On a dataset's page, a quick action starts a new transform.
+- **Ask the agent** (with the assistant on): say what the step should do, or ask it to fix the error or explain the SQL. It tries its drafts on your own rows, then proposes SQL and says what it does; **Use this SQL** puts it in the step. Nothing is saved until you save.
+- **Save and build** keeps every save as a version (**Versions** compares and restores them) and builds the transform as a job. When a source refreshes or a transform is rebuilt, every transform that reads it is rebuilt after it, in order, as one chain on the **Jobs** page. A save that would make transforms read each other in a loop is refused.
+- **A failed build** names its step on the transform's page, with the step's SQL and DuckDB's message at its line and column.
+- **Security:** a transform's table carries the row-level security rules of what it reads wherever they can still be checked row by row (a column passed through, renamed or grouped by). Where a rule cannot be carried, the people it applies to see no rows of the transform until someone allowed to edit that input's rules writes a replacement on the **Model** page, which warns when it would show anyone more than their own rows of the inputs. A transform that reads restricted datasets may be used only by people who may use all of them. Builds read every row; previews and SQL Lab read only yours. SQL that people write is checked by four gates and runs with no access to files, the network or settings ([ADR-032](docs/DECISIONS.md)).
+
+**SQL Lab** (`FEATURE_SQL_LAB`: on locally, off on a server unless you turn it on; for editors and admins) runs read-only SQL over the datasets and transforms you may use, as you: your rows only, at most `SQL_LAB_MAX_ROWS` rows back. The editor suggests tables and columns, and Ctrl+Enter runs. **History** keeps your recent queries, **Ask the agent** writes, fixes or explains SQL, and **Save as transform** turns the query into a transform.
+
+**Lineage** draws what reads what: connections, datasets, transforms, model tables and dashboards. Choose a card to open it.
 
 ### Dashboards
 
@@ -160,11 +177,11 @@ Then ask, for example: "Build a dashboard of giving by fund and month from the g
 claude mcp add --transport http opsis https://your-domain/opsis/mcp --header "Authorization: Bearer <your token>"
 ```
 
-The tools: `list_datasets`, `describe_dataset`, `list_visuals`, `get_spec_schema`, `list_connections`, `get_semantic_model`, `preview_dataset`, `run_query`, `profile_column`, `validate_model`, `patch_semantic_model`, `list_dashboards`, `get_dashboard`, `validate_spec`, `create_dashboard`, `patch_dashboard`, `list_versions`, `restore_version`, `publish_dashboard`, `trigger_refresh`, `get_job_status`, and with sign-in `share_dashboard` and (with share links on) `create_share_link`.
+The tools: `list_datasets`, `describe_dataset`, `list_visuals`, `get_spec_schema`, `list_connections`, `get_semantic_model`, `preview_dataset`, `run_query`, `profile_column`, `validate_model`, `patch_semantic_model`, `get_workspace_model`, `patch_workspace_model`, `validate_workspace_model`, `suggest_relationships`, `list_dashboards`, `get_dashboard`, `validate_spec`, `create_dashboard`, `patch_dashboard`, `list_versions`, `restore_version`, `publish_dashboard`, `trigger_refresh`, `get_job_status`, `list_transforms`, `get_transform`, `create_transform`, `patch_transform`, `preview_transform_step`, `get_lineage`, with SQL Lab on `run_sql`, and with sign-in `share_dashboard` and (with share links on) `create_share_link`. Previews and SQL read only your own rows.
 
 ### The assistant in the editor
 
-The dashboard editor has an **Assistant** tab: ask it to build a dashboard, change a visual, or answer a question about the data. It uses the same tools as MCP, with your own access, and works on the dashboard you have open (the visual you have selected is what "this" means). Its reply streams in, each tool call is a step you can open to see what it sent and got back, and every change is saved as a new version with an **Undo** button. It cannot create, publish or share dashboards: you do that. Save your own changes first; Send waits for that.
+The dashboard editor has an **Assistant** tab: ask it to build a dashboard, change a visual, or answer a question about the data. It uses the same tools as MCP, with your own access, and works on the dashboard you have open (the visual you have selected is what "this" means). Its reply streams in, each tool call is a step you can open to see what it sent and got back, and every change is saved as a new version with an **Undo** button. It cannot create, publish or share dashboards: you do that. It can read transforms, preview their steps and (with SQL Lab on) run read-only SQL, all as you, but it does not create or change transforms, and changes to the model are only proposed for you to apply. Save your own changes first; Send waits for that.
 
 A picker at the top of the tab chooses what it runs on, from what you may use, and remembers your choice:
 
@@ -308,6 +325,9 @@ Everything is set in `.env`. The two templates document each value. After a chan
 | `QUERY_MAX_ROWS` | Most rows one query may return | `10000` | same |
 | `QUERY_MEMORY_LIMIT_MB` | Memory one query may use before spilling to disk | `1024` | same |
 | `QUERY_MAX_CONCURRENT` | Queries that run at once; others wait | `4` | same |
+| `FEATURE_SQL_LAB` | SQL Lab: read-only SQL for editors and admins | `true` | `false` |
+| `SQL_LAB_MAX_ROWS` | Most rows a SQL Lab query returns | `1000` | same |
+| `TRANSFORM_TIMEOUT_SECONDS`, `TRANSFORM_MEMORY_LIMIT_MB` | Limits of one transform build (a transform may set lower ones) | `600`, `2048` | same |
 | `ENCRYPTION_KEY` | Encrypts saved connection passwords, and sign-in cookies for Google and share links | empty (generated and kept in the data volume) | required |
 | `ADMIN_EMAIL`, `ADMIN_INITIAL_PASSWORD` | The first admin, created on the first start (sign-in modes) | not used | required, then ignored |
 | `SESSION_IDLE_HOURS`, `SESSION_MAX_DAYS` | A session ends after this long unused, and after this long anyway | `12`, `14` | same |

@@ -12,6 +12,7 @@ import {
   usePatchModel,
 } from "../../lib/workspaceModel";
 import { Button, Field, Input, Select } from "../ui";
+import { InheritedRules } from "./InheritedRules";
 import { ProblemList, SaveError, SidePanel, WarningList } from "./lists";
 
 const AGGREGATIONS: [NonNullable<MeasureEntry["agg"]>, string][] = [
@@ -269,8 +270,8 @@ function TableForm({
         {info?.datasetId && (
           <>
             {" "}
-            from the dataset{" "}
-            <Link to={`/datasets/${info.datasetId}`} className="text-brand underline">
+            from the {info.kind === "transform" ? "transform" : "dataset"}{" "}
+            <Link to={info.kind === "transform" ? `/transforms/${info.datasetId}` : `/datasets/${info.datasetId}`} className="text-brand underline">
               {info.label}
             </Link>
           </>
@@ -308,6 +309,8 @@ function TableForm({
           </Select>
         </Field>
       )}
+
+      {info?.kind === "transform" && <InheritedRules model={model} name={name} info={info} />}
 
       <section className="space-y-2">
         <h3 className="text-sm font-semibold">Fields</h3>

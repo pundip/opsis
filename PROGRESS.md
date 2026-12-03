@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-11-28 (v2: V2 reviewed; your stack migrated to V2 with no result changed; V3 in progress)
+Last updated: 2026-12-03 (v2: V3 done, for review; your stack was rebuilt with V3 outside the checks)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -11,11 +11,46 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V0 Plan | Done, reviewed |
 | V1 BYO agent | Done, reviewed; the review's follow-ups done |
 | V2 Workspace model and Model view | Done, reviewed (ADR-039 accepted); your stack migrated, no result changed |
-| V3 Data prep | In progress |
+| V3 Data prep | Done, for review (ADR-040 proposed) |
 | V4 Slicers | Not started |
 | V5 Visual SDK | Not started |
 | V6 Mobile | Not started |
 | V7 Export | Not started |
+
+## v2, V3: data prep (for review)
+
+V3 adds the Table view, transforms (datasets made in SQL, step by step), SQL Lab, lineage and the agent's help with SQL, with row-level security and restrictions carried through transforms (R3 to R6 of ADR-032). It began with the two follow-ups agreed at the V2 review. The choices made while building it are in ADR-040, proposed for this review. Your stack was rebuilt with V3 on 2026-12-03, outside the checks (see "Your stack and V3" below).
+
+### The V2 review's follow-ups
+
+- **The assistant proposes model changes** (`propose_model_change`, `services/model_proposals.py`): in the dashboard editor's Assistant tab it may propose a measure, a relationship, or a table's or field's label, description, format or hidden setting. Opsis checks the proposal as a save would and shows a card in the conversation with what it changes, **Apply** and **Discard**. Nothing changes until Apply, which saves a model version authored by the assistant, with "Proposed by the assistant:" and its summary as the note. A proposal that adds a problem or changes nothing is not kept, one overtaken by a later save can only be discarded, and only the person it was proposed to sees it. MCP clients do not get the tool: they save with `patch_workspace_model`, as before. A version by the assistant now reads "Assistant for <person>".
+- **The v1 history link** (V2-Q2) on each table's page (`/models/<table>`): the table's versions from before the workspace model, read only, with no restore.
+
+### What V3 built
+
+- **The Table view** (`services/table_view.py`, `components/table/`): on each dataset's page, a grid that reads its rows a page at a time from the server as it scrolls, sorts, filters each column (`vic`, `=VIC`, `^V`, `>100`, `<=2026-06-30`, `empty`, `not empty`, true or false) and searches every column. A column's profile (type, empty values, distinct values, lowest, highest, a distribution chart, the most common values, what the last refresh stored as empty) and its quick actions: rename, change type, hide, remove columns, split, trim spaces, replace values, fill empty values. Each quick action writes a transform step as SQL you can edit; on a dataset's page it starts a new transform. All of it reads only the person's rows.
+- **Transforms** (`opsis/transforms/`, `services/transforms.py`, migration 0015, `spec/transform.schema.json`): a dataset of another kind, made of ordered steps that read `prev`, or of one query. The editor (`/transforms/<id>`, and **New transform** on the Datasets page) names, switches off, moves and previews steps (the first 100 rows and the row count), in Monaco with suggestions of tables, columns and `prev`'s columns, and has tabs for the agent, the built rows (the Table view), versions (diff and restore), builds, lineage and who may use it. A save checks every step and refuses loops; a step that cannot bind is reported at its line and column before anything builds.
+- **Builds and chains:** a build is a job (`transform.build`) on the locked connection, within `TRANSFORM_TIMEOUT_SECONDS` and `TRANSFORM_MEMORY_LIMIT_MB`. A refresh or build that changes a dataset rebuilds every transform downstream, once each and in dependency order, as one chain that the Jobs page shows together. A failed build names its step and shows its SQL and DuckDB's message at the place in that step (the message only to people who may see every row it read).
+- **Security, R3 to R6** (`transforms/lineage.py`, `services/replacements.py`, `services/access.py`): a transform's table carries its inputs' rules wherever they can still be checked row by row (worked out per build, the rules read live). Where one cannot be carried, the people it applies to see no rows until a replacement is written. For a transform's table, the Model view lists "Rules from what it reads", why a rule does not carry, and a form for a replacement whose "Check who would see what" names anyone who would see more than their own rows of the inputs, before it is saved. Replacements are audited and go stale when the input's rules change ("Confirm it"). A transform that reads restricted datasets is restricted to the people on every list, unless an admin lifts that; sharing and publishing check a dashboard that reads a transform against its inputs. Builds read everything; previews and SQL Lab read only the person's rows. Every query, the app's own too, now runs on the locked DuckDB connection (gate 4).
+- **SQL Lab** (`/sql-lab`, `services/sql_lab.py`): read-only SQL for editors and admins, run as the person, up to 1,000 rows back, in Monaco with suggestions and Ctrl+Enter, with the person's history (Forget), Ask the agent, and Save as transform. `FEATURE_SQL_LAB` is on locally and off on a server unless set.
+- **Ask the agent** (`assistant/sql_helper.py`, `POST /api/assistant/sql`): in SQL Lab and in each transform step it writes, fixes or explains SQL. It tries its drafts on the person's own rows and shows what it tried, then proposes SQL with a preview; **Use this SQL** puts it in the editor. Nothing is saved without the person.
+- **Lineage** (`/lineage`, `/api/lineage`): connections, datasets, transforms, model tables and dashboards and what reads what, on a React Flow canvas with kinds to show or hide; a card opens its page.
+- **MCP:** `list_transforms`, `get_transform`, `create_transform`, `patch_transform`, `preview_transform_step`, `run_sql` (behind `FEATURE_SQL_LAB`) and `get_lineage`. The in-app assistant gets the ones that read, and creates or changes no transform.
+
+### How V3 was checked
+
+- **Backend:** 456 pytest tests pass (425 after V2). New: `tests/test_transforms.py` (17: a transform saved, built, read, versioned and restored; saves refused at the place they fail; a refresh rebuilding everything downstream once, in order, as one chain; a failed build's step, and who sees its details; every row of the R3 table in `V2_DESIGN.md` 3.2; self-joins and unions; a rule reaching an input through a relationship, and rules edited after a build; replacements checked, audited, warned about and going stale; restriction inheritance, the admin waiver, and sharing through a transform; previews and SQL Lab as the person; SQL Lab off on a server; the Table view; lineage; the MCP tools; the assistant reading transforms and saving none; and the brief's "done when": a transform joining `a_codes` with another table, cleaning a column and adding a calculated column, made by quick actions and the agent, rebuilt when its source refreshes), `tests/test_transform_gates.py` (9: every hostile query of `V2_DESIGN.md` 3.3 and 3.5, sent to each gate on its own; the messages; names and `prev`; the SQL transforms need; every quick action; typed values as literals) and `tests/test_model_proposals.py` (5: a proposal changes nothing until it is applied as the assistant's version; proposals that add problems or change nothing; one overtaken by a save; who sees it, and MCP cannot propose; the v1 history). `ruff check`, `ruff format --check` and `mypy --strict` pass.
+- **Frontend:** typecheck, lint and 77 unit tests (60 after V2; new for filters typed in a header, sorting and filtering rows already loaded, steps, SQL suggestions, chains of jobs, the agent's events, lineage, and authors), and the production build. The main chunk is 1,039 kB (311 kB gzipped; 962 and 289 kB after V2). The SQL editor shares the lazy Monaco chunks, and the Lineage canvas shares the Model view's lazy chunk (React Flow and dagre, 294 kB).
+- **Found while checking, and fixed:** the column profile's chart had pulled ECharts (562 kB) into the main chunk, and the Lineage page dagre: the main chunk was 1,650 kB until both were loaded lazily again. A step's preview could show the result of an earlier preview that came back after a newer one; now only the newest one asked for is shown.
+- **Smoke tests in all three places** (`npm run smoke`): at the root 15 passed (3 skipped), under `/opsis` 15 passed (3 skipped), in server mode 17 passed (1 skipped), two more in each than after V2. New: `e2e/tests/transforms.spec.ts` filters, sorts and profiles a codes dataset (typed with stray spaces) in the Table view; Trim spaces starts a transform, which is created and built; a step joins the gifts to `prev`, the agent adds a calculated column (the amount with GST), and the save builds version 2 (all 4 gifts, as only trimmed codes join); Versions shows both steps added; a second transform reads the first, and a refresh of the codes rebuilds both as one chain of 3 jobs on the Jobs page; Lineage shows them and opens one; SQL Lab runs a query, keeps it in History, has the agent explain it, and saves it as a transform. `assistant.spec.ts` gains the proposed model change (nothing saved until Apply, then a version by the assistant) and `model-warnings.spec.ts` the v1 history link. The fake model answers the SQL helper too, and SQL Lab is on in the server-mode test stack (`compose.servertest.yml`), so all three runs cover it.
+- **The tests did not touch your stack:** every Compose command they run names a test project of its own, and the guard refuses `opsis` (ADR-037). Your stack was rebuilt meanwhile by something else: see below.
+
+### Your stack and V3
+
+**Rebuilt with V3 on 2026-12-03 at 12:58 (Melbourne time), while the checks above ran, but not by them.** A `docker compose` build in your project `opsis` (the image is labelled with that project) made `opsis/app:dev` from this folder, with this V3 code, and recreated the api. As it started, the api ran migration 0015 (new tables and columns only, for transforms and their versions, job chains, SQL Lab history and the assistant's proposals; no data changed) and came up healthy, with no errors in its log. SQL Lab is on, as your stack runs in local mode.
+
+- **Not yet done on your stack:** `results-digest --compare /data/upgrade/results-digest-20261128-040111.json`, the check that no dashboard result changed. V3 should change none (every query reads the same files, now on the locked connection), but that has not been checked there.
+- **Going back to V2:** the V2 image is no longer on disk, and the rollback steps under V2 restore the backup from before V2. Going back to V2 itself would mean migrating the database down to 0014 with the V3 image (0015's downgrade removes only what V3 added, including any transforms, SQL Lab history and proposals made since), then building commit 729b6c9 and starting it. Those steps have not been tried.
 
 ## v2, V2: workspace model and Model view (reviewed)
 
@@ -153,7 +188,7 @@ The in-app guide (`docs/guide`) is not edited in v2 runs (brief v2, rule 7). Wha
 - **V0:** nothing (no behaviour changed).
 - **V1:** chapter 8 (the providers table: the workspace's Claude key only for people an admin allows, your own Anthropic and OpenAI keys, Ollama with `OLLAMA_ENABLED`; the picker and its "add a key" message; a revoke stopping a request at its next step); chapter 1 (the Account page's AI providers section and its usage table); chapter 7 (admins: the Users page's AI assistant tab, per person and per group, personal keys on or off, deactivating deletes keys); chapter 9 (settings: `ANTHROPIC_API_KEY` optional, `OLLAMA_ENABLED`, the upgrade note). After the review: chapter 1 (the Account page's "Send a test message", which costs a fraction of a cent and shows whether the key's account can pay, and which needs a default model for an OpenAI key); chapter 7 (personal keys switched off: kept, not used or tested, and their owners can still delete them).
 - **V2:** chapter 4 (one workspace model; the Model page: the canvas, dragging a field onto a field and the key check, the table panel with fields and the measures form, "Through relationship", the YAML tab with Check and Save, History and restore; starter tables; "Generate a date table"; the "Model tables" pages at `/models`; model files, `models/workspace-model.yml` beside `models/<table>.yml`); chapter 5 (relationships instead of joins: many to one or one to one, filter direction, security filter, active and inactive, a measure that names a relationship, left or inner, paths of any length and ties, Suggest relationships; the warnings are now per relationship, and the one about rules that do not carry over is gone); chapter 7 (row-level security through relationships: what a rule on a lookup hides in related tables, `securityFilter: both`, inactive relationships carry nothing, loops a rule could travel round are refused, a restricted table's rules still filter related tables, and asking for its fields gives 403); chapter 8 (MCP: `get_workspace_model`, `patch_workspace_model`, `validate_workspace_model`, `suggest_relationships`; the assistant's new tools); chapter 9 (the upgrade: back up, `results-digest` before, the migration, `--compare` after; the date table's daily refresh needs `FEATURE_SCHEDULED_REFRESH`; current limits). New screenshots of the Model page.
-- **V3:** chapter 3 (the Table view, transforms), a new chapter on data prep and SQL Lab, chapter 7 (inherited rules and restrictions), chapter 8 (MCP tools).
+- **V3:** chapter 3 (a dataset's page: the Table view, typing a column filter, the profile and quick actions; the Lineage page; chains on the Jobs page); a new chapter on data prep (transforms: steps and `prev`, One query, previews, quick actions, Ask the agent, Save and build, versions and restore, a failed build; SQL Lab: who may use it, `FEATURE_SQL_LAB`, history, Ask the agent, Save as transform); chapter 4 (the assistant's proposed model changes with Apply and Discard; the v1 history link; a transform's table in the Model view: "Rules from what it reads", replacements, "Check who would see what", "Confirm it"); chapter 7 (rules carried through transforms and when they are not, replacements and who may write them, restrictions carried to a transform and the admin waiver, sharing a dashboard that reads a transform; previews and SQL Lab read your own rows while builds read every row); chapter 8 (the MCP tools for transforms, SQL and lineage; the in-app assistant reads transforms and proposes model changes; Ask the agent); chapter 9 (`FEATURE_SQL_LAB`, `SQL_LAB_MAX_ROWS`, `TRANSFORM_TIMEOUT_SECONDS`, `TRANSFORM_MEMORY_LIMIT_MB`; migration 0015). New screenshots of the Table view, the transform editor, SQL Lab and Lineage.
 - **V4:** chapter 6 (pages, slicers, Edit interactions, links with slicer state).
 - **V5:** a new chapter on imported visuals and the playground; chapter 6 (the visual picker).
 - **V6:** chapter 6 (phone layout), chapter 1 (using Opsis on a phone).
@@ -543,9 +578,9 @@ Not verified:
 ## Backlog agreed at reviews
 
 - **M8:** bulk export and import of a `models/` folder; two-hop joins; the 10 million row check; drag-and-drop of fields into wells; email for invitations, resets and snapshots; a clean-up job for ended sessions and links. (All done.)
-- **Post-v1 (decided at M8):** SQL Lab, the admin-only read-only SQL page (`FEATURE_SQL_LAB` in the brief).
+- **Post-v1 (decided at M8):** SQL Lab, the admin-only read-only SQL page (`FEATURE_SQL_LAB` in the brief). (Done in V3, for editors and admins as the v2 brief says.)
 - **Later (decided at V2 step 1):** explicit path selection for a loop of relationships that a rule could travel round: the model's author says which path the security filter takes, instead of the loop being refused.
-- **Agreed at the V2 review, for the start of V3:** a read-only "v1 history" link on each table's page (`semantic_model_versions`, no restore); the assistant proposing model changes as a diff that you apply with one click, saved as a version by the assistant.
+- **Agreed at the V2 review, for the start of V3:** a read-only "v1 history" link on each table's page (`semantic_model_versions`, no restore); the assistant proposing model changes as a diff that you apply with one click, saved as a version by the assistant. (Both done in V3.)
 - **Later (decided at V1):** estimated cost per provider beside the tokens on the Account page (prices differ per model and change, so they need a table to keep up to date).
 - **Later (brief):** OAuth for the MCP server so it can be a claude.ai connector; TOTP second factor.
 
@@ -555,14 +590,17 @@ The V1 questions were answered at its review (see "Review outcomes so far").
 
 V2-Q1 was answered at the step 1 review, V2-Q2 and V2-Q3 at the V2 review (see "Review outcomes so far").
 
+- **V3-Q1. Should the assistant in the dashboard editor also propose transforms?** It now reads transforms, previews their steps and runs read-only SQL, but creates and changes none: it changes only the open dashboard (ADR-025), and model changes it only proposes. It could propose a new transform, or a change to one, the way it proposes model changes: a card showing the steps, with Apply and Discard, saved as a version by the assistant. MCP clients can already create and change transforms, and Ask the agent writes SQL in the editor for you to save.
+
 From v1, still open:
 
 - **Q1. Emailed dashboards carry numbers, not pictures of charts** (ADR-026): a KPI's value and its comparison, the first 10 rows of each other visual with a bar beside a chart's first measure, and a link to the dashboard. Pictures would need a headless browser in the image (a few hundred MB more, and a browser to keep patched), while tables show reliably in every mail client. Is that enough for v1? (V7's renderer service, if you approve it, could later add them.)
 
 ## Exact next step
 
-1. **V3 (data prep)**, starting with the two follow-ups from the V2 review. Your stack is on V2 (see "Your stack migrated to V2", with the rollback steps).
-2. **Still yours from M8**, unchanged: the three steps below.
+1. **The V3 review:** ADR-040 (proposed) and V3-Q1. Your stack is already on V3 (see "Your stack and V3"); at your go-ahead, run `results-digest --compare` on it.
+2. **Then V4 (pages, slicers and Edit interactions).**
+3. **Still yours from M8**, unchanged: the three steps below.
 
 Your part of M8, then the M8 review:
 

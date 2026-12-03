@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Literal
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, Request
@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from opsis.api.deps import get_settings, require
 from opsis.api.sse import sse_response
-from opsis.assistant import choices, loop
+from opsis.assistant import choices, loop, sql_helper
 from opsis.assistant.providers import Provider
 from opsis.assistant.runs import Runs
 from opsis.auth.principal import Permission, Principal
@@ -274,6 +274,8 @@ async def send_message(
         principal,
         author_type="agent",
         client=f"the assistant ({provider.name}, {provider.model})",
+        surface="assistant",
+        conversation_id=conversation_id,
     )
     work = loop.Request(
         run=run,
@@ -304,5 +306,66 @@ async def send_message(
                     return
         finally:
             run.unlisten(queue)
+
+    return sse_response(events(), settings.sse_keepalive_seconds)
+
+
+# ---- Ask the agent about SQL (SQL Lab and the transform editor, V3) -------------------
+
+
+class SqlAskIn(BaseModel):
+    where: Literal["sql_lab", "transform"]
+    request: str = Field(min_length=1, max_length=4000)
+    sql: str | None = Field(default=None, max_length=20000)
+    error: dict[str, Any] | None = None  # the error to fix: {message, line, column}
+    explain: bool = False
+    definition: dict[str, Any] | None = None  # the transform draft (where = transform)
+    stepId: str | None = Field(default=None, max_length=40)
+
+
+@router.post("/assistant/sql")
+async def ask_about_sql(
+    body: SqlAskIn,
+    request: Request,
+    principal: Principal = Depends(person),
+    settings: Settings = Depends(get_settings),
+) -> StreamingResponse:
+    """Write, fix or explain SQL. Streams `step` for each draft the agent runs (as the
+    person), then `done` with its proposal and a preview. Nothing is saved."""
+    if not principal.can(Permission.DATASETS_EDIT):
+        raise ApiError(403, "forbidden", f"Your role ({principal.role}) does not allow this.")
+    if body.where == "sql_lab" and not settings.sql_lab_on:
+        raise ApiError(404, "not_found", "Not found.")
+    if body.where == "transform" and not isinstance(body.definition, dict):
+        raise ApiError(
+            422,
+            "invalid_request",
+            "Send the transform's draft `definition` and the `stepId` being written.",
+        )
+    session_factory = request.app.state.session_factory
+
+    def prepare() -> choices.Resolved:
+        with session_factory() as db:
+            return choices.resolve(db, settings, principal)
+
+    resolved = await anyio.to_thread.run_sync(prepare)
+    provider = choices.build(settings, resolved, request.app.state.assistant_transport)
+    ctx = tools.ToolContext(
+        settings,
+        session_factory,
+        request.app.state.query_runtime,
+        principal,
+        author_type="agent",
+        client=f"the SQL helper ({provider.name}, {provider.model})",
+        surface="assistant",
+    )
+    helper = sql_helper.Helper(ctx, provider, resolved.option, body.model_dump())
+
+    async def events() -> AsyncIterator[tuple[str, Any]]:
+        try:
+            async for event in helper.run():
+                yield event
+        finally:
+            await provider.aclose()  # the key leaves memory with the client
 
     return sse_response(events(), settings.sse_keepalive_seconds)

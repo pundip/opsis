@@ -27,8 +27,10 @@ def enqueue(
     run_after: datetime | None = None,
     priority: int = 0,
     created_by: uuid.UUID | None = None,
+    chain_id: uuid.UUID | None = None,
 ) -> Job:
-    """Add a job. If an active job has the same dedupe_key, return that one instead."""
+    """Add a job. If an active job has the same dedupe_key, return that one instead.
+    `chain_id` groups the jobs one change upstream started (a refresh, then builds)."""
     if dedupe_key is not None:
         existing = db.scalars(
             select(Job).where(Job.dedupe_key == dedupe_key, Job.status.in_(ACTIVE))
@@ -42,6 +44,7 @@ def enqueue(
         priority=priority,
         created_by=created_by,
         run_after=run_after or datetime.now(UTC),
+        chain_id=chain_id,
     )
     db.add(job)
     db.commit()

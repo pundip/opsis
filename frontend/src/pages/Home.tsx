@@ -7,6 +7,7 @@ const FEATURE_LABELS: Record<keyof Features, string> = {
   publicShareLinks: "Public share links",
   backups: "Nightly backups",
   email: "Email",
+  sqlLab: "SQL Lab",
 };
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {

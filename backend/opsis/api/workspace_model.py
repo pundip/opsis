@@ -4,6 +4,7 @@ layout. Everyone reads and changes only the part they may use."""
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -14,7 +15,13 @@ from sqlalchemy.orm import Session
 from opsis.api.deps import get_db, get_settings, require
 from opsis.auth.principal import Permission, Principal
 from opsis.errors import ApiError
-from opsis.services import date_table, model_suggestions, model_warnings
+from opsis.services import (
+    date_table,
+    model_proposals,
+    model_suggestions,
+    model_warnings,
+    replacements,
+)
 from opsis.services import workspace_model as wm
 from opsis.settings import Settings
 
@@ -66,6 +73,14 @@ class PairIn(BaseModel):
 
 class SuggestIn(BaseModel):
     tables: list[str] | None = None  # only relationships that touch these
+
+
+class ReplacementIn(BaseModel):
+    """A rule of a transform's table that replaces an input's (R4), to check before
+    saving: `{"filter": ..., "roles": [...], "replaces": {"table": input}}`."""
+
+    table: str
+    rule: dict[str, Any]
 
 
 class DateTableIn(BaseModel):
@@ -266,3 +281,53 @@ def restore_version(
 ) -> dict[str, Any]:
     wm.restore(db, settings, actor, version)
     return _described(db, settings, request, actor)
+
+
+@router.post("/replacement-check")
+def replacement_check(
+    body: ReplacementIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    actor: Principal = Depends(write),
+) -> dict[str, Any]:
+    """Whether a replacement would show anyone more of a transform's rows than they
+    could see of its inputs themselves (the Model view warns before saving)."""
+    return replacements.wider_access(
+        db, settings, request.app.state.query_runtime, actor, body.table, body.rule
+    )
+
+
+# ---- changes the assistant proposed (agreed at the V2 review) -------------------------
+
+
+@router.get("/proposals/{proposal_id}")
+def get_proposal(
+    proposal_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    principal: Principal = Depends(read),
+) -> dict[str, Any]:
+    """A change the assistant proposed to you, and what it would change now."""
+    return model_proposals.describe(db, settings, principal, proposal_id)
+
+
+@router.post("/proposals/{proposal_id}/apply")
+def apply_proposal(
+    proposal_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    actor: Principal = Depends(write),
+) -> dict[str, Any]:
+    """Save the proposed change as a model version authored by the assistant."""
+    return model_proposals.apply(db, settings, actor, proposal_id)
+
+
+@router.post("/proposals/{proposal_id}/discard")
+def discard_proposal(
+    proposal_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    principal: Principal = Depends(read),
+) -> dict[str, Any]:
+    return model_proposals.discard(db, settings, principal, proposal_id)

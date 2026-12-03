@@ -1,7 +1,7 @@
 // The model's versions: who saved each and why, what changed from the one before,
 // and restoring one (which saves it as a new version).
 import { useState } from "react";
-import { timeAgo } from "../../lib/format";
+import { authorOf, timeAgo } from "../../lib/format";
 import { type VersionEntry, useModelDiff, useModelVersions, useRestoreVersion } from "../../lib/workspaceModel";
 import { Badge, Button, Card, ErrorNote } from "../ui";
 import { SaveError } from "./lists";
@@ -45,7 +45,7 @@ export function ModelHistory() {
               <span className="font-medium">Version {version.version}</span>
               {version.current && <Badge tone="good">Current</Badge>}
               <span className="text-zinc-600 dark:text-zinc-400">
-                {version.authorName}, {timeAgo(version.createdAt)}
+                {authorOf(version)}, {timeAgo(version.createdAt)}
                 {version.message && `: ${version.message}`}
               </span>
               <span className="ml-auto flex gap-1">

@@ -1,6 +1,6 @@
 # Draft schemas for v2
 
-Written in milestone V0 of `BUILD_BRIEF_V2.md`. These are proposals, not contracts yet: the running app does not read this folder (it loads `spec/*.schema.json` only, without subfolders). Each file moves up into `spec/`, replacing the v1 file of the same name, in the milestone that builds it, together with its code and migration. `workspace-model.schema.json` and `semantic-query.schema.json` moved up in V2: they are now `spec/workspace-model.schema.json` and `spec/semantic-query.schema.json`, and the app reads them. Their rows below say what they changed. Designs: `docs/V2_DESIGN.md`. Decisions: ADR-030 to ADR-035 in `docs/DECISIONS.md`.
+Written in milestone V0 of `BUILD_BRIEF_V2.md`. These are proposals, not contracts yet: the running app does not read this folder (it loads `spec/*.schema.json` only, without subfolders). Each file moves up into `spec/`, replacing the v1 file of the same name, in the milestone that builds it, together with its code and migration. `workspace-model.schema.json` and `semantic-query.schema.json` moved up in V2: they are now `spec/workspace-model.schema.json` and `spec/semantic-query.schema.json`, and the app reads them. `transform.schema.json` moved up in V3 (`spec/transform.schema.json`). Their rows below say what they changed. Designs: `docs/V2_DESIGN.md`. Decisions: ADR-030 to ADR-035 in `docs/DECISIONS.md`.
 
 `backend/tests/test_spec_drafts.py` checks that every draft (and the two promoted ones) is a valid JSON Schema (2020-12), that every example validates, that v1 documents from the demo data survive the planned migrations, and a few things the drafts must refuse.
 
@@ -13,7 +13,7 @@ Written in milestone V0 of `BUILD_BRIEF_V2.md`. These are proposals, not contrac
 | `dashboard.schema.json` | same name | V4 | `specVersion: 2`. `pages`, and `page` on items. Slicer items (`visual: "slicer"` with `slicer` options and a `field` binding). `interactions.matrix` (Edit interactions: filter, highlight or none). `phone` on items (V6). `visualVersion` for imported visuals (V5). `dataset` optional on items. At most 200 items (was 100). |
 | `visual-manifest.schema.json` | same name | V5 | `capabilities` is a list (`crossFilter`, `highlight`, `drill`, `resize`) instead of an object of two flags. `author`. The package fields: `sdkVersion`, `entry`, `style`, `icon`, `licence`, `sampleData`, `libraries`. |
 | `visual-package.schema.json` | (new) | V5 | A manifest that must also have `sdkVersion`, `entry` and `author`. |
-| `transform.schema.json` | (new) | V3 | A transform: `steps` (id, name, sql, enabled, the quick `action` that wrote it) or one `query`, and build limits. |
+| `transform.schema.json` | (new) | V3 (done, now in `spec/`) | A transform: `steps` (id, name, sql, enabled, the quick `action` that wrote it) or one `query`, and build limits. |
 
 ## The migrations planned
 

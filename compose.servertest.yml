@@ -36,6 +36,7 @@ x-server: &server
   GOOGLE_API_BASE_URL: http://fake-google:9700
   OAUTHLIB_INSECURE_TRANSPORT: "1"
   FEATURE_ASSISTANT: "true"
+  FEATURE_SQL_LAB: "true"
   ASSISTANT_PROVIDER: anthropic
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
   # The workspace key and people's own keys all reach the fake model.

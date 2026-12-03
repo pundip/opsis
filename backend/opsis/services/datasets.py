@@ -23,6 +23,7 @@ from opsis.storage import snapshots
 
 NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")  # same as spec identifier
 REFRESH_JOB = "dataset.refresh"
+BUILD_JOB = "transform.build"  # opsis.services.transforms
 MAX_PREVIEW_ROWS = 1000
 
 
@@ -53,6 +54,15 @@ def samples_hidden_from(
     """Which of these datasets (ids as text) show `principal` their refresh reports
     without sample values: restricted datasets they may not use, and datasets where
     row-level security hides rows from them (a sample could come from such a row)."""
+    blocked, limited = rows_hidden_from(db, settings, principal, dataset_ids)
+    return blocked | limited
+
+
+def rows_hidden_from(
+    db: Session, settings: Settings, principal: Principal, dataset_ids: set[str]
+) -> tuple[set[str], set[str]]:
+    """Of these datasets (ids as text): those `principal` may not use at all, and
+    those where row-level security hides some rows from them."""
     from opsis.services import access
     from opsis.services import query as queries  # avoids an import cycle
 
@@ -63,7 +73,7 @@ def samples_hidden_from(
         except ValueError:
             continue
     if not wanted:
-        return set()
+        return set(), set()
     names = {
         str(i): n
         for i, n in db.execute(select(Dataset.id, Dataset.name).where(Dataset.id.in_(wanted)))
@@ -77,7 +87,10 @@ def samples_hidden_from(
         if name in workspace.sources
         and queries.rls_applies(workspace, workspace.sources[name], user)
     }
-    return {i for i, name in names.items() if name in blocked or name in limited}
+    return (
+        {i for i, name in names.items() if name in blocked},
+        {i for i, name in names.items() if name in limited},
+    )
 
 
 def _quality(result: Any, *, brief: bool, hidden: bool) -> Any:
@@ -89,11 +102,53 @@ def _quality(result: Any, *, brief: bool, hidden: bool) -> Any:
     return {**result, "dataQuality": hide_samples(report)} if hidden else result
 
 
-def job_dict(job: Job, *, hidden: set[str] | None = None, brief: bool = False) -> dict[str, Any]:
+BUILD_HIDDEN = (
+    "The details are hidden: they could quote a value from rows you may not see. Someone "
+    "who may see all of the rows the transform reads can read them."
+)
+
+
+def _build_result(result: Any, *, hidden: bool, blocked: bool) -> Any:
+    """A build's result. A failure's message can quote a value from a row: shown only
+    to people who may see every row it read. A transform someone may not use shows
+    them nothing of its steps."""
+    failure = result.get("failure") if isinstance(result, dict) else None
+    if not isinstance(failure, dict):
+        return result
+    if blocked:
+        kept = {k: failure.get(k) for k in ("kind", "title", "dataFree")}
+        return {**result, "failure": {**kept, "hidden": True, "message": BUILD_HIDDEN}}
+    if hidden and not failure.get("dataFree"):
+        return {
+            **result,
+            "failure": {**failure, "hidden": True, "message": BUILD_HIDDEN, "line": None},
+        }
+    return result
+
+
+def job_dict(
+    job: Job,
+    *,
+    hidden: set[str] | None = None,
+    brief: bool = False,
+    blocked: set[str] | None = None,
+) -> dict[str, Any]:
     """A job for the API. A refresh's result holds its data quality report: only
     its count when `brief`, and without sample values for the datasets in `hidden`
-    (see samples_hidden_from)."""
+    (see samples_hidden_from). A build's failure is shown in full only to people who
+    may see every row of the transform and its inputs; when the caller does not say
+    who is looking (`hidden` None), as if they may not."""
     dataset_id = job.payload.get("dataset_id")
+    decided = hidden is not None
+    hidden = hidden or set()
+    result = _quality(job.result, brief=brief, hidden=dataset_id in hidden)
+    if job.type == BUILD_JOB and isinstance(job.result, dict):
+        involved = {str(dataset_id), *(str(i) for i in job.result.get("inputIds") or [])}
+        result = _build_result(
+            result,
+            hidden=bool(involved & hidden) or not decided,
+            blocked=bool(involved & (blocked or set())),
+        )
     return {
         "id": str(job.id),
         "type": job.type,
@@ -102,7 +157,8 @@ def job_dict(job: Job, *, hidden: set[str] | None = None, brief: bool = False) -
         "full": bool(job.payload.get("full")),
         "attempts": job.attempts,
         "error": job.error,
-        "result": _quality(job.result, brief=brief, hidden=dataset_id in (hidden or set())),
+        "result": result,
+        "chainId": str(job.chain_id) if job.chain_id else None,
         "createdAt": job.created_at.isoformat(),
         "startedAt": job.started_at.isoformat() if job.started_at else None,
         "finishedAt": job.finished_at.isoformat() if job.finished_at else None,
@@ -152,7 +208,7 @@ def _latest_jobs(db: Session, dataset_ids: list[uuid.UUID]) -> dict[str, Job]:
     key = Job.payload["dataset_id"].astext
     rows = db.scalars(
         select(Job)
-        .where(Job.type == REFRESH_JOB, key.in_([str(i) for i in dataset_ids]))
+        .where(Job.type.in_([REFRESH_JOB, BUILD_JOB]), key.in_([str(i) for i in dataset_ids]))
         .order_by(key, Job.created_at.desc())
         .ext(distinct_on(key))
     ).all()
@@ -166,14 +222,20 @@ def serialize(
     job: Job | None,
     *,
     full: bool = False,
+    hidden: set[str] | None = None,
+    blocked: set[str] | None = None,
 ) -> dict[str, Any]:
     """A dataset for the API. `full` adds the refresh report with its sample values:
-    the caller hides them from those who may not see them (see samples_hidden_from)."""
+    the caller hides them from those who may not see them (see samples_hidden_from).
+    `hidden` and `blocked` decide how much of a failed build its last job shows
+    (job_dict)."""
     return {
         "id": str(dataset.id),
         "name": dataset.name,
         "label": dataset.label,
-        "connectionId": str(dataset.connection_id),
+        "kind": dataset.kind,
+        "transformVersion": dataset.transform_version,
+        "connectionId": str(dataset.connection_id) if dataset.connection_id else None,
         "connectionName": connection.name if connection else None,
         "connectorId": connection.connector_id if connection else None,
         "stream": dataset.stream,
@@ -185,7 +247,7 @@ def serialize(
         "restricted": dataset.restricted,
         "createdBy": str(dataset.created_by) if dataset.created_by else None,
         "snapshot": snapshot_dict(snapshot, True, report=full) if snapshot else None,
-        "lastJob": job_dict(job, brief=not full) if job else None,
+        "lastJob": job_dict(job, brief=not full, hidden=hidden, blocked=blocked) if job else None,
         "createdAt": dataset.created_at.isoformat(),
     }
 
@@ -193,7 +255,7 @@ def serialize(
 def list_datasets(db: Session) -> list[dict[str, Any]]:
     rows = db.execute(
         select(Dataset, Connection, Snapshot)
-        .join(Connection, Connection.id == Dataset.connection_id)
+        .outerjoin(Connection, Connection.id == Dataset.connection_id)
         .outerjoin(Snapshot, Snapshot.id == Dataset.current_snapshot_id)
         .order_by(Dataset.name)
     ).all()
@@ -201,11 +263,23 @@ def list_datasets(db: Session) -> list[dict[str, Any]]:
     return [serialize(d, c, s, jobs.get(str(d.id))) for d, c, s in rows]
 
 
-def detail(db: Session, dataset: Dataset) -> dict[str, Any]:
-    connection = db.get(Connection, dataset.connection_id)
+def detail(
+    db: Session,
+    dataset: Dataset,
+    *,
+    settings: Settings | None = None,
+    principal: Principal | None = None,
+) -> dict[str, Any]:
+    """A dataset with its newest job. With a principal, a failed build's details show
+    only what they may see (job_dict); without one, only what anyone may."""
+    connection = db.get(Connection, dataset.connection_id) if dataset.connection_id else None
     current = db.get(Snapshot, dataset.current_snapshot_id) if dataset.current_snapshot_id else None
     job = _latest_jobs(db, [dataset.id]).get(str(dataset.id))
-    return serialize(dataset, connection, current, job, full=True)
+    hidden: set[str] | None = None
+    blocked: set[str] | None = None
+    if job is not None and settings is not None and principal is not None:
+        hidden, blocked = _hidden_for(db, [job], settings, principal)
+    return serialize(dataset, connection, current, job, full=True, hidden=hidden, blocked=blocked)
 
 
 def create(
@@ -231,6 +305,8 @@ def create(
                 "letter (for example gifts or donor_gifts).",
             }
         )
+    elif name.startswith("__opsis") or name == "prev":
+        details.append({"path": "/name", "message": f"{name!r} is a name Opsis keeps for itself."})
     elif db.scalar(select(Dataset).where(Dataset.name == name)) is not None:
         raise ApiError(409, "name_taken", f"A dataset called {name!r} already exists.")
 
@@ -304,7 +380,12 @@ def create(
 
 
 def request_refresh(db: Session, actor: Principal, dataset: Dataset, *, full: bool = False) -> Job:
-    """Queue a refresh. A dataset has at most one queued or running refresh."""
+    """Queue a refresh (for a transform, a build). A dataset has at most one queued or
+    running refresh."""
+    if dataset.kind == "transform":
+        from opsis.services import transforms  # avoids an import cycle
+
+        return transforms.request_build(db, dataset, actor)
     payload: dict[str, Any] = {"dataset_id": str(dataset.id)}
     if full:
         payload["full"] = True
@@ -334,6 +415,8 @@ def refresh_now(db: Session, settings: Settings, actor: Principal, dataset: Data
     )
     db.add(job)
     db.commit()
+    from opsis.services import transforms
+
     try:
         result = refresh.run_refresh(db, job, settings)
     except Exception as exc:
@@ -341,7 +424,7 @@ def refresh_now(db: Session, settings: Settings, actor: Principal, dataset: Data
         queue.finish(db, job, error=str(exc)[:500])
         return job
     queue.finish(db, job, result=result)
-    refresh.prune_snapshots(db, job, settings)
+    transforms.after_refresh(db, job, settings)  # and the transforms that read it
     return job
 
 
@@ -423,10 +506,13 @@ def set_overrides(
 
 
 def delete(db: Session, settings: Settings, actor: Principal, dataset: Dataset) -> None:
+    from opsis.services import transforms  # avoids an import cycle
+
+    transforms.refuse_if_read(db, dataset)
     dataset_id = dataset.id
     audit.record(
         db,
-        action="dataset.deleted",
+        action="transform.deleted" if dataset.kind == "transform" else "dataset.deleted",
         actor=actor,
         target_type="dataset",
         target_id=str(dataset_id),
@@ -506,17 +592,22 @@ def preview(
 
 def _hidden_for(
     db: Session, jobs: list[Job], settings: Settings | None, principal: Principal | None
-) -> set[str]:
+) -> tuple[set[str], set[str]]:
+    """Of the datasets these jobs report on: (rows hidden from the principal, datasets
+    they may not use). Without a principal (the system), nothing is hidden."""
     if settings is None or principal is None:
-        return set()
-    reported = {
-        str(job.payload["dataset_id"])
-        for job in jobs
-        if job.payload.get("dataset_id")
-        and isinstance(job.result, dict)
-        and job.result.get("dataQuality")
-    }
-    return samples_hidden_from(db, settings, principal, reported)
+        return set(), set()
+    reported: set[str] = set()
+    for job in jobs:
+        if not job.payload.get("dataset_id") or not isinstance(job.result, dict):
+            continue
+        if job.result.get("dataQuality"):
+            reported.add(str(job.payload["dataset_id"]))
+        if job.type == BUILD_JOB and job.result.get("failure"):
+            reported.add(str(job.payload["dataset_id"]))
+            reported |= {str(i) for i in job.result.get("inputIds") or []}
+    blocked, limited = rows_hidden_from(db, settings, principal, reported)
+    return blocked | limited, blocked
 
 
 def list_jobs(
@@ -533,8 +624,8 @@ def list_jobs(
     if dataset_id is not None:
         query = query.where(Job.payload["dataset_id"].astext == str(dataset_id))
     jobs = list(db.scalars(query).all())
-    hidden = _hidden_for(db, jobs, settings, principal)
-    return [job_dict(job, hidden=hidden) for job in jobs]
+    hidden, blocked = _hidden_for(db, jobs, settings, principal)
+    return [job_dict(job, hidden=hidden, blocked=blocked) for job in jobs]
 
 
 def get_job(
@@ -547,7 +638,8 @@ def get_job(
     job = db.get(Job, job_id)
     if job is None:
         raise ApiError(404, "not_found", "Job not found.")
-    return job_dict(job, hidden=_hidden_for(db, [job], settings, principal))
+    hidden, blocked = _hidden_for(db, [job], settings, principal)
+    return job_dict(job, hidden=hidden, blocked=blocked)
 
 
 def count_active_jobs(db: Session) -> int:

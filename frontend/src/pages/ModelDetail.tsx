@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../lib/api";
 import { periodLabel } from "../lib/calendar";
 import type { AppConfig, Me } from "../lib/config";
-import { formatCell, formatMeasure, formatNumber, timeAgo } from "../lib/format";
+import { formatCell, formatMeasure, formatNumber, authorOf, timeAgo } from "../lib/format";
 import { url } from "../lib/runtime";
 import {
   type Field as ModelField,
@@ -22,6 +22,8 @@ import {
   useRunQuery,
   useSaveModel,
   useStarterModel,
+  useV1History,
+  useV1Version,
   useValidateModel,
 } from "../lib/semantic";
 import { Badge, Button, Card, ErrorNote, Field, Input, PageHeader, Select } from "../components/ui";
@@ -69,14 +71,70 @@ function WarningList({ warnings, label }: { warnings: ModelWarning[]; label: str
   );
 }
 
+/** The table's versions from before the workspace model, read only: no restore. */
+function V1History({ name }: { name: string }) {
+  const history = useV1History(name, true);
+  const [shown, setShown] = useState<number | null>(null);
+  const version = useV1Version(name, shown);
+  return (
+    <section aria-label="v1 history" className="mt-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+      <p className="mb-2 text-xs text-zinc-500">
+        This table's versions from before the workspace model, kept as they were. Read only.
+      </p>
+      <ErrorNote error={history.error ?? version.error} />
+      <ul className="max-h-60 divide-y divide-zinc-200 overflow-auto dark:divide-zinc-800">
+        {history.data?.map((entry) => (
+          <li key={entry.version} className="flex flex-wrap items-center gap-2 py-1.5 text-sm">
+            <span className="font-medium">v1 version {entry.version}</span>
+            <span className="text-zinc-600 dark:text-zinc-400">
+              {authorOf(entry)}, {timeAgo(entry.createdAt)}
+              {entry.message && `: ${entry.message}`}
+            </span>
+            <Button
+              variant="ghost"
+              className="ml-auto"
+              aria-pressed={shown === entry.version}
+              onClick={() => setShown(shown === entry.version ? null : entry.version)}
+            >
+              {shown === entry.version ? "Hide" : "Show"}
+            </Button>
+          </li>
+        ))}
+        {history.data?.length === 0 && (
+          <li className="py-1.5 text-sm text-zinc-500">This table has no versions from before the workspace model.</li>
+        )}
+      </ul>
+      {shown !== null && version.data?.yaml && (
+        <pre
+          aria-label={`v1 version ${shown}`}
+          className="mt-2 max-h-80 overflow-auto rounded bg-zinc-50 p-2 font-mono text-xs dark:bg-zinc-900"
+        >
+          {version.data.yaml}
+        </pre>
+      )}
+    </section>
+  );
+}
+
 function Versions({ model, canEdit }: { model: Model; canEdit: boolean }) {
   const name = model.dataset.name;
   const versions = useModelVersions(name);
   const restore = useRestoreModelVersion(name);
+  const [v1Open, setV1Open] = useState(false);
   const details = restore.error instanceof ApiError ? (restore.error.details as Problem[]) : [];
   return (
     <Card className="p-4">
-      <h2 className="mb-3 text-base font-semibold">Version history</h2>
+      <div className="mb-3 flex items-baseline gap-2">
+        <h2 className="mr-auto text-base font-semibold">Version history</h2>
+        <button
+          type="button"
+          className="text-xs text-indigo-600 underline hover:text-indigo-800 dark:text-indigo-400"
+          aria-expanded={v1Open}
+          onClick={() => setV1Open(!v1Open)}
+        >
+          v1 history
+        </button>
+      </div>
       <ProblemList problems={details} />
       {!details.length && <ErrorNote error={versions.error ?? restore.error} />}
       <ul className="max-h-72 divide-y divide-zinc-200 overflow-auto dark:divide-zinc-800">
@@ -85,7 +143,7 @@ function Versions({ model, canEdit }: { model: Model; canEdit: boolean }) {
             <span className="font-medium">Version {version.version}</span>
             {version.current && <Badge tone="good">Current</Badge>}
             <span className="text-zinc-600 dark:text-zinc-400">
-              {version.authorName}, {timeAgo(version.createdAt)}
+              {authorOf(version)}, {timeAgo(version.createdAt)}
               {version.message && `: ${version.message}`}
             </span>
             {canEdit && !version.current && (
@@ -108,6 +166,7 @@ function Versions({ model, canEdit }: { model: Model; canEdit: boolean }) {
           <li className="py-2 text-sm text-zinc-500">No saved versions yet.</li>
         )}
       </ul>
+      {v1Open && <V1History name={name} />}
     </Card>
   );
 }

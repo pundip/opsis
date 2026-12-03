@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  formatBytes, formatCell, formatDuration, formatMeasure, timeAgo, toIdentifier,
+  formatBytes, formatCell, formatDuration, formatMeasure, authorOf, timeAgo, toIdentifier,
 } from "./format";
 
 describe("format", () => {
@@ -45,5 +45,13 @@ describe("format", () => {
     expect(formatCell(false)).toBe("false");
     expect(formatCell(10.5)).toBe("10.5");
     expect(formatCell("2026-01-05T10:00:00", "timestamp")).toBe("2026-01-05 10:00:00");
+  });
+});
+
+describe("authorOf", () => {
+  it("names the person a change by the assistant was for", () => {
+    expect(authorOf({ authorType: "agent", authorName: "Ann Lee" })).toBe("Assistant for Ann Lee");
+    expect(authorOf({ authorType: "agent", authorName: "Assistant" })).toBe("Assistant");
+    expect(authorOf({ authorType: "user", authorName: "Ann Lee" })).toBe("Ann Lee");
   });
 });

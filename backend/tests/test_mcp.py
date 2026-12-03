@@ -133,7 +133,8 @@ def test_tools_resources_and_prompt_are_described_for_a_model(client_for: Client
         "create_dashboard", "patch_dashboard", "validate_spec", "list_versions",
         "restore_version", "publish_dashboard", "trigger_refresh", "get_job_status",
         "get_workspace_model", "patch_workspace_model", "validate_workspace_model",
-        "suggest_relationships",
+        "suggest_relationships", "list_transforms", "get_transform", "create_transform",
+        "patch_transform", "preview_transform_step", "run_sql", "get_lineage",
     }  # fmt: skip
     assert names[0] == "list_datasets"  # the place to start comes first
     for tool in listed:

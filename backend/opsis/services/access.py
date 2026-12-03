@@ -20,6 +20,12 @@ or an admin. That is checked when sharing changes, when a share link is made,
 when such a dataset is added to a draft that editors outside the list can
 see, and when it is first published.
 
+Transforms (R6, ADR-032): a transform that reads restricted datasets, directly or
+through other transforms, may be used only by people who may use every one of them,
+and sharing a dashboard that reads it is checked as if it read those datasets, with
+their owners. Only an admin may lift that for one transform (audited); its own
+restriction, if it has one, still applies.
+
 Groups are managed here too, because they exist for sharing.
 """
 
@@ -45,6 +51,7 @@ from opsis.db.models import (
     Group,
     GroupMember,
     ShareLink,
+    Snapshot,
     User,
 )
 from opsis.errors import ApiError
@@ -235,10 +242,68 @@ class Restriction:
         return principal.is_admin or (self.owner is not None and self.owner.id == principal.user_id)
 
 
+def transform_reads(db: Session) -> dict[str, set[str]]:
+    """Each transform and what it reads: its newest version's inputs, and the inputs
+    its current data was built from."""
+    from opsis.services import transforms  # avoids an import cycle
+
+    edges = {name: set(inputs) for name, inputs in transforms.graph(db).items()}
+    rows = db.execute(
+        select(Dataset.name, Snapshot.provenance)
+        .join(Snapshot, Snapshot.id == Dataset.current_snapshot_id)
+        .where(Dataset.kind == "transform")
+    ).all()
+    for name, provenance in rows:
+        if isinstance(provenance, dict) and isinstance(provenance.get("inputs"), dict):
+            edges.setdefault(name, set()).update(str(i) for i in provenance["inputs"])
+    return edges
+
+
+def inherited_restrictions(db: Session) -> dict[str, set[str]]:
+    """For each transform, the restricted datasets it reads (R6): directly, or through
+    transforms whose inherited restrictions an admin has not lifted."""
+    edges = transform_reads(db)
+    if not edges:
+        return {}
+    restricted = set(db.scalars(select(Dataset.name).where(Dataset.restricted)).all())
+    waived = set(
+        db.scalars(
+            select(Dataset.name).where(Dataset.kind == "transform", Dataset.inheritance_waived)
+        ).all()
+    )
+    found: dict[str, set[str]] = {}
+
+    def walk(name: str, path: frozenset[str]) -> set[str]:
+        if name in found:
+            return found[name]
+        result: set[str] = set()
+        for item in edges.get(name, ()):
+            if item in path:
+                continue
+            if item in restricted:
+                result.add(item)
+            if item in edges and item not in waived:
+                result |= walk(item, path | {item})
+        found[name] = result
+        return result
+
+    return {name: set() if name in waived else walk(name, frozenset({name})) for name in edges}
+
+
+def with_inherited(db: Session, names: Iterable[str]) -> set[str]:
+    """`names`, and the restricted datasets the transforms among them read (R6)."""
+    expanded = set(names)
+    inherited = inherited_restrictions(db)
+    for name in list(expanded):
+        expanded |= inherited.get(name, set())
+    return expanded
+
+
 def restrictions(db: Session, names: Iterable[str]) -> list[Restriction]:
-    """The restricted datasets among `names`, with who is inside each."""
+    """The restricted datasets among `names`, with who is inside each. A transform
+    among them brings the restricted datasets it reads (R6)."""
     rows = db.scalars(
-        select(Dataset).where(Dataset.name.in_(list(set(names))), Dataset.restricted)
+        select(Dataset).where(Dataset.name.in_(list(with_inherited(db, names))), Dataset.restricted)
     ).all()
     if not rows:
         return []
@@ -411,13 +476,15 @@ def sharing_context(db: Session, dashboard: Dashboard, actor: Principal) -> list
     """For the share dialog: the restricted datasets a dashboard uses, who is inside
     each, and whether the actor may open them up."""
     draft, published = dashboard_datasets(db, dashboard)
+    # A transform the dashboard reads brings the restricted datasets it reads (R6).
+    in_draft, in_published = with_inherited(db, draft), with_inherited(db, published)
     return [
         {
             "dataset": r.dataset.name,
             "label": r.dataset.label,
             "owner": {"id": str(r.owner.id), "name": r.owner.display_name} if r.owner else None,
-            "inDraft": r.dataset.name in draft,
-            "inPublished": r.dataset.name in published,
+            "inDraft": r.dataset.name in in_draft,
+            "inPublished": r.dataset.name in in_published,
             "canOpenUp": r.may_open_up(actor),
             "insideUserIds": sorted(str(u) for u in r.inside_users),
             "insideGroupIds": sorted(str(g) for g in r.inside_groups),
@@ -577,7 +644,8 @@ def directory(db: Session) -> dict[str, Any]:
 
 
 def blocked_datasets(db: Session, principal: Principal) -> set[str]:
-    """Names of datasets this principal may not use (restricted, not granted, not theirs)."""
+    """Names of datasets this principal may not use (restricted, not granted, not
+    theirs), and of the transforms that read one of them (R6)."""
     if principal.is_admin:
         return set()
     restricted = db.execute(
@@ -590,11 +658,16 @@ def blocked_datasets(db: Session, principal: Principal) -> set[str]:
             select(DatasetGrant.dataset_id).where(DatasetGrant.grantee.in_(principal.grantees))
         ).all()
     )
-    return {
+    blocked = {
         name
         for dataset_id, name, owner in restricted
         if dataset_id not in granted and owner != principal.user_id
     }
+    if blocked:
+        for transform, sources in inherited_restrictions(db).items():
+            if sources & blocked:
+                blocked.add(transform)
+    return blocked
 
 
 def require_datasets(db: Session, principal: Principal, names: set[str]) -> None:
@@ -629,15 +702,21 @@ def exposures(db: Session, dataset: Dataset) -> list[dict[str, Any]]:
     list, or through share links: made before the restriction, or by its owner."""
     if not dataset.restricted:
         return []
-    restriction = restrictions(db, [dataset.name])[0]
+    restriction = next(r for r in restrictions(db, [dataset.name]) if r.dataset.id == dataset.id)
+    # Dashboards reading a transform that reads it show its data too (R6).
+    reading = {dataset.name} | {
+        transform
+        for transform, sources in inherited_restrictions(db).items()
+        if dataset.name in sources
+    }
     result = []
     for dashboard in db.scalars(select(Dashboard).order_by(Dashboard.title)).all():
         draft, published = dashboard_datasets(db, dashboard)
-        if dataset.name not in draft | published:
+        if not reading & (draft | published):
             continue
         audience = dashboard_audience(db, dashboard)
         outside = [g for g in audience if not restriction.admits(g)]
-        links = active_links(db, dashboard) if dataset.name in published else 0
+        links = active_links(db, dashboard) if reading & published else 0
         if outside or links:
             names = _grantee_names(db, outside)
             result.append(
@@ -665,6 +744,16 @@ def dataset_grants(db: Session, dataset: Dataset, actor: Principal | None = None
         "restrictedByAdmin": dataset.restricted_by_admin,
         "exposures": exposures(db, dataset),
     }
+    if dataset.kind == "transform":
+        waived_by = (
+            db.get(User, dataset.inheritance_waived_by) if dataset.inheritance_waived_by else None
+        )
+        sources = sorted(inherited_restrictions(db).get(dataset.name, set()))
+        if dataset.inheritance_waived:
+            sources = sorted(_direct_restricted(db, dataset.name))
+        result["inherited"] = sources
+        result["inheritanceWaived"] = dataset.inheritance_waived
+        result["inheritanceWaivedBy"] = waived_by.display_name if waived_by else None
     if actor is not None:
         result["canManage"] = may_manage_dataset(actor, dataset)
     return result
@@ -719,6 +808,54 @@ def set_dataset_grants(
             "grants": checked,
         },
     )
+    db.commit()
+    return dataset_grants(db, dataset, actor)
+
+
+def _direct_restricted(db: Session, name: str) -> set[str]:
+    """The restricted datasets a transform reads, waived or not (for the waiver's page)."""
+    reads = transform_reads(db)
+    restricted = set(db.scalars(select(Dataset.name).where(Dataset.restricted)).all())
+    found: set[str] = set()
+    stack = list(reads.get(name, ()))
+    seen: set[str] = set()
+    while stack:
+        item = stack.pop()
+        if item in seen:
+            continue
+        seen.add(item)
+        if item in restricted:
+            found.add(item)
+        stack.extend(reads.get(item, ()))
+    return found
+
+
+def set_inheritance_waiver(
+    db: Session, actor: Principal, dataset: Dataset, waived: bool
+) -> dict[str, Any]:
+    """An admin lifts (or puts back) the restrictions a transform inherits from the
+    datasets it reads (R6). Its own restriction is not changed."""
+    if not actor.is_admin:
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only an admin can lift the restrictions a transform takes from the datasets it reads.",
+        )
+    if dataset.kind != "transform":
+        raise ApiError(422, "invalid_request", "Only a transform inherits restrictions.")
+    sources = sorted(_direct_restricted(db, dataset.name))
+    before = dataset.inheritance_waived
+    dataset.inheritance_waived = waived
+    dataset.inheritance_waived_by = actor.user_id if waived else None
+    if before != waived:
+        audit.record(
+            db,
+            action="transform.inheritance_waived" if waived else "transform.inheritance_restored",
+            actor=actor,
+            target_type="dataset",
+            target_id=str(dataset.id),
+            detail={"transform": dataset.name, "restrictedInputs": sources},
+        )
     db.commit()
     return dataset_grants(db, dataset, actor)
 

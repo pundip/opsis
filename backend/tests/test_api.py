@@ -39,7 +39,7 @@ def test_config_reflects_flags(client_for: ClientFor) -> None:
     assert local["basePath"] == ""
     assert local["features"]["backups"] is False
     assert local["features"]["publicShareLinks"] is False
-    assert "sqlLab" not in local["features"]  # not in v1 (ADR-026)
+    assert local["features"]["sqlLab"] is True  # on locally, off on a server (V3)
     assert local["calendar"] == {
         "timezone": "Australia/Melbourne",
         "weekStart": "monday",
@@ -49,12 +49,13 @@ def test_config_reflects_flags(client_for: ClientFor) -> None:
 
     changed = client_for(
         feature_backups=True,
+        feature_sql_lab=False,
         app_name="Acme BI",
         fiscal_year_start_month=4,
         fiscal_year_label="year_span",
     )
     body = changed.get("/api/config").json()
-    assert body["features"]["backups"] is True
+    assert body["features"]["backups"] is True and body["features"]["sqlLab"] is False
     assert body["appName"] == "Acme BI" and body["branding"]["name"] == "Acme BI"
     assert body["calendar"]["fiscalYearStartMonth"] == 4
     assert body["calendar"]["fiscalYearLabel"] == "year_span"

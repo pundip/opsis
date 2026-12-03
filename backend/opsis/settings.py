@@ -83,6 +83,8 @@ class Settings(BaseSettings):
     assistant_provider: Literal["anthropic", "ollama"] = "ollama"
     mcp_auth: Literal["none", "token"] = "none"
     feature_backups: bool = False
+    # SQL Lab (V3): unset means on locally and off on a server.
+    feature_sql_lab: bool | None = None
     bind_address: str = "127.0.0.1"
     http_port: int = Field(default=8080, ge=1, le=65535)
     # The externally visible URL. Its path, if any, becomes the base path (3.1).
@@ -185,6 +187,11 @@ class Settings(BaseSettings):
     query_cache_entries: int = Field(default=200, ge=0, le=10_000)
     # Queries that may run at once in this process. Others wait their turn.
     query_max_concurrent: int = Field(default=4, ge=1, le=64)
+    # Transforms (V3): the limits of one build (a transform's own may only be lower),
+    # and the rows SQL Lab returns.
+    transform_timeout_seconds: int = Field(default=600, ge=10, le=86_400)
+    transform_memory_limit_mb: int = Field(default=2048, ge=64, le=1_000_000)
+    sql_lab_max_rows: int = Field(default=1000, ge=1, le=100_000)
 
     # Paths inside the container
     data_dir: Path = Path("/data")
@@ -411,6 +418,13 @@ class Settings(BaseSettings):
         if problems:
             raise ValueError("\n".join(problems))
         return self
+
+    @property
+    def sql_lab_on(self) -> bool:
+        """SQL Lab is on locally and off on a server, unless FEATURE_SQL_LAB says."""
+        if self.feature_sql_lab is not None:
+            return self.feature_sql_lab
+        return self.deploy_mode == "local"
 
     @property
     def base_path(self) -> str:

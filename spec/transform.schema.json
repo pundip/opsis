@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://opsis.invalid/spec/transform.schema.json",
   "title": "Opsis transform",
-  "description": "DRAFT for v2 (BUILD_BRIEF_V2 section 4.2; promoted in V3, ADR-032). A dataset defined in SQL over other datasets and transforms, built into Parquet snapshots like any dataset, and read by a table of the workspace model of the same name. Either an ordered list of steps, each one SELECT that may read the step before it as `prev` (like Power Query's Applied steps), or one query. SQL may name only Opsis datasets and transforms, `prev`, and its own WITH names; it is checked twice (sqlglot, then DuckDB's own parser) and runs on a locked DuckDB connection that can read nothing but its inputs' snapshot files. Inputs are worked out from the SQL; they are not listed here.",
+  "description": "A dataset defined in SQL over other datasets and transforms, built into Parquet snapshots like any dataset, and read by a table of the workspace model of the same name. Either an ordered list of steps, each one SELECT that may read the step before it as `prev` (like Power Query's Applied steps), or one query. SQL may name only Opsis datasets and transforms, `prev`, and its own WITH names; it is checked twice (sqlglot, then DuckDB's own parser) and runs on a locked DuckDB connection that can read nothing but its inputs' snapshot files. Inputs are worked out from the SQL; they are not listed here.",
   "type": "object",
   "additionalProperties": false,
   "required": ["name", "mode"],

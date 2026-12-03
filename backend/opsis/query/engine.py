@@ -42,6 +42,10 @@ class CompiledQuery:
     # Set by the compiler when a row-level security rule existed but did not
     # apply to this user's role. Not used by the engine; shown to the user.
     rls_bypassed: bool = False
+    # The files the query may read (the locked connection's allowed_paths), when the
+    # caller knows them: SQL that people wrote is built with its inputs' files listed.
+    # None: the files the query's own read_parquet calls name, each a snapshot file.
+    files: tuple[str, ...] | None = None
 
     def cache_key(self) -> str:
         """Identifies the result. The SQL already contains everything that can

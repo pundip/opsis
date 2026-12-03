@@ -135,6 +135,32 @@ export function useModelVersions(dataset: string) {
   });
 }
 
+/** A version of a table's model from before the workspace model (v1): read only. */
+export interface V1Version {
+  version: number;
+  authorType: string;
+  authorName: string;
+  message: string | null;
+  createdAt: string;
+  yaml?: string;
+}
+
+export function useV1History(dataset: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["v1-history", dataset],
+    queryFn: () => apiGet<V1Version[]>(`/api/models/${dataset}/v1-history`),
+    enabled,
+  });
+}
+
+export function useV1Version(dataset: string, version: number | null) {
+  return useQuery({
+    queryKey: ["v1-history", dataset, version],
+    queryFn: () => apiGet<V1Version>(`/api/models/${dataset}/v1-history/${version}`),
+    enabled: version !== null,
+  });
+}
+
 export function useRestoreModelVersion(dataset: string) {
   const client = useQueryClient();
   return useMutation({

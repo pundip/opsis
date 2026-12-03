@@ -1010,9 +1010,18 @@ def test_columns_that_differ_only_by_case_are_stored_under_distinct_names(tmp_pa
     assert snapshots.preview(built.path, 5) == [["A", "a"]]
 
 
-def test_engine_stops_a_query_at_the_timeout() -> None:
+def test_engine_stops_a_query_at_the_timeout(tmp_path: Path) -> None:
+    # The locked connection reads only Parquet (no range() or other table function):
+    # a cross join of 10,000 rows three times over is far too slow to finish.
+    folder = write_parquet(tmp_path / "n", [{"x": i} for i in range(10_000)])
+    files = f"['{folder}/part-00000.parquet']"
     slow = CompiledQuery(
-        "SELECT count(*) FROM range(100000000) a, range(100000000) b", (), (), 10, 0.3
+        f"SELECT count(*) FROM read_parquet({files}) a, read_parquet({files}) b, "
+        f"read_parquet({files}) c WHERE a.x + b.x + c.x = -1",
+        (),
+        (),
+        10,
+        0.3,
     )
     started = time.monotonic()
     with pytest.raises(QueryTimeoutError, match="0.3 seconds"):

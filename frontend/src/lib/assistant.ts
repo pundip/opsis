@@ -15,6 +15,8 @@ export interface Step {
   writes?: boolean;
   /** Dashboard versions on either side of a change the step made. */
   version?: { before: number | null; after: number | null };
+  /** A model change the assistant proposed: shown with Apply and Discard. */
+  proposal?: { id: string; summary: string };
 }
 
 export interface Summary {

@@ -91,6 +91,55 @@ export interface TableInfo {
   columns: { name: string; type: string }[];
   rowCount: number | null;
   generated: boolean;
+  /** A source dataset's table, or a transform's. */
+  kind?: "source" | "transform";
+  /** A transform's table: each rule of what it reads, carried onto its columns or why not (R3, R4). */
+  inheritance?: InheritanceNote[];
+}
+
+export interface InheritanceNote {
+  input: string;
+  rule: string;
+  roles: string[];
+  /** The table whose own rule it is (it may reach the input through a relationship). */
+  via: string | null;
+  /** One mapping of the rule's columns to the table's for each time the input is read. */
+  carriedTo: Record<string, string>[] | null;
+  reason: string | null;
+  /** Rules of this table (by index) that take its place and count. */
+  replacedBy: number[];
+  /** Rules of this table that replaced it before the input's rules changed: confirm them again. */
+  staleReplacements: number[];
+}
+
+/** A row-level security rule as the model stores it. */
+export interface RlsEntry {
+  filter: string;
+  roles?: string[];
+  replaces?: { table: string; rulesHash?: string };
+}
+
+export interface ReplacementCheck {
+  table: string;
+  replaces: string;
+  people: {
+    who: string;
+    fromInputs?: number;
+    withReplacement?: number;
+    notFromInputs?: number;
+    more?: boolean;
+    error?: string;
+  }[];
+  /** Who would see rows of the transform they cannot see in what it reads. */
+  wider: string[];
+}
+
+/** Whether a rule that replaces an input's rules would show anyone more than they may see. */
+export function useReplacementCheck() {
+  return useMutation({
+    mutationFn: (input: { table: string; rule: RlsEntry }) =>
+      apiPost<ReplacementCheck>("/api/model/replacement-check", input),
+  });
 }
 
 export interface Position {
@@ -320,4 +369,49 @@ export function complete(rel: Relationship): FullRelationship {
 
 export function describeRelationship(rel: Relationship): string {
   return `${rel.from.table} (${rel.from.columns.join(", ")}) to ${rel.to.table} (${rel.to.columns.join(", ")})`;
+}
+
+// ---- changes the assistant proposes (agreed at the V2 review) -------------------------
+
+/** A model change the assistant proposed. Nothing changes until the person applies
+ * it; it is then saved as a model version authored by the assistant. */
+export interface ModelProposal {
+  id: string;
+  status: "pending" | "applied" | "discarded";
+  summary: string;
+  baseVersion: number;
+  modelVersion: number;
+  appliedVersion: number | null;
+  createdAt: string | null;
+  decidedAt: string | null;
+  problems: Problem[];
+  warnings: ModelWarning[];
+  canApply: boolean;
+  changes: { tables: string[]; relationships: string[]; ops: PatchOp[] };
+}
+
+export function useModelProposal(id: string) {
+  return useQuery({
+    queryKey: ["model-proposal", id],
+    queryFn: () => apiGet<ModelProposal>(`/api/model/proposals/${encodeURIComponent(id)}`),
+  });
+}
+
+export function useDecideProposal(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (decision: "apply" | "discard") =>
+      apiPost<ModelProposal>(`/api/model/proposals/${encodeURIComponent(id)}/${decision}`),
+    onSuccess: (proposal) => {
+      client.setQueryData(["model-proposal", id], proposal);
+      if (proposal.status === "applied") {
+        void client.invalidateQueries({ queryKey: MODEL_KEY });
+        void client.invalidateQueries({ queryKey: ["models"] });
+        void client.invalidateQueries({ queryKey: ["model-versions"] });
+        void client.invalidateQueries({ queryKey: ["workspace-model-versions"] });
+      }
+    },
+    // A refusal (someone saved the same place first) shows the proposal as it is now.
+    onError: () => void client.invalidateQueries({ queryKey: ["model-proposal", id] }),
+  });
 }

@@ -15,6 +15,8 @@ const RULES: NavRule[] = [
   { path: "/dashboards", label: "Dashboards", group: "Build", permission: "dashboards:view" },
   { path: "/datasets", label: "Datasets", group: "Build", permission: "datasets:edit" },
   { path: "/model", label: "Model", group: "Build", permission: "models:edit" },
+  { path: "/sql-lab", label: "SQL Lab", group: "Build", permission: "datasets:edit", feature: "sqlLab" },
+  { path: "/lineage", label: "Lineage", group: "Build", permission: "datasets:edit" },
   { path: "/connections", label: "Connections", group: "Admin", permission: "datasets:edit" },
   { path: "/jobs", label: "Jobs", group: "Admin", permission: "datasets:edit" },
   {

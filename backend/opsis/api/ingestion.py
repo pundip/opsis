@@ -231,7 +231,7 @@ def _detail(
 ) -> dict[str, Any]:
     """The dataset with its refresh report. Sample values are left out when
     row-level security hides some of its rows from the caller."""
-    found = datasets.detail(db, dataset)
+    found = datasets.detail(db, dataset, settings=settings, principal=principal)
     if str(dataset.id) in datasets.samples_hidden_from(db, settings, principal, {str(dataset.id)}):
         found = datasets.without_samples(found)
     return found

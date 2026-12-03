@@ -678,3 +678,49 @@ V2 builds ADR-031 (one workspace model) and R2 of ADR-032 (row-level security th
 - **`--compare` also lists results the report predicted would change and did not** (`missed`), so a rule that should reach a table but does not cannot pass unnoticed.
 
 **Left for later:** choosing a path explicitly through a loop that a rule could travel round (backlog, agreed at the V2 step 1 review); dashboards keep v1's reach for filters until V4; many-to-many stays on the backlog (ADR-031).
+
+## ADR-040: Data prep as built in V3
+- **Status:** proposed, for the V3 review.
+
+V3 builds the Table view, transforms, SQL Lab and the agent's help with SQL (BUILD_BRIEF_V2 4.1 to 4.4) on the rules R3 to R6 and the four gates of ADR-032, and the two follow-ups agreed at the V2 review. These are the choices made while building it that the design left open, and the places it differs from the plan.
+
+**The Table view**
+- **Every page is read on the server:** at most 500 rows a request (the grid asks for 200 at a time as it scrolls), up to 10 sort columns, 50 column filters and a search over every column. A filter is typed in its column's header: plain text means "contains" (ignoring case), then `=`, `!=` and `^` (starts with), comparisons for numbers and dates, `empty` and `not empty`, and true or false. What people type becomes a literal of the column's type, never SQL.
+- **A column's profile** gives its type, empty values, distinct values, lowest and highest, a distribution in 12 equal bins for numbers, dates and times, the 10 most common values, and what the last refresh stored as empty (with sample values only for people who may see every row), all over the person's own rows (R1 to R4).
+- **Quick actions write steps** (`POST /api/transforms/quick-step`): readable SQL over `prev`, which keeps a note of its action until someone edits the SQL. On a dataset's page a quick action starts a new transform with two steps, the dataset and the action, which nothing saves until the person does.
+
+**Transforms**
+- **The definition** (`spec/transform.schema.json`, promoted from the drafts): a name that shares the datasets' namespace and is fixed once created, a label, a description, and either steps (an id, a name, the SQL, and whether it is on) or one query. `build` may set lower limits than `TRANSFORM_TIMEOUT_SECONDS` (600) and `TRANSFORM_MEMORY_LIMIT_MB` (2,048), never higher.
+- **A save** passes every step through gate 1, refuses a loop of transforms reading each other (naming the loop), and keeps a version with its author and note. A stale `baseVersion` is refused with 409 `version_conflict`: a transform is one piece of SQL, so unlike the model there is nothing to merge. When every input has data, each step is bound on empty tables with its inputs' columns, so a mistake is reported at once at its step, line and column; such a save is kept but not built ("Saved, but it was not built"). When an input has no data yet, the transform is built once it has.
+- **Versions** compare step by step (added, changed with the fields that changed, removed, moved) and restore as a new version.
+- **A dataset or transform that a transform reads is not deleted under it** (409 `dataset_in_use`, naming the readers).
+- **A transform's table in the model** is a starter table like any dataset's, generated from its columns.
+
+**Builds and chains**
+- **A build pins its inputs' current snapshots,** runs the steps that are on as one query on the locked connection with its limits, and records in its snapshot the version built, the snapshots read and how each input's rules carry over (the R3 analysis). A column of a type a snapshot cannot hold is stored as text (HUGEINT as a 38-digit decimal), and no rule is carried on it.
+- **Chains:** when a refresh or a build succeeds, the transforms reading that dataset are queued in dependency order with one `chain_id`, which the refresh or build that started it joins. A transform reading two datasets the chain rebuilds is built once, after both: the last of them to finish queues it. After a failure, a transform further down is still built when another of its inputs changed in the same chain. A build that read something older than there is now (a save or a refresh while it ran) is queued again. The Jobs page shows a chain together, in the order it ran.
+- **A failed build names its step.** A step DuckDB cannot bind is found on empty tables, so the line and column are exact in that step's own text; one that fails on the data is found by running the steps in turn. An error about the data (a failed cast, a value out of range) can quote a value from a row, so its message is shown only to people who may see every row the build read; others see the step and the kind of error. Someone who may not use the transform sees neither.
+
+**Security (R3 to R6)**
+- **R3, which rules carry:** the query is read once per build. Each place an input is read is an occurrence (a self-join reads it twice). A rule carries when, for every occurrence, the columns it uses reach the output unchanged (a plain reference, renamed or not, through joins, CTEs and subqueries in FROM, or as a GROUP BY key) and every step that combines rows (GROUP BY, DISTINCT, a window, UNION) keeps them apart. Beyond ADR-032's list, these also stop a rule carrying: SEMI, ANTI, ASOF and POSITIONAL joins, and ROLLUP, CUBE and GROUPING SETS (their subtotals mix everything). Anything the analysis cannot follow counts as not unchanged, so a rule is never carried on a guess. The rules themselves are read at query time, so a changed source rule reaches every transform at once.
+- **R4, replacements:** written on the Model view, in a transform table's "Rules from what it reads", which lists each input rule, whether it carries and why not. "Check who would see what" compares, for each person with attributes and each role, the rows the replacement shows them with what they could work out from their own rows of the inputs (more rows, or totals over hidden rows), and names who would see more before anything is saved. A stale replacement (its input's rules changed) says so, with "Confirm it".
+- **R5, previews and SQL Lab:** an input whose rows are limited for the person is first copied into a table of their rows only, then their SQL runs over it, so it never sees a row the rules hide. Inputs not limited for them are read from their files.
+- **R6, restrictions:** worked out live from the inputs' lists. An admin may lift it on a transform ("Let everyone who may use this transform use it, whatever its inputs' lists say"), audited and shown on its access panel. Sharing, links and publishing check a dashboard that reads a transform against the restricted datasets the transform reads.
+- **Every query now runs on the locked connection** (gate 4), the app's own too: the compiler lists the exact snapshot files instead of a glob, as the design planned.
+
+**SQL Lab**
+- **For editors and admins** (`datasets:edit`), behind `FEATURE_SQL_LAB`: on locally and off on a server unless set. The v1 backlog said admins only; the v2 brief says editors and admins, which is what was built.
+- **At most `SQL_LAB_MAX_ROWS` rows (1,000) come back.** Each person's history keeps their newest 200 runs (100 listed), which they can forget one at a time or all at once. **Save as transform** saves the query as a transform in one-query mode.
+
+**The agent**
+- **One request, no conversation** (`POST /api/assistant/sql`, streamed): the request, the SQL and its error, and the columns of what the person may read go to the model, on the person's own assistant choice and access (ADR-036). It may try drafts with `try_sql` (as the person, 10 rows, at most 4 tries) within 6 model calls and the assistant's token and time budgets, then answers with `propose_sql` (the SQL and what it does, previewed on 50 of the person's rows) or, to explain, in words. Nothing is saved: the person puts the proposal in the editor or discards it. Each request is audited (`assistant.sql_request`) with its usage.
+- **MCP gains** `list_transforms`, `get_transform`, `create_transform`, `patch_transform`, `preview_transform_step`, `run_sql` (behind `FEATURE_SQL_LAB`) and `get_lineage`, each permission-checked, with compact results and an example input in its description. A transform someone may not use does not exist for them. **The in-app assistant** reads with `list_transforms`, `get_transform`, `preview_transform_step`, `run_sql` and `get_lineage`, but does not create or change transforms: it changes only the open dashboard (ADR-025).
+
+**Lineage**
+- **`/api/lineage`** gives every connection, dataset, transform, model table and dashboard the person may see, and what reads what; `/api/lineage/{name}` gives one dataset's reads, readers and dashboards. The Lineage page draws it with the Model view's canvas (React Flow and dagre), with kinds to show or hide, and a list for screen readers.
+
+**The V2 review's follow-ups**
+- **The assistant proposes model changes** (`propose_model_change`, for the in-app assistant only, not MCP clients): JSON Patch on the version it read, checked as a save would be. A proposal that adds a problem or changes nothing is not kept. The conversation shows what it changes, with Apply and Discard; Apply saves it as a model version authored by the assistant, with "Proposed by the assistant:" and its summary as the note. A proposal overtaken by a save cannot be applied, only discarded. Only the person it was proposed to sees it.
+- **The v1 history link** on each table's page lists the table's versions from before the workspace model, read only, with no restore (`/api/models/{dataset}/v1-history`).
+
+**Left for later:** the Table view does not edit cells; SQL Lab keeps no named queries apart from its history and Save as transform.

@@ -18,7 +18,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
 from opsis.db.migrate import alembic_config
-from opsis.db.models import Connection, Dataset, SemanticModel
+from opsis.db.models import Connection, SemanticModel
 from opsis.semantic import workspace as ws
 from opsis.services import demo
 from opsis.settings import Settings
@@ -132,15 +132,19 @@ def test_the_data_step_makes_version_1_and_keeps_the_v1_tables(scratch: URL) -> 
         db.add(connection)
         db.flush()
         for name in models:
-            dataset = Dataset(
-                id=uuid.uuid4(), name=name, label=name.title(), connection_id=connection.id,
-                stream=f"src.{name}", refresh_mode="full", primary_key=[],
+            # The table as it was at 0013 (the ORM model has columns added since).
+            dataset_id = uuid.uuid4()
+            db.execute(
+                text(
+                    "INSERT INTO datasets (id, name, label, connection_id, stream, refresh_mode)"
+                    " VALUES (:id, :name, :label, :connection, :stream, 'full')"
+                ),
+                {"id": dataset_id, "name": name, "label": name.title(),
+                 "connection": connection.id, "stream": f"src.{name}"},
             )  # fmt: skip
-            db.add(dataset)
-            db.flush()
             db.add(
                 SemanticModel(
-                    dataset_id=dataset.id, definition=models[name], is_starter=name == "donors"
+                    dataset_id=dataset_id, definition=models[name], is_starter=name == "donors"
                 )
             )
         db.commit()

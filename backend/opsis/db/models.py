@@ -14,6 +14,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Identity,
     Index,
@@ -130,17 +131,29 @@ class Connection(Base):
 
 
 class Dataset(Base):
-    """One stream of a connection, pulled into local Parquet snapshots."""
+    """One stream of a connection, pulled into local Parquet snapshots; or a transform
+    (`kind = 'transform'`, no connection): a dataset defined in SQL over other datasets
+    and transforms, built into snapshots the same way (ADR-032, ADR-040)."""
 
     __tablename__ = "datasets"
+    __table_args__ = (
+        CheckConstraint(
+            "(kind = 'source' AND connection_id IS NOT NULL) "
+            "OR (kind = 'transform' AND connection_id IS NULL)",
+            name="kind",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     # Identifier used in semantic queries ("gifts"), see spec/semantic-query.schema.json.
     name: Mapped[str] = mapped_column(String(63), unique=True)
     label: Mapped[str] = mapped_column(String(200))
-    connection_id: Mapped[uuid.UUID] = mapped_column(
+    kind: Mapped[str] = mapped_column(String(20), default="source", server_default="source")
+    connection_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("connections.id", ondelete="RESTRICT"), index=True
     )
+    # A transform's newest saved definition (transform_versions.version).
+    transform_version: Mapped[int | None] = mapped_column(Integer)
     stream: Mapped[str] = mapped_column(String(300))
     refresh_mode: Mapped[str] = mapped_column(String(20))  # full | append | merge
     cursor_field: Mapped[str | None] = mapped_column(String(200))
@@ -163,6 +176,13 @@ class Dataset(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     restricted_by_admin: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # A transform that reads restricted datasets may be used only by people who may use
+    # all of them (R6). An admin may lift that for one transform: then only its own
+    # restriction, if it has one, applies.
+    inheritance_waived: Mapped[bool] = mapped_column(default=False, server_default=false())
+    inheritance_waived_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -189,6 +209,9 @@ class Snapshot(Base):
     report: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     mode: Mapped[str] = mapped_column(String(20))  # how this snapshot was built
     job_id: Mapped[uuid.UUID | None] = mapped_column()
+    # A transform's build: {"transformVersion": n, "inputs": {name: {"snapshot": id,
+    # "columns": [...]}}, "analysis": how its inputs' rules carry onto it (R3)}.
+    provenance: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -353,6 +376,71 @@ class Job(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Jobs queued because something upstream changed (a refresh, then the transforms
+    # that read it) share one chain id, so the Jobs page can show them together.
+    chain_id: Mapped[uuid.UUID | None] = mapped_column(index=True)
+
+
+class TransformVersion(Base):
+    """An immutable copy of a transform's definition (spec/transform.schema.json),
+    written on every save. Restoring makes a new version."""
+
+    __tablename__ = "transform_versions"
+    # The unique constraint also serves lookups by dataset (its first column).
+    __table_args__ = (UniqueConstraint("dataset_id", "version"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"))
+    version: Mapped[int] = mapped_column(Integer)
+    # JSON, not JSONB: the author's key order is kept.
+    definition: Mapped[dict[str, Any]] = mapped_column(JSON)
+    # The datasets and transforms its SQL reads, by name: the dependency graph.
+    inputs: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    author_type: Mapped[str] = mapped_column(String(20))  # user | agent | system
+    author_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    message: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SqlLabQuery(Base):
+    """One query someone ran in SQL Lab: their history."""
+
+    __tablename__ = "sql_lab_history"
+    __table_args__ = (Index("ix_sql_lab_history_user", "user_id", "ran_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    sql: Mapped[str] = mapped_column(Text)
+    row_count: Mapped[int | None] = mapped_column(Integer)
+    elapsed_ms: Mapped[float | None] = mapped_column(Float)
+    error: Mapped[str | None] = mapped_column(Text)
+    ran_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ModelProposal(Base):
+    """A change to the workspace model that the assistant proposed (JSON Patch on the
+    version it read), shown to the person as a diff. Nothing changes until they apply
+    it; it is then saved as a model version by the assistant."""
+
+    __tablename__ = "model_proposals"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("assistant_conversations.id", ondelete="SET NULL")
+    )
+    base_version: Mapped[int] = mapped_column(Integer)
+    ops: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    summary: Mapped[str] = mapped_column(String(500))
+    # pending | applied | discarded
+    status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending")
+    applied_version: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AccessToken(Base):

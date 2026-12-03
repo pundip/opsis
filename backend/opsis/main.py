@@ -33,8 +33,10 @@ from opsis.api import (
     operations,
     semantic,
     sharing,
+    sql_lab,
     system,
     tokens,
+    transforms,
     user_guide,
     workspace_model,
 )
@@ -70,6 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             memory_limit_mb=settings.query_memory_limit_mb,
             threads=settings.query_threads,
             temp_dir=settings.data_dir / "tmp" / "duckdb",
+            data_root=settings.data_dir,
         ),
         cache=ResultCache(settings.query_cache_entries),
         max_concurrent=settings.query_max_concurrent,
@@ -178,6 +181,9 @@ def register_feature_routers(api: APIRouter, settings: Settings) -> None:
     api.include_router(connection_auth.router)
     api.include_router(semantic.router)
     api.include_router(workspace_model.router)
+    api.include_router(transforms.router)
+    if settings.sql_lab_on:
+        api.include_router(sql_lab.router)
     api.include_router(dashboards.router)
     api.include_router(tokens.router)
     api.include_router(admin.audit_router)

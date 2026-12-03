@@ -1,8 +1,9 @@
 """DuckDB implementation of QueryEngine, plus the in-process result cache.
 
-Each query gets its own short-lived in-memory DuckDB connection that reads the
-snapshot's Parquet files. Nothing is written, so there is no lock to contend
-for and any number of queries can run side by side.
+Each query gets its own short-lived in-memory DuckDB connection, locked before the
+query runs so that it reads exactly the snapshot files the query names and nothing
+else (`opsis.query.locked`, ADR-032 gate 4). Nothing is written, so there is no lock
+to contend for and any number of queries can run side by side.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import pyarrow.parquet as pq
 
 from opsis.connectors.base import ColumnSpec
 from opsis.connectors.tabular import column_type_of
+from opsis.query import locked
 from opsis.query.engine import CompiledQuery, QueryError, QueryResult, QueryTimeoutError, TableRef
 
 
@@ -28,31 +30,47 @@ class DuckDBEngine:
     dialect: ClassVar[str] = "duckdb"
 
     def __init__(
-        self, *, memory_limit_mb: int = 1024, threads: int = 4, temp_dir: Path | None = None
+        self,
+        *,
+        memory_limit_mb: int = 1024,
+        threads: int = 4,
+        temp_dir: Path | None = None,
+        data_root: Path | None = None,
     ) -> None:
         self._memory_limit_mb = memory_limit_mb
         self._threads = threads
         # DuckDB spills large sorts and joins to disk; its default (".tmp" in the
         # working directory) is not writable in the container.
         self._temp_dir = temp_dir or Path(tempfile.gettempdir()) / "opsis-duckdb"
+        # Where snapshots are (the data folder): a query reads no file outside it.
+        self._data_root = data_root
 
-    def _connect(self) -> duckdb.DuckDBPyConnection:
-        conn = duckdb.connect(":memory:")
-        conn.execute(f"SET memory_limit = '{int(self._memory_limit_mb)}MB'")
-        conn.execute(f"SET threads = {int(self._threads)}")
-        if self._temp_dir is not None:
-            self._temp_dir.mkdir(parents=True, exist_ok=True)
-            conn.execute("SET temp_directory = '" + str(self._temp_dir).replace("'", "''") + "'")
-        # Queries only read local Parquet. Nothing may be fetched or installed.
-        conn.execute("SET autoinstall_known_extensions = false")
-        conn.execute("SET autoload_known_extensions = false")
-        # Timezone conversions are always explicit in the SQL; never ambient.
-        conn.execute("SET TimeZone = 'UTC'")
+    def _connect(self, query: CompiledQuery) -> duckdb.DuckDBPyConnection:
+        conn = locked.connect()
+        try:
+            files = query.files
+            if files is None:
+                files = tuple(
+                    locked.files_read(locked.serialized(conn, query.sql), self._data_root)
+                )
+            locked.lock(
+                conn,
+                files,
+                memory_limit_mb=self._memory_limit_mb,
+                threads=self._threads,
+                temp_dir=self._temp_dir,
+            )
+        except locked.LockError as exc:
+            conn.close()
+            raise QueryError(str(exc)) from None
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def execute(self, query: CompiledQuery) -> QueryResult:
         started = time.monotonic()
-        conn = self._connect()
+        conn = self._connect(query)
         timed_out = threading.Event()
 
         def stop() -> None:

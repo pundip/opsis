@@ -7,6 +7,8 @@ export interface Features {
   email: boolean;
   assistant: boolean;
   backups: boolean;
+  /** SQL Lab: on locally, off on a server unless FEATURE_SQL_LAB says. */
+  sqlLab: boolean;
 }
 
 export interface AppConfig {

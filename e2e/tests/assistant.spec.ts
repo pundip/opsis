@@ -78,6 +78,51 @@ test("the assistant builds a dashboard, and its change can be undone", async ({ 
   }
 });
 
+test("the assistant proposes a model change, and nothing changes until it is applied", async ({ page }) => {
+  const problems = watchPage(page);
+  await page.goto("dashboards");
+  const me = await api(page, "GET", "api/me");
+  if (serverMode) await api(page, "PUT", "api/assistant-access/grants", { grantee: `user:${me.id}`, allowed: true });
+  let fixture: Fixture | undefined;
+  const dashboards: string[] = [];
+  try {
+    fixture = await createDataset(page);
+    const table = fixture.dataset;
+    const measureOf = async () => (await api(page, "GET", "api/model")).document.tables[table]?.measures?.proposed_rows;
+    const dashboard = await api(page, "POST", "api/dashboards", { title: `Proposal ${fixture.stamp}` });
+    dashboards.push(dashboard.id);
+    await page.goto(`dashboards/${dashboard.id}/edit`);
+    await page.getByRole("tab", { name: "Assistant" }).click();
+    await page.getByLabel("Message to the assistant").fill(`Propose a measure for ${table}`);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    const log = page.getByRole("log", { name: "Conversation with the assistant" });
+    await expect(log.getByText("I proposed a row count measure: apply it to save it.")).toBeVisible({ timeout: 60_000 });
+
+    // The card shows what it changes; nothing is saved yet.
+    const card = log.getByRole("region", { name: "Proposed model change" });
+    await expect(card).toContainText(`Add a row count measure to ${table}`);
+    await expect(card.getByRole("list", { name: "What it changes" })).toContainText(`tables / ${table} / measures / proposed_rows`);
+    expect(await measureOf()).toBeUndefined();
+
+    // One click applies it, as a model version by the assistant.
+    await card.getByRole("button", { name: "Apply" }).click();
+    const id = await card.getAttribute("data-proposal");
+    await expect(card.getByRole("status")).toHaveText(/^Applied as model version \d+\.$/);
+    const applied = await api(page, "GET", `api/model/proposals/${id}`);
+    expect(applied.status).toBe("applied");
+    await expect(card.getByRole("status")).toHaveText(`Applied as model version ${applied.appliedVersion}.`);
+    await expect(card.getByRole("button", { name: "Apply" })).toHaveCount(0);
+    expect(await measureOf()).toMatchObject({ agg: "count", label: "Rows (proposed)" });
+    const versions = await api(page, "GET", "api/model/versions");
+    const saved = versions.find((v: { version: number }) => v.version === applied.appliedVersion);
+    expect([saved.authorType, saved.message]).toEqual(["agent", `Proposed by the assistant: Add a row count measure to ${table}`]);
+    expect(problems).toEqual([]);
+  } finally {
+    if (serverMode) await api(page, "PUT", "api/assistant-access/grants", { grantee: `user:${me.id}`, allowed: null });
+    await removeFixture(page, fixture, dashboards);
+  }
+});
+
 test("people's own Anthropic and OpenAI keys build dashboards, and are never shown again", async ({ page }) => {
   const problems = watchPage(page);
   const stamp = Date.now().toString(36);

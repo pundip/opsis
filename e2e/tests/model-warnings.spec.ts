@@ -91,6 +91,19 @@ test("join warnings on a model: a repeated key, and rules that carry over", asyn
       await expect(page.getByRole("heading", { name: /^\d+ warnings?$/ })).toHaveCount(0);
       await expect(shown).toHaveCount(0);
     });
+
+    await test.step("the v1 history link shows the table's versions from before V2, read only", async () => {
+      const link = page.getByRole("button", { name: "v1 history" });
+      await expect(link).toHaveAttribute("aria-expanded", "false");
+      await link.click();
+      const history = page.getByRole("region", { name: "v1 history" });
+      await expect(history).toContainText("Read only.");
+      // A table made in V2 has none; nothing in it restores.
+      await expect(history).toContainText("This table has no versions from before the workspace model.");
+      await expect(history.getByRole("button", { name: "Restore" })).toHaveCount(0);
+      await link.click();
+      await expect(history).toHaveCount(0);
+    });
     expect(problems).toEqual([]);
   } finally {
     await removeFixture(page, gifts, []);

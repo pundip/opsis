@@ -144,6 +144,21 @@ def get_model_version(
     return models.get_version(db, principal, _dataset(db, dataset, principal), version)
 
 
+@router.get("/models/{dataset}/v1-history")
+def list_v1_history(
+    dataset: str, db: Session = Depends(get_db), principal: Principal = Depends(read)
+) -> list[dict[str, Any]]:
+    """The table's versions from before the workspace model: read only."""
+    return models.v1_history(db, _dataset(db, dataset, principal))
+
+
+@router.get("/models/{dataset}/v1-history/{version}")
+def get_v1_version(
+    dataset: str, version: int, db: Session = Depends(get_db), principal: Principal = Depends(read)
+) -> dict[str, Any]:
+    return models.v1_version(db, principal, _dataset(db, dataset, principal), version)
+
+
 @router.post("/models/{dataset}/versions/{version}/restore")
 def restore_model_version(
     dataset: str,

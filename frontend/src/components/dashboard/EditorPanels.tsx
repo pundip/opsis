@@ -17,7 +17,7 @@ import {
   useRestoreDashboard,
 } from "../../lib/dashboard";
 import { countChanges, diffLines, withContext } from "../../lib/diff";
-import { timeAgo } from "../../lib/format";
+import { authorOf, timeAgo } from "../../lib/format";
 import { type Field as ModelField, GRAIN_LABELS, type Grain, RELATIVE_RANGES } from "../../lib/semantic";
 import { manifests, visualList } from "../../visuals/registry";
 import { ConfigForm } from "../ConfigForm";
@@ -506,7 +506,7 @@ export function HistoryPanel({ dashboardId, present, dirty, onRestored }: Histor
               <span className="font-medium">Version {version.version}</span>{" "}
               {version.current && <Badge>Latest saved</Badge>} {version.published && <Badge tone="good">Published</Badge>}
               <span className="block text-xs text-zinc-500">
-                {version.authorName}, {timeAgo(version.createdAt)}
+                {authorOf(version)}, {timeAgo(version.createdAt)}
                 {version.message && `: ${version.message}`}
               </span>
             </button>

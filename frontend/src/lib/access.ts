@@ -219,6 +219,11 @@ export interface DatasetAccess {
   exposures: { id: string; title: string; outside: string[]; shareLinks: number }[];
   /** False for the owner of a dataset an admin restricted: only admins change it. */
   canManage?: boolean;
+  /** A transform: the restricted datasets it reads, whose lists also decide who may use it (R6). */
+  inherited?: string[];
+  /** An admin let everyone who may use the transform use it, whatever those lists say. */
+  inheritanceWaived?: boolean;
+  inheritanceWaivedBy?: string | null;
 }
 
 export function useDatasetAccess(id: string, enabled: boolean) {

@@ -12,9 +12,10 @@ import {
   useRefreshDataset,
   useStreams,
 } from "../lib/data";
+import { useConfig } from "../lib/config";
 import { formatNumber, timeAgo } from "../lib/format";
 import {
-  Button, Card, Empty, ErrorNote, Field, Input, PageHeader, ROW, Select, StatusBadge, TD, TH,
+  Badge, Button, Card, Empty, ErrorNote, Field, Input, PageHeader, ROW, Select, StatusBadge, TD, TH,
 } from "../components/ui";
 
 const MODE_LABELS: Record<RefreshMode, string> = {
@@ -180,18 +181,33 @@ export function Datasets() {
   const refresh = useRefreshDataset();
   const [creating, setCreating] = useState(false);
   const hasConnections = (connections.data?.length ?? 0) > 0;
+  const sqlLab = useConfig().data?.features.sqlLab ?? false;
+  const navigate = useNavigate();
 
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader
         title="Datasets"
-        description="Tables pulled from your connections into local storage. Dashboards read these copies, never the source."
+        description="Tables pulled from your connections into local storage, and transforms built from them in SQL. Dashboards read these copies, never the source."
         actions={
-          !creating && (
-            <Button variant="primary" disabled={!hasConnections} onClick={() => setCreating(true)}>
-              New dataset
+          <>
+            <Link to="/lineage" className="self-center text-sm text-brand underline">
+              Lineage
+            </Link>
+            {sqlLab && (
+              <Link to="/sql-lab" className="self-center text-sm text-brand underline">
+                SQL Lab
+              </Link>
+            )}
+            <Button disabled={!datasets.data?.length} onClick={() => navigate("/transforms/new")}>
+              New transform
             </Button>
-          )
+            {!creating && (
+              <Button variant="primary" disabled={!hasConnections} onClick={() => setCreating(true)}>
+                New dataset
+              </Button>
+            )}
+          </>
         }
       />
       {creating && connections.data && (
@@ -227,16 +243,28 @@ export function Datasets() {
               {datasets.data?.map((dataset) => (
                 <tr key={dataset.id} className={ROW}>
                   <td className={TD}>
-                    <Link to={`/datasets/${dataset.id}`} className="font-medium text-brand underline">
+                    <Link
+                      to={dataset.kind === "transform" ? `/transforms/${dataset.id}` : `/datasets/${dataset.id}`}
+                      className="font-medium text-brand underline"
+                    >
                       {dataset.label}
                     </Link>
                     <span className="block font-mono text-xs text-zinc-500">{dataset.name}</span>
                   </td>
                   <td className={TD}>
-                    {dataset.connectionName}
-                    <span className="block text-xs text-zinc-500">{dataset.stream}</span>
+                    {dataset.kind === "transform" ? (
+                      <>
+                        <Badge>Transform</Badge>
+                        <span className="block text-xs text-zinc-500">version {dataset.transformVersion}</span>
+                      </>
+                    ) : (
+                      <>
+                        {dataset.connectionName}
+                        <span className="block text-xs text-zinc-500">{dataset.stream}</span>
+                      </>
+                    )}
                   </td>
-                  <td className={TD}>{dataset.refreshMode}</td>
+                  <td className={TD}>{dataset.kind === "transform" ? "built" : dataset.refreshMode}</td>
                   <td className={`${TD} text-right tabular-nums`}>
                     {dataset.snapshot ? formatNumber(dataset.snapshot.rowCount) : ""}
                   </td>
@@ -259,7 +287,7 @@ export function Datasets() {
                       busy={isActive(dataset.lastJob)}
                       onClick={() => refresh.mutate({ id: dataset.id })}
                     >
-                      Refresh
+                      {dataset.kind === "transform" ? "Build" : "Refresh"}
                     </Button>
                   </td>
                 </tr>

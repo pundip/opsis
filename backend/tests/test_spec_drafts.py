@@ -29,12 +29,11 @@ EXAMPLES = DRAFTS / "examples"
 VISUALS_DIR = Path("/app/visuals")
 DRAFT_NAMES = {
     "dashboard.schema.json",
-    "transform.schema.json",
     "visual-manifest.schema.json",
     "visual-package.schema.json",
 }
-# Promoted into spec/ in V2; their examples stay with the drafts' examples.
-PROMOTED = {"semantic-query.schema.json", "workspace-model.schema.json"}
+# Promoted into spec/ in V2 and V3; their examples stay with the drafts' examples.
+PROMOTED = {"semantic-query.schema.json", "transform.schema.json", "workspace-model.schema.json"}
 
 
 def _load(path: Path) -> Any:

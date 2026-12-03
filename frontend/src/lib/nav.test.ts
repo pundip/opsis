@@ -20,6 +20,7 @@ const config: AppConfig = {
     email: false,
     assistant: true,
     backups: false,
+    sqlLab: false,
   },
   calendar: {
     timezone: "Australia/Melbourne",
@@ -57,7 +58,10 @@ describe("navItems", () => {
     expect(paths(config, admin)).not.toContain("/schedules");
     const flipped = { ...config, features: { ...config.features, scheduledRefresh: true } };
     expect(paths(flipped, admin)).toContain("/schedules");
-    expect(paths(flipped, admin)).not.toContain("/sql-lab"); // not in v1
+    expect(paths(flipped, admin)).not.toContain("/sql-lab");
+    const lab = { ...config, features: { ...config.features, sqlLab: true } };
+    expect(paths(lab, admin)).toContain("/sql-lab");
+    expect(paths(lab, admin)).toContain("/lineage");
   });
 
   it("hides user management in single-admin mode only", () => {

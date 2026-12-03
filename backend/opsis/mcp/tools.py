@@ -33,7 +33,7 @@ from opsis.auth.principal import Permission, Principal
 from opsis.dashboards import patch as patches
 from opsis.db.models import Dashboard, Dataset
 from opsis.errors import ApiError
-from opsis.mcp import lenient
+from opsis.mcp import lenient, transform_tools
 from opsis.services import (
     access,
     audit,
@@ -41,6 +41,7 @@ from opsis.services import (
     dashboards,
     datasets,
     links,
+    model_proposals,
     model_suggestions,
     model_warnings,
     models,
@@ -76,6 +77,10 @@ class ToolContext:
     author_type: str = "agent"
     # Who is calling, for the debug log of forgiven input slips (see lenient.py).
     client: str = "an MCP client"
+    # "mcp" for the MCP server, "assistant" for the in-app assistant, which has tools
+    # of its own (assistant_only), and the conversation they are for.
+    surface: str = "mcp"
+    conversation_id: uuid.UUID | None = None
 
     def lists(self, schema_name: str, value: Any, what: str) -> Any:
         """A spec document from an agent, with single values read as lists of one."""
@@ -100,6 +105,8 @@ class Tool:
     # Name of a settings flag that must be on for the tool to exist at all.
     feature: str | None = None
     hints: Mapping[str, str] = field(default_factory=dict)
+    # Only the in-app assistant has it: its results are shown to the person there.
+    assistant_only: bool = False
 
 
 class ToolFailure(Exception):
@@ -146,6 +153,7 @@ GENERAL_HINTS = {
     ),
     "busy": "Wait a few seconds and call again.",
     "query_timeout": "Narrow the query: add a date range or filters, or use fewer dimensions.",
+    **transform_tools.HINTS,
 }
 
 
@@ -333,7 +341,7 @@ def _sample_values(ctx: ToolContext, workspace: Any, source: Any) -> dict[str, l
 def describe_dataset(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
     dataset = _dataset(ctx, db, args["dataset"])
     described = models.describe(db, ctx.principal, dataset)
-    detail = datasets.detail(db, dataset)
+    detail = datasets.detail(db, dataset, settings=ctx.settings, principal=ctx.principal)
     snapshot = detail.get("snapshot") or {}
     job = detail.get("lastJob") or {}
 
@@ -993,6 +1001,32 @@ def patch_workspace_model(ctx: ToolContext, db: Session, args: dict[str, Any]) -
     return {"version": state.version, "saved": saved, "warnings": warnings, "note": note}
 
 
+def propose_model_change(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
+    base = args.get("base_version")
+    proposed = model_proposals.propose(
+        db,
+        ctx.settings,
+        ctx.principal,
+        ops=args["ops"],
+        summary=str(args["summary"]),
+        base_version=None if base is None else int(base),
+        conversation_id=ctx.conversation_id,
+    )
+    changes = proposed.get("changes") or {}
+    return {
+        "proposal": proposed["id"],
+        "saved": False,
+        "tables": changes.get("tables", []),
+        "relationships": changes.get("relationships", []),
+        "warnings": proposed["warnings"][:MAX_WARNINGS],
+        "note": (
+            "Proposed, not saved. The person sees the change in the panel with Apply and "
+            "Discard buttons, and nothing changes until they apply it. Tell them in one or two "
+            "sentences what you proposed and why, and any warnings. Do not say it is saved."
+        ),
+    }
+
+
 def suggest_relationships(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
     tables = args.get("tables")
     if tables is not None:
@@ -1337,6 +1371,19 @@ _MESSAGE = {
     "maxLength": 500,
     "description": "A short note for the version history saying what changed and why.",
 }
+_TRANSFORM = {
+    "type": "string",
+    "description": 'A transform name from list_transforms, for example "gifts_clean".',
+}
+_DEFINITION = {
+    "type": "object",
+    "description": (
+        "A transform: `name` (lower case letters, digits and underscores), optional `label`, "
+        '`mode` "steps" with `steps` (each `id`, `name`, `sql` and optional `enabled`) or '
+        '`mode` "query" with one `query`. Each step is one SELECT over dataset and transform '
+        "names; `prev` is the step before it."
+    ),
+}
 
 
 def _schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -1588,6 +1635,38 @@ TOOLS: tuple[Tool, ...] = (
         "edit",
         Permission.MODELS_EDIT,
         writes=True,
+    ),
+    Tool(
+        "propose_model_change",
+        "Propose a model change",
+        "Propose a change to the workspace model for the person to review: new measures, "
+        "relationships, or a table's or field's label, description, format or hidden setting. "
+        "It is NOT saved: the person sees what it changes with an Apply button and decides. "
+        "Send JSON Patch `ops` on the model as get_workspace_model shows it (paths "
+        '"/tables/<table>/measures/<name>", "/tables/<table>/dimensions/<name>/label", '
+        '"/relationships/<id>"), `base_version` from get_workspace_model, and a one-sentence '
+        "`summary` of what the change does and why. It is checked as a save would be: when it "
+        "would add problems, they are listed and nothing is proposed. "
+        'Example input: {"base_version": 3, "summary": "Add an average gift measure to gifts", '
+        '"ops": [{"op": "add", "path": "/tables/gifts/measures/avg_amount", "value": {"agg": '
+        '"avg", "column": "amount", "label": "Average gift", "format": "currency_aud"}}]}',
+        _schema(
+            {
+                "base_version": {"type": "integer", "minimum": 0},
+                "ops": _OPS,
+                "summary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "description": "What the change does and why, in one sentence.",
+                },
+            },
+            ["ops", "summary"],
+        ),
+        propose_model_change,
+        "edit",
+        Permission.MODELS_EDIT,
+        assistant_only=True,
     ),
     Tool(
         "validate_workspace_model",
@@ -1853,11 +1932,143 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "get_job_status",
         "Get a job's status",
-        "Check a background job started by trigger_refresh. `status` is queued, running, "
-        "succeeded or failed; a failed job has an `error` explaining why. "
+        "Check a background job started by trigger_refresh, create_transform or "
+        "patch_transform. `status` is queued, running, succeeded or failed; a failed job has "
+        "an `error` explaining why (for a build, `result.failure` names the step). "
         'Example input: {"job_id": "9a1c2b3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d"}',
         _schema({"job_id": {"type": "string"}}, ["job_id"]),
         get_job_status,
+        "read",
+        Permission.DATASETS_EDIT,
+    ),
+    # ---- transforms, SQL and lineage (V3) ----
+    Tool(
+        "list_transforms",
+        "List transforms",
+        "List the transforms: datasets built in SQL from other datasets and transforms, with "
+        "their version, what each reads and how its last build went. Takes no arguments. "
+        "Example input: {}",
+        _schema({}),
+        transform_tools.list_transforms,
+        "read",
+        Permission.DATASETS_EDIT,
+    ),
+    Tool(
+        "get_transform",
+        "Get a transform",
+        "Get a transform's definition (its steps, each a SELECT where `prev` is the step "
+        "before), its version, what it reads and what reads it, its columns, and its last "
+        "build with the failing step if it failed. Call it before patch_transform. "
+        'Example input: {"transform": "gifts_clean"}',
+        _schema(
+            {
+                "transform": _TRANSFORM,
+                "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional. An older version's definition instead.",
+                },
+            },
+            ["transform"],
+        ),
+        transform_tools.get_transform,
+        "read",
+        Permission.DATASETS_EDIT,
+    ),
+    Tool(
+        "create_transform",
+        "Create a transform",
+        "Create a transform: a dataset built in SQL from other datasets and transforms. It is "
+        "built straight away and rebuilt whenever something it reads is refreshed. Row-level "
+        "security and access lists of what it reads carry over to it. Preview each step with "
+        "preview_transform_step first. Example input: "
+        '{"definition": {"name": "gifts_by_fund", "mode": "steps", "steps": [{"id": "source", '
+        '"name": "Source", "sql": "SELECT * FROM gifts"}, {"id": "by_fund", "name": "By fund", '
+        '"sql": "SELECT fund, SUM(amount) AS total FROM prev GROUP BY fund"}]}, '
+        '"message": "Gift totals by fund"}',
+        _schema({"definition": _DEFINITION, "message": _MESSAGE}, ["definition"]),
+        transform_tools.create_transform,
+        "edit",
+        Permission.DATASETS_EDIT,
+        writes=True,
+    ),
+    Tool(
+        "patch_transform",
+        "Change a transform",
+        "Change a transform with JSON Patch operations on its `definition` as get_transform "
+        "returns it, then rebuild it. `base_version` is the version you read. Every save is "
+        "a new version that can be restored. Example input: "
+        '{"transform": "gifts_clean", "base_version": 3, "ops": [{"op": "add", "path": '
+        '"/steps/-", "value": {"id": "trim_fund", "name": "Trim fund", "sql": "SELECT * '
+        'REPLACE (trim(fund) AS fund) FROM prev"}}], "message": "Trim the fund names"}',
+        _schema(
+            {
+                "transform": _TRANSFORM,
+                "base_version": {"type": "integer", "minimum": 1},
+                "ops": _OPS,
+                "message": _MESSAGE,
+            },
+            ["transform", "base_version", "ops"],
+        ),
+        transform_tools.patch_transform,
+        "edit",
+        Permission.DATASETS_EDIT,
+        writes=True,
+    ),
+    Tool(
+        "preview_transform_step",
+        "Preview a transform step",
+        "Run one step of a transform (saved, or a draft `definition`) and get its first rows "
+        "(at most 100) and how many rows it returns, read as you may see them (row-level "
+        "security applied). Leave out `step_id` for the last step. Nothing is saved. "
+        'Example input: {"transform": "gifts_clean", "step_id": "by_fund", "limit": 20}',
+        _schema(
+            {
+                "transform": _TRANSFORM,
+                "definition": _DEFINITION,
+                "step_id": {"type": "string", "description": "A step's `id`."},
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": transform_tools.MAX_STEP_ROWS,
+                },
+            }
+        ),
+        transform_tools.preview_transform_step,
+        "read",
+        Permission.DATASETS_EDIT,
+    ),
+    Tool(
+        "run_sql",
+        "Run a SQL query",
+        "Run one read-only SELECT over datasets and transforms by name, as in SQL Lab, and get "
+        "at most 1,000 rows (100 unless `limit` says more). It reads only the rows you may "
+        "see. For totals by fields of the model, run_query is usually better. "
+        'Example input: {"sql": "SELECT fund, COUNT(*) AS gifts FROM gifts GROUP BY fund '
+        'ORDER BY gifts DESC", "limit": 50}',
+        _schema(
+            {
+                "sql": {"type": "string", "minLength": 1, "maxLength": 20000},
+                "limit": {"type": "integer", "minimum": 1, "maximum": transform_tools.MAX_SQL_ROWS},
+            },
+            ["sql"],
+        ),
+        transform_tools.run_sql,
+        "read",
+        Permission.DATASETS_EDIT,
+        feature="sql_lab_on",
+    ),
+    Tool(
+        "get_lineage",
+        "Get a dataset's lineage",
+        "What a dataset or transform reads, directly or through other transforms, and what "
+        "reads it: transforms and the dashboards that use it. "
+        'Example input: {"name": "gifts"}',
+        _schema(
+            {"name": {"type": "string", "description": 'A dataset or transform, e.g. "gifts".'}},
+            ["name"],
+        ),
+        transform_tools.get_lineage,
         "read",
         Permission.DATASETS_EDIT,
     ),
@@ -1866,13 +2077,15 @@ TOOLS: tuple[Tool, ...] = (
 _BY_NAME = {tool.name: tool for tool in TOOLS}
 
 
-def available(settings: Settings, principal: Principal) -> list[Tool]:
+def available(settings: Settings, principal: Principal, *, assistant: bool = False) -> list[Tool]:
     """The tools this caller can use. Tools of features that are off do not exist,
-    and tools the caller's role or token cannot use are not offered."""
+    and tools the caller's role or token cannot use are not offered. The in-app
+    assistant (`assistant`) also has tools of its own."""
     return [
         tool
         for tool in TOOLS
         if (tool.feature is None or getattr(settings, tool.feature))
+        and (assistant or not tool.assistant_only)
         and principal.can(tool.permission)
         and principal.has_scope(tool.scope)
     ]
@@ -1955,8 +2168,13 @@ def call(ctx: ToolContext, name: str, arguments: Mapping[str, Any] | None) -> An
     """Run a tool. Returns its JSON-ready result, or raises ToolFailure with text
     written for the model that made the call."""
     tool = _BY_NAME.get(name)
-    offered = available(ctx.settings, ctx.principal)
-    if tool is None or (tool.feature is not None and not getattr(ctx.settings, tool.feature)):
+    assistant = ctx.surface == "assistant"
+    offered = available(ctx.settings, ctx.principal, assistant=assistant)
+    if (
+        tool is None
+        or (tool.feature is not None and not getattr(ctx.settings, tool.feature))
+        or (tool.assistant_only and not assistant)
+    ):
         raise _fail(
             "unknown_tool",
             f"There is no tool called {name!r}.",

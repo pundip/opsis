@@ -64,6 +64,7 @@ def public_config(settings: Settings) -> dict[str, Any]:
             "email": settings.feature_email,
             "assistant": settings.feature_assistant,
             "backups": settings.feature_backups,
+            "sqlLab": settings.sql_lab_on,
         },
         "calendar": {
             "timezone": settings.workspace_timezone,
