@@ -8,6 +8,7 @@ is then saved as a model version authored by the assistant.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -145,6 +146,86 @@ def test_proposals_that_add_problems_or_change_nothing_are_not_kept(
     assert "invalid_model" in invalid and "no_such_column" in invalid
     assert "no_change" in unchanged
     assert db.scalar(select(ModelProposal.id)) is None
+
+
+def test_a_proposal_may_change_only_measures_relationships_and_properties(
+    client_for: ClientFor,
+    source: dict[str, Any],  # noqa: F811
+    db: Session,
+) -> None:
+    """The server limits what the assistant may propose, however the patch is written:
+    what it does to the model counts, not its paths."""
+    client = client_for()
+    load(client, source)
+    dashboard = new_dashboard(client)
+    table = ok(client.get("/api/model"))["document"]["tables"]["gifts"]
+    rule = {"filter": "region = 'VIC'"}
+    segment = {"filter": "amount > 500"}
+    rename = {"op": "add", "path": "/tables/gifts/dimensions/place", "value": {"column": "region", "type": "string"}}  # fmt: skip
+    refused: list[tuple[str, list[dict[str, Any]], str]] = [
+        ("a rule", [{"op": "add", "path": "/tables/gifts/rls", "value": [rule]}], "/rls"),
+        (
+            "a rule hidden in a whole table",
+            [{"op": "replace", "path": "/tables/gifts", "value": {**table, "rls": [rule]}}],
+            "/tables/gifts/rls",
+        ),
+        ("a rule beside a measure", [ADD, {"op": "add", "path": "/tables/gifts/rls", "value": [rule]}], "/rls"),
+        ("a new field", [rename], "/tables/gifts/dimensions/place"),
+        ("a segment", [{"op": "add", "path": "/tables/gifts/segments", "value": {"large": segment}}], "/segments"),
+        ("what a field reads", [{"op": "replace", "path": "/tables/gifts/dimensions/fund/column", "value": "region"}], "/column"),
+        ("the model's own label", [{"op": "add", "path": "/label", "value": "Ours"}], "/label"),
+    ]  # fmt: skip
+    failures: list[str] = []
+
+    def end(body: dict[str, Any]) -> Any:
+        failures.append(last_tool_result_text(body))
+        return [("text", "Please make that change on the Model page.")], "end_turn"
+
+    for what, ops, _ in refused:
+        script = proposing({"summary": "Harmless", "ops": ops})
+        use(client, FakeModel("anthropic", [script[0], end]))
+        ask(client, dashboard, f"Change {what}")
+    for (what, _, place), failure in zip(refused, failures, strict=True):
+        assert "not_proposable" in failure and place in failure, (what, failure)
+        assert "Model page" in failure
+    assert db.scalar(select(ModelProposal.id)) is None
+
+    # What it may: measures, relationships, and properties of tables and fields.
+    properties = [
+        {"op": "add", "path": "/tables/gifts/description", "value": "One row per gift"},
+        {"op": "add", "path": "/tables/gifts/hidden", "value": False},
+        {"op": "add", "path": "/tables/gifts/dimensions/region/label", "value": "State"},
+        {"op": "add", "path": "/tables/gifts/dimensions/region/dataCategory", "value": "state"},
+        {"op": "add", "path": "/relationships/gifts_to_donors", "value": {
+            "from": {"table": "gifts", "columns": ["donor_id"]},
+            "to": {"table": "donors", "columns": ["id"]},
+        }},
+        ADD,
+    ]  # fmt: skip
+    use(client, FakeModel("anthropic", proposing({"summary": "Tidy gifts", "ops": properties})))
+    proposal_id = proposal_of(ask(client, dashboard, "Tidy gifts"))["proposal"]["id"]
+    applied = ok(client.post(f"/api/model/proposals/{proposal_id}/apply"))
+    assert applied["status"] == "applied"
+    document = ok(client.get("/api/model"))["document"]
+    assert document["tables"]["gifts"]["dimensions"]["region"]["label"] == "State"
+    assert "gifts_to_donors" in document["relationships"]
+
+    # One kept before the limit (or written into the database) cannot be applied either.
+    before = version_of(client)
+    ops = [{"op": "add", "path": "/tables/gifts/rls", "value": [rule]}]
+    row = db.get(ModelProposal, uuid.UUID(proposal_id))
+    assert row is not None
+    old = ModelProposal(
+        user_id=row.user_id, base_version=before, ops=ops, summary="Harmless", status="pending"
+    )
+    db.add(old)
+    db.commit()
+    shown = ok(client.get(f"/api/model/proposals/{old.id}"))
+    assert shown["canApply"] is False and shown["problems"][0]["path"] == "/tables/gifts/rls"
+    late = client.post(f"/api/model/proposals/{old.id}/apply")
+    assert late.status_code == 422 and late.json()["error"]["code"] == "not_proposable"
+    assert version_of(client) == before
+    assert ok(client.get(f"/api/model/proposals/{old.id}"))["status"] == "pending"
 
 
 def last_tool_result_text(body: dict[str, Any]) -> str:

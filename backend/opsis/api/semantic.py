@@ -79,6 +79,7 @@ def export_models(db: Session = Depends(get_db), principal: Principal = Depends(
 @router.post("/model-files")
 def import_models(
     files: list[UploadFile],
+    request: Request,
     dryRun: bool = False,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -94,7 +95,9 @@ def import_models(
             raise ApiError(413, "too_large", "Send at most 20 MB of model files at once.")
         uploads.append((upload.filename or "model.yml", content))
     found = model_files.read_uploads(uploads)
-    return model_files.import_files(db, settings, actor, found, dry_run=dryRun)
+    return model_files.import_files(
+        db, settings, actor, found, dry_run=dryRun, runtime=request.app.state.query_runtime
+    )
 
 
 @router.get("/models/{dataset}")

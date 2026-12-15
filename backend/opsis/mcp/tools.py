@@ -139,6 +139,10 @@ GENERAL_HINTS = {
         "Nothing was saved. Fix each problem at its path and call again. get_workspace_model "
         "with a `table` lists that table's columns and relationships."
     ),
+    "not_proposable": (
+        "Nothing was proposed. Propose only the parts you may, and tell the person to make the "
+        "rest on the Model page (the menu's Model). Do not retry this change."
+    ),
     "invalid_query": (
         "Fix each problem at its path. Field names are written dataset.field, exactly as "
         "describe_dataset returns them."
@@ -984,9 +988,10 @@ def patch_workspace_model(ctx: ToolContext, db: Session, args: dict[str, Any]) -
         base_version=int(args["base_version"]),
         message=args.get("message"),
         author_type=ctx.author_type,
+        runtime=ctx.runtime,
     )
     changed = _relationships_changed(args["ops"], state)
-    warnings = _model_warnings(ctx, db, only=changed) if changed else []
+    warnings = [*state.warnings, *(_model_warnings(ctx, db, only=changed) if changed else [])]
     saved = state.version != before
     note = (
         "Dashboards pick up the change on their next load."
@@ -1640,7 +1645,9 @@ TOOLS: tuple[Tool, ...] = (
         "propose_model_change",
         "Propose a model change",
         "Propose a change to the workspace model for the person to review: new measures, "
-        "relationships, or a table's or field's label, description, format or hidden setting. "
+        "relationships, or a table's or field's label, description, format, dataCategory or "
+        "hidden setting. Nothing else can be proposed (not row-level security, new fields or "
+        "tables): tell the person to change those on the Model page. "
         "It is NOT saved: the person sees what it changes with an Apply button and decides. "
         "Send JSON Patch `ops` on the model as get_workspace_model shows it (paths "
         '"/tables/<table>/measures/<name>", "/tables/<table>/dimensions/<name>/label", '

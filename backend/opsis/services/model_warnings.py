@@ -12,6 +12,10 @@ Per relationship:
   relationship into a restricted table**, found without data
   (`workspace.structure_warnings`).
 
+Per rule of a transform's table that replaces an input's rules, when a change writes,
+changes or confirms it: **whether it gives anyone wider access**
+(`services.replacements`). A save checks this itself (`workspace_model.save`).
+
 The v1 view of one table (`for_table`) shows its joins' warnings at `/joins/<n>`.
 """
 
@@ -32,6 +36,7 @@ from opsis.semantic.compiler import Source, UserContext, repeated_keys
 from opsis.semantic.relationships import Relationship
 from opsis.semantic.workspace import Workspace
 from opsis.services import query as queries
+from opsis.services import replacements
 from opsis.services import workspace_model as wm
 from opsis.settings import Settings
 from opsis.storage import snapshots
@@ -57,14 +62,18 @@ def check(
     only: Collection[str] | None = None,
 ) -> list[ModelWarning]:
     """The warnings for the workspace model, or for `document` (a whole valid model
-    about to be saved), as `principal` may see them. `only` limits them to some
-    relationships. It ends the database transaction before it reads any data."""
+    about to be saved: the replacement rules it declares are checked too), as
+    `principal` may see them. `only` limits them to some relationships. It ends the
+    database transaction before it reads any data."""
     state = wm.current(db)
     allowed = wm.visible_to(db, principal)
     stored = state.stored if document is None else ws.definition_of(document)
     full, _ = ws.effective(stored, state.datasets)
     workspace = wm.workspace_of(settings, state, full)
     user = queries.user_context(principal, None)
+    declared: list[ModelWarning] = []
+    if document is not None and only is None:
+        declared = replacements.warnings_before(db, settings, runtime, state, full)
     db.rollback()  # nothing to hold open while the data is read
 
     def shown(rel_id: str | None) -> bool:
@@ -81,7 +90,7 @@ def check(
         repeated = _repeated_key(settings, runtime, workspace, rel, user)
         if repeated is not None:
             found.append(repeated)
-    return found
+    return [*declared, *found]
 
 
 def for_table(warnings: list[ModelWarning], positions: Mapping[str, str]) -> list[ModelWarning]:

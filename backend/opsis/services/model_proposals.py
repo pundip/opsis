@@ -6,6 +6,10 @@ sees what it changes, with Apply and Discard. Nothing changes until they apply i
 the change is then saved as a model version authored by the assistant, with its
 summary as the version's note. A proposal belongs to the person the assistant
 worked for, and only they see it or act on it.
+
+It may propose measures, relationships, and the labels, descriptions, formats, data
+categories and hidden settings of tables and fields: nothing else (`outside`). Above
+all not a row-level security rule, which one click on a card should not change.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from sqlalchemy.orm import Session
 from opsis.auth.principal import Principal
 from opsis.db.models import ModelProposal
 from opsis.errors import ApiError
+from opsis.semantic import model as semantic
 from opsis.semantic import workspace as ws
 from opsis.services import audit
 from opsis.services import workspace_model as wm
@@ -28,6 +33,48 @@ from opsis.settings import Settings
 
 MAX_PENDING = 50  # per person: the oldest pending ones go first
 MESSAGE = "Proposed by the assistant: "
+
+TABLE_PROPERTIES = frozenset({"label", "description", "hidden"})
+FIELD_PROPERTIES = frozenset({"label", "description", "format", "hidden", "dataCategory"})
+MAY_PROPOSE = (
+    "The assistant may propose measures, relationships, and the label, description, format, "
+    "data category or hidden setting of a table or a field."
+)
+
+
+def _proposable(path: str) -> bool:
+    parts = [p.replace("~1", "/").replace("~0", "~") for p in path.split("/")[1:]]
+    if parts[:1] == ["relationships"]:
+        return True
+    if len(parts) < 3 or parts[0] != "tables":
+        return False
+    if parts[2] == "measures":
+        return True
+    if parts[2] == "dimensions":
+        return len(parts) == 5 and parts[4] in FIELD_PROPERTIES
+    return len(parts) == 3 and parts[2] in TABLE_PROPERTIES
+
+
+def outside(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[semantic.Problem]:
+    """The places a change touches that the assistant may not propose to change. The
+    model before and after are compared, so however the operations are written (a whole
+    table replaced, say), only what they do counts."""
+    return [
+        {"path": op["path"], "message": "The assistant may not propose a change here."}
+        for op in ws.diff_ops(before, after)
+        if not _proposable(op["path"])
+    ]
+
+
+def _refuse_outside(before: Mapping[str, Any], after: Mapping[str, Any]) -> None:
+    found = outside(before, after)
+    if found:
+        raise ApiError(
+            422,
+            "not_proposable",
+            f"{MAY_PROPOSE} This change does more, so a person has to make it on the Model page.",
+            found,
+        )
 
 
 def _names(ops: Sequence[Mapping[str, Any]], key: str) -> list[str]:
@@ -70,7 +117,8 @@ def propose(
     conversation_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """Check a change as a save would, and keep it for the person to apply. Refused
-    (422) when it would add problems or changes nothing they can see."""
+    (422) when it would add problems, changes nothing they can see, or changes
+    something the assistant may not propose to change."""
     if principal.user_id is None:
         raise ApiError(403, "forbidden", "Only a signed-in person can be shown a proposal.")
     state = wm.current(db)
@@ -88,6 +136,7 @@ def propose(
         raise ApiError(
             422, "no_change", "The model is already like that: there is nothing to propose."
         )
+    _refuse_outside(before, checked["document"])
     row = ModelProposal(
         user_id=principal.user_id,
         conversation_id=conversation_id,
@@ -142,10 +191,12 @@ def describe(
         entry["changes"] = _changes(row.ops)
         entry["problems"] = [{"path": "", "message": exc.message}]
         return entry
-    entry["changes"] = _changes(ws.diff_ops(before, checked.get("document") or before))
-    entry["problems"] = checked["problems"]
+    after = checked.get("document") or before
+    refused = outside(before, after)
+    entry["changes"] = _changes(ws.diff_ops(before, after))
+    entry["problems"] = [*checked["problems"], *refused]
     entry["warnings"] = checked["warnings"]
-    entry["canApply"] = row.status == "pending" and checked["valid"]
+    entry["canApply"] = row.status == "pending" and checked["valid"] and not refused
     return entry
 
 
@@ -156,7 +207,14 @@ def apply(
     row = _own(db, principal, proposal_id, lock=True)
     if row.status != "pending":
         raise ApiError(409, "not_pending", f"This proposal was already {row.status}.")
-    before = wm.current(db).version
+    state = wm.current(db)
+    before = state.version
+    checked, _ = wm.validate(
+        db, settings, principal, ops=row.ops, base_version=row.base_version
+    )  # a stale one is refused here (409), as the save would
+    if checked["valid"]:
+        visible = ws.visible_part(state.effective, wm.visible_to(db, principal))
+        _refuse_outside(visible, checked["document"])
     # Marked applied in the transaction that saves the model (wm.save commits it), so
     # two clicks cannot both apply it; a refused save rolls the mark back.
     row.status = "applied"

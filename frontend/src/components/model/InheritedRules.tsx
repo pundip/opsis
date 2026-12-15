@@ -29,6 +29,11 @@ function CheckResult({ check }: { check: ReplacementCheck }) {
           Nobody would see more of the transform than they may see of {check.replaces}.
         </p>
       )}
+      {check.peopleNotChecked > 0 && (
+        <p className="text-xs text-amber-700 dark:text-amber-400">
+          {check.peopleNotChecked} more people with attributes were not checked: only the first are.
+        </p>
+      )}
       <table aria-label="Who would see what" className="w-full text-xs">
         <thead>
           <tr className="text-left text-zinc-500">
@@ -73,7 +78,7 @@ function NewReplacement({ model, name, notes, rules }: { model: WorkspaceModel; 
   if (inputs.length === 0) return null;
   const rule: RlsEntry = {
     filter: filter.trim(),
-    ...(roles.trim() ? { roles: roles.split(",").map((r) => r.trim()).filter(Boolean) } : {}),
+    ...(roles.trim() ? { applies_to_roles: roles.split(",").map((r) => r.trim().toLowerCase()).filter(Boolean) } : {}),
     replaces: { table: input },
   };
   const checked = check.data && check.variables && JSON.stringify(check.variables.rule) === JSON.stringify(rule) ? check.data : null;
@@ -100,7 +105,7 @@ function NewReplacement({ model, name, notes, rules }: { model: WorkspaceModel; 
       <Field label="Filter" htmlFor="replace-filter" hint="On this table's columns, for example fund IN {{ user.attributes.funds }}">
         <Input id="replace-filter" value={filter} maxLength={2000} onChange={(e) => setFilter(e.target.value)} />
       </Field>
-      <Field label="Roles (optional)" htmlFor="replace-roles" hint="Comma separated. Empty: everyone but admins.">
+      <Field label="Roles (optional)" htmlFor="replace-roles" hint="viewer, editor or admin, comma separated. Empty: everyone but admins.">
         <Input id="replace-roles" value={roles} onChange={(e) => setRoles(e.target.value)} />
       </Field>
       <div className="flex flex-wrap gap-2">
@@ -133,7 +138,11 @@ function NewReplacement({ model, name, notes, rules }: { model: WorkspaceModel; 
 function Stale({ model, name, index, input, rule }: { model: WorkspaceModel; name: string; index: number; input: string; rule: RlsEntry }) {
   const check = useReplacementCheck();
   const patch = usePatchModel();
-  const trial: RlsEntry = { filter: rule.filter, ...(rule.roles ? { roles: rule.roles } : {}), replaces: { table: input } };
+  const trial: RlsEntry = {
+    filter: rule.filter,
+    ...(rule.applies_to_roles ? { applies_to_roles: rule.applies_to_roles } : {}),
+    replaces: { table: input },
+  };
   return (
     <div className="mt-1 space-y-2">
       <p className="text-xs text-amber-700 dark:text-amber-400">

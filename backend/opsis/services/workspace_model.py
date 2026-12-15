@@ -19,9 +19,10 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -85,6 +86,9 @@ class State:
     effective: dict[str, Any]  # stored, with a starter table for every other dataset
     generated: frozenset[str]
     updated_at: datetime | None = None
+    # From `save` only: warnings about the replacement rules it declared
+    # (`opsis.services.replacements`), which are checked against the data once.
+    warnings: tuple[dict[str, Any], ...] = ()
 
 
 # ---- reading ----------------------------------------------------------------------
@@ -519,6 +523,8 @@ def validate(
         return checked, None
     new, old = check(settings, state, allowed, full)
     stored = ws.normalise(full, state.stored, state.datasets)
+    if not new:
+        new = _refused_replacements(db, settings, principal, state, allowed, stored)
     warnings = [] if new else ws.structure_warnings(stored, state.datasets)
     checked = {
         "valid": not new,
@@ -565,9 +571,14 @@ def save(
     base_version: int | None = None,
     message: str | None = None,
     author_type: str = "user",
+    runtime: Any | None = None,
 ) -> State:
     """Store a change as a new version. Nothing is written when it changes nothing;
-    a layout it carries is saved without a version."""
+    a layout it carries is saved without a version. A replacement rule it declares is
+    then checked against the data (in one of `runtime`'s query slots): whether it gives
+    anyone wider access is audited, and returned in the state's `warnings`."""
+    from opsis.services import replacements  # avoids an import cycle
+
     record = _record(db, lock=True)
     assert record is not None
     state = _state(record, _rows(db))
@@ -622,7 +633,36 @@ def save(
                 detail={**detail, "version": record.version},
             )
     db.commit()
-    return current(db)
+    saved = current(db)
+    if not changed or not redeclared:
+        return saved
+    places = [(str(detail["table"]), int(detail["rule"]) - 1) for detail in redeclared]
+    full, _ = ws.effective(stored, state.datasets)
+    findings = replacements.check_declared(db, settings, runtime, saved, full, places)
+    replacements.record(db, actor, author_type, saved.version, findings)
+    return replace(saved, warnings=tuple(w for f in findings for w in f.warnings()))
+
+
+def _refused_replacements(
+    db: Session,
+    settings: Settings,
+    principal: Principal,
+    state: State,
+    allowed: Visible,
+    stored: Mapping[str, Any],
+) -> list[semantic.Problem]:
+    """What a save would say of the replacement rules a change declares (R4): a wrong
+    input, or one only an admin may replace."""
+    try:
+        _stamp(db, settings, principal, state, allowed, copy.deepcopy(dict(stored)))
+    except ApiError as exc:
+        if exc.code == "invalid_model":
+            return exc.details
+        return [
+            {"path": d.get("path", "/"), "message": f"{exc.message} {d.get('message', '')}".strip()}
+            for d in exc.details
+        ]
+    return []
 
 
 def _stamp(
@@ -782,7 +822,9 @@ def diff(db: Session, principal: Principal, first: int, second: int) -> dict[str
     }
 
 
-def restore(db: Session, settings: Settings, actor: Principal, number: int) -> State:
+def restore(
+    db: Session, settings: Settings, actor: Principal, number: int, *, runtime: Any | None = None
+) -> State:
     """Make the part of an old version the person may use current again, as a new
     version. History is never rewritten. Tables whose datasets are gone stay out."""
     state = current(db)
@@ -798,4 +840,4 @@ def restore(db: Session, settings: Settings, actor: Principal, number: int) -> S
     if gone:
         message += f" (without {', '.join(gone)}: they have no data now)"
     db.rollback()  # `save` locks the model and reads it again
-    return save(db, settings, actor, document=old, message=message)
+    return save(db, settings, actor, document=old, message=message, runtime=runtime)

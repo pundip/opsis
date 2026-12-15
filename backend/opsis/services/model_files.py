@@ -31,7 +31,7 @@ from opsis.auth.principal import Principal
 from opsis.errors import ApiError
 from opsis.semantic import model as semantic
 from opsis.semantic import workspace as ws
-from opsis.services import model_yaml, models
+from opsis.services import model_yaml, models, replacements
 from opsis.services import workspace_model as wm
 from opsis.settings import Settings
 
@@ -217,10 +217,12 @@ def import_files(
     files: list[tuple[str, bytes]],
     *,
     dry_run: bool,
+    runtime: Any | None = None,
 ) -> dict[str, Any]:
     """Check every file, then (unless a dry run or any file is wrong) save what
     changes. Each file is reported: changed, unchanged, invalid or unknown_dataset;
-    after saving, changed ones are `saved`, with the version."""
+    after saving, changed ones are `saved`, with the version. `warnings` are about the
+    rules of transform tables the files declare (`services.replacements`)."""
     state = wm.current(db)
     allowed = wm.visible_to(db, actor)
     visible = ws.visible_part(state.effective, allowed)
@@ -298,15 +300,26 @@ def import_files(
     if new:
         _attribute(new, parsed, report)
     valid = not any("problems" in e for e in report)
+    warnings: list[dict[str, Any]] = []
+    if dry_run and valid:
+        warnings = replacements.warnings_before(db, settings, runtime, state, full)
     db.rollback()  # nothing was written while checking
     if dry_run or not valid:
-        return {"applied": False, "valid": valid, "files": report}
+        return {"applied": False, "valid": valid, "files": report, "warnings": warnings}
     changed = [e for e in report if e["status"] == "changed"]
     if changed:
         names = ", ".join(e["file"] for e in changed)
         document = {**combined, "layout": layout} if isinstance(layout, dict) else combined
-        saved = wm.save(db, settings, actor, document=document, message=f"Imported from {names}")
+        saved = wm.save(
+            db,
+            settings,
+            actor,
+            document=document,
+            message=f"Imported from {names}",
+            runtime=runtime,
+        )
+        warnings = list(saved.warnings)
         for entry in changed:
             entry["status"] = "saved"
             entry["version"] = saved.version
-    return {"applied": True, "valid": True, "files": report}
+    return {"applied": True, "valid": True, "files": report, "warnings": warnings}

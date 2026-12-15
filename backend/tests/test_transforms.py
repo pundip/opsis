@@ -17,6 +17,7 @@ from typing import Any
 
 import psycopg
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -700,6 +701,123 @@ def test_a_replacement_rule_is_checked_audited_warned_about_and_goes_stale(
     assert world.rule("tiers", [tier_rule, wrong], status=422)["error"]["code"] == "invalid_model"
     on_source = {"filter": "region = 'VIC'", "replaces": {"table": "donors"}}
     assert world.rule("gifts", [on_source], status=422)["error"]["code"] == "invalid_model"
+
+
+def test_a_replacement_that_gives_wider_access_warns_wherever_it_is_saved_from(
+    world: World, db: Session, client_for: ClientFor
+) -> None:
+    world.rule("gifts", REGION_RULE)
+    world.make("by_fund", "SELECT fund, SUM(amount) AS total FROM gifts GROUP BY fund")
+    wide = {"filter": "fund IN {{ user.attributes.funds }}", "replaces": {"table": "gifts"}}
+    none = {"filter": "total < 0", "replaces": {"table": "gifts"}}
+
+    def warnings(body: dict[str, Any], code: str = "wider_access") -> list[dict[str, Any]]:
+        return [w for w in body["warnings"] if w["code"] == code]
+
+    def checks() -> list[dict[str, Any]]:
+        return [row.detail for row in audit(db, "model.rls_replacement_checked")]
+
+    # The YAML tab: Check says it before anything is saved, and the save says it again.
+    model = ok(world.admin.get("/api/model"))
+    document = model["document"]
+    document["tables"]["by_fund"]["rls"] = [wide]
+    checked = ok(world.admin.post("/api/model/validate", json={"document": document}))
+    assert checked["valid"], checked
+    (warning,) = warnings(checked)
+    assert warning["path"] == "/tables/by_fund/rls/0" and "vic" in warning["people"][0]
+    assert "gives wider access: " in warning["message"] and "gifts" in warning["message"]
+    assert checks() == []  # nothing was saved
+    body = {"document": document, "baseVersion": model["version"]}
+    saved = ok(world.admin.put("/api/model", json=body))
+    assert [w["people"] for w in warnings(saved)] == [warning["people"]]
+    (found,) = checks()
+    assert found == {
+        "table": "by_fund",
+        "rule": 1,
+        "replaces": "gifts",
+        "version": saved["version"],
+        "widerAccess": warning["people"],
+    }
+    # It is about the save: a model that was already so is read without checking again.
+    assert warnings(ok(world.admin.get("/api/model"))) == []
+
+    # One that shows nobody more: no warning, and the log says it was checked.
+    narrowed = world.rule("by_fund", [none])
+    assert warnings(narrowed) == [] and checks()[-1]["widerAccess"] == []
+
+    # An MCP client hears it too, from the check and from the save.
+    token = ok(world.admin.post("/api/tokens", json={"name": "t", "scopes": ["read", "edit"]}), 201)
+    mcp = Mcp(client_for(csrf=False, **world.settings), token["token"])
+    op = {"op": "add", "path": "/tables/by_fund/rls", "value": [wide]}
+    told = mcp.call("validate_workspace_model", ops=[op])
+    assert told["valid"] and [w["code"] for w in warnings(told)] == ["wider_access"]
+    version = mcp.call("get_workspace_model")["version"]
+    patched = mcp.call("patch_workspace_model", base_version=version, ops=[op])
+    assert patched["saved"] and "vic" in warnings(patched)[0]["people"][0]
+    assert patched["note"].startswith("Saved, but tell the user")
+    last = audit(db, "model.rls_replacement_checked")[-1]
+    assert last.actor_type == "agent" and last.detail["widerAccess"] == warning["people"]
+
+    # A folder of model files: the dry run says it, and so does the import.
+    world.rule("by_fund", [none])
+    name = "models/by_fund.yml"
+    entry = ok(world.admin.get("/api/model"))["document"]["tables"]["by_fund"]
+    text = yaml.safe_dump({"table": "by_fund", **entry, "rls": [wide]})
+    for dry_run in (True, False):
+        files = [("files", (name, text.encode(), "application/yaml"))]
+        report = ok(world.admin.post(f"/api/model-files?dryRun={dry_run}", files=files))
+        assert report["valid"] and report["applied"] is not dry_run, report
+        assert [w["code"] for w in report["warnings"]] == ["wider_access"]
+    assert checks()[-1]["widerAccess"] == warning["people"]
+
+    # Without data to compare, it says it could not check.
+    draft = {"definition": steps("unbuilt", "SELECT fund, COUNT(*) AS n FROM gifts GROUP BY fund")}
+    world.ids["unbuilt"] = ok(world.admin.post("/api/transforms", json=draft), 201)["id"]
+    op = {"op": "add", "path": "/tables/unbuilt", "value": {"rls": [none], "source": {"transform": "unbuilt"}}}  # fmt: skip
+    refused = world.change(op, status=422)  # a table needs data first
+    assert refused["error"]["code"] == "invalid_model"
+
+
+def test_the_roles_of_a_replacement_are_part_of_it(world: World, db: Session) -> None:
+    """Changing whom a replacement applies to is a new declaration: only those who may
+    write it may do it, it is audited, and the check uses the roles it has."""
+    world.rule("gifts", REGION_RULE)  # an admin set it, so only an admin may replace it
+    world.make("by_fund", "SELECT fund, SUM(amount) AS total FROM gifts GROUP BY fund")
+    rule = {"filter": "fund = 'Arts'", "replaces": {"table": "gifts"}}
+    world.rule("by_fund", [{**rule, "applies_to_roles": ["viewer"]}])
+    assert world.count(world.vic, "by_fund") == 0  # an editor: it is not for them
+    (first,) = audit(db, "model.rls_redeclared")
+    assert first.detail["roles"] == ["viewer"]
+
+    # An editor cannot widen the admin's replacement to editors, nor does a check say so.
+    path = "/tables/by_fund/rls/0/applies_to_roles"
+    widen = {"op": "replace", "path": path, "value": ["viewer", "editor"]}
+    refused = world.change(widen, status=403, client=world.vic)
+    assert "an admin set the rules of gifts" in refused["error"]["message"]
+    told = ok(world.vic.post("/api/model/validate", json={"ops": [widen]}))
+    assert told["valid"] is False
+    assert "Only an admin can replace the rules" in told["problems"][0]["message"]
+    assert world.count(world.vic, "by_fund") == 0
+
+    # An admin can: declared, audited and checked again.
+    world.change(widen)
+    assert world.column(world.vic, "by_fund", "fund") == ["Arts"]
+    assert [r.detail["roles"] for r in audit(db, "model.rls_redeclared")] == [
+        ["viewer"],
+        ["editor", "viewer"],
+    ]
+    last = audit(db, "model.rls_replacement_checked")[-1].detail
+    assert any("vic" in who for who in last["widerAccess"])
+
+    # The Model view's form sends the roles as the model stores them.
+    for roles, wider in ((["viewer"], False), (["viewer", "editor"], True)):
+        body = {"table": "by_fund", "rule": {**rule, "applies_to_roles": roles}}
+        world.rule("by_fund", [])
+        check = ok(world.admin.post("/api/model/replacement-check", json=body))
+        assert any("vic" in who for who in check["wider"]) is wider, check
+    unknown = {"table": "by_fund", "rule": {**rule, "roles": ["viewer"]}}
+    response = world.admin.post("/api/model/replacement-check", json=unknown)
+    assert error_of(response, 422)["code"] == "invalid_model"
 
 
 # ---- R6: restrictions inherited ----------------------------------------------------------

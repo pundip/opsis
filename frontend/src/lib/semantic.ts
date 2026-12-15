@@ -37,7 +37,9 @@ export interface ModelWarning {
     | "key_not_checked"
     | "ambiguous_path"
     | "key_types_differ"
-    | "relationship_to_restricted";
+    | "relationship_to_restricted"
+    | "wider_access"
+    | "wider_access_not_checked";
   path: string;
   message: string;
 }
@@ -236,6 +238,8 @@ export interface ModelImport {
   applied: boolean;
   valid: boolean;
   files: ModelFileResult[];
+  /** About rules of transform tables that the files change (saved ones, when applied). */
+  warnings?: ModelWarning[];
 }
 
 /** Import a zip of a models/ folder, or .yml files. dryRun only checks them. */

@@ -4,6 +4,7 @@ import { type ModelFileResult, useImportModels, useModels } from "../lib/semanti
 import type { Me } from "../lib/config";
 import { timeAgo } from "../lib/format";
 import { url } from "../lib/runtime";
+import { WarningList } from "../components/model/lists";
 import { Badge, Button, Card, Empty, ErrorNote, PageHeader, ROW, TD, TH } from "../components/ui";
 
 const RESULT: Record<ModelFileResult["status"], { label: string; tone: "good" | "bad" | "neutral" | "busy" }> = {
@@ -87,6 +88,7 @@ function ImportModels({ onClose }: { onClose: () => void }) {
                   ? "Every model is already the same. Nothing to save."
                   : `${changes} model${changes === 1 ? "" : "s"} will change.`}
           </p>
+          <WarningList label="Warnings about the import" warnings={report.warnings ?? []} />
           {!report.applied && report.valid && changes > 0 && (
             <Button className="mt-2" variant="primary" busy={run.isPending} onClick={() => run.mutate({ files, dryRun: false })}>
               Save {changes} model{changes === 1 ? "" : "s"}

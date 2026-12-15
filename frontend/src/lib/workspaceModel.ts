@@ -115,7 +115,8 @@ export interface InheritanceNote {
 /** A row-level security rule as the model stores it. */
 export interface RlsEntry {
   filter: string;
-  roles?: string[];
+  /** Empty: viewers and editors. */
+  applies_to_roles?: string[];
   replaces?: { table: string; rulesHash?: string };
 }
 
@@ -132,6 +133,8 @@ export interface ReplacementCheck {
   }[];
   /** Who would see rows of the transform they cannot see in what it reads. */
   wider: string[];
+  /** People with attributes past the most that are checked. */
+  peopleNotChecked: number;
 }
 
 /** Whether a rule that replaces an input's rules would show anyone more than they may see. */

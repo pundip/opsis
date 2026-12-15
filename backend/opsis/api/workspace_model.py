@@ -77,7 +77,7 @@ class SuggestIn(BaseModel):
 
 class ReplacementIn(BaseModel):
     """A rule of a transform's table that replaces an input's (R4), to check before
-    saving: `{"filter": ..., "roles": [...], "replaces": {"table": input}}`."""
+    saving: `{"filter": ..., "applies_to_roles": [...], "replaces": {"table": input}}`."""
 
     table: str
     rule: dict[str, Any]
@@ -90,14 +90,19 @@ class DateTableIn(BaseModel):
 
 
 def _described(
-    db: Session, settings: Settings, request: Request, principal: Principal
+    db: Session,
+    settings: Settings,
+    request: Request,
+    principal: Principal,
+    saved: wm.State | None = None,
 ) -> dict[str, Any]:
     """The model as the Model view shows it, with every warning (those that read
-    the data too)."""
+    the data too). `saved`: after a save, whose own warnings come first."""
     described = wm.describe(db, settings, principal)
-    described["warnings"] = model_warnings.check(
-        db, settings, request.app.state.query_runtime, principal
-    )
+    described["warnings"] = [
+        *(saved.warnings if saved is not None else ()),
+        *model_warnings.check(db, settings, request.app.state.query_runtime, principal),
+    ]
     return described
 
 
@@ -121,15 +126,16 @@ def put_model(
 ) -> dict[str, Any]:
     """Replace the part of the model you may use. A stale `baseVersion` is applied
     anyway when nobody changed the same places since; otherwise 409."""
-    wm.save(
+    saved = wm.save(
         db,
         settings,
         actor,
         document=wm.resolve_input(body.document, body.yaml),
         base_version=body.baseVersion,
         message=body.message,
+        runtime=request.app.state.query_runtime,
     )
-    return _described(db, settings, request, actor)
+    return _described(db, settings, request, actor, saved)
 
 
 @router.patch("")
@@ -142,8 +148,16 @@ def patch_model(
 ) -> dict[str, Any]:
     if not body.ops:
         raise ApiError(422, "invalid_patch", "Send at least one operation in `ops`.")
-    wm.save(db, settings, actor, ops=body.ops, base_version=body.baseVersion, message=body.message)
-    return _described(db, settings, request, actor)
+    saved = wm.save(
+        db,
+        settings,
+        actor,
+        ops=body.ops,
+        base_version=body.baseVersion,
+        message=body.message,
+        runtime=request.app.state.query_runtime,
+    )
+    return _described(db, settings, request, actor, saved)
 
 
 @router.post("/validate")
@@ -279,8 +293,8 @@ def restore_version(
     settings: Settings = Depends(get_settings),
     actor: Principal = Depends(write),
 ) -> dict[str, Any]:
-    wm.restore(db, settings, actor, version)
-    return _described(db, settings, request, actor)
+    saved = wm.restore(db, settings, actor, version, runtime=request.app.state.query_runtime)
+    return _described(db, settings, request, actor, saved)
 
 
 @router.post("/replacement-check")
