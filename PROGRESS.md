@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-03 (v2: V3 done, for review; your stack was rebuilt with V3 outside the checks)
+Last updated: 2026-12-15 (v2: V3 reviewed, no result changed on your stack; V4 in progress)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -11,15 +11,15 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V0 Plan | Done, reviewed |
 | V1 BYO agent | Done, reviewed; the review's follow-ups done |
 | V2 Workspace model and Model view | Done, reviewed (ADR-039 accepted); your stack migrated, no result changed |
-| V3 Data prep | Done, for review (ADR-040 proposed) |
-| V4 Slicers | Not started |
+| V3 Data prep | Done, reviewed (ADR-040 accepted); no result changed on your stack |
+| V4 Slicers | In progress |
 | V5 Visual SDK | Not started |
 | V6 Mobile | Not started |
 | V7 Export | Not started |
 
-## v2, V3: data prep (for review)
+## v2, V3: data prep (reviewed)
 
-V3 adds the Table view, transforms (datasets made in SQL, step by step), SQL Lab, lineage and the agent's help with SQL, with row-level security and restrictions carried through transforms (R3 to R6 of ADR-032). It began with the two follow-ups agreed at the V2 review. The choices made while building it are in ADR-040, proposed for this review. Your stack was rebuilt with V3 on 2026-12-03, outside the checks (see "Your stack and V3" below).
+V3 adds the Table view, transforms (datasets made in SQL, step by step), SQL Lab, lineage and the agent's help with SQL, with row-level security and restrictions carried through transforms (R3 to R6 of ADR-032). It began with the two follow-ups agreed at the V2 review. The choices made while building it are in ADR-040, accepted at the review. Your stack was rebuilt with V3 on 2026-12-03, outside the checks (see "Your stack and V3" below).
 
 ### The V2 review's follow-ups
 
@@ -49,7 +49,8 @@ V3 adds the Table view, transforms (datasets made in SQL, step by step), SQL Lab
 
 **Rebuilt with V3 on 2026-12-03 at 12:58 (Melbourne time), while the checks above ran, but not by them.** A `docker compose` build in your project `opsis` (the image is labelled with that project) made `opsis/app:dev` from this folder, with this V3 code, and recreated the api. As it started, the api ran migration 0015 (new tables and columns only, for transforms and their versions, job chains, SQL Lab history and the assistant's proposals; no data changed) and came up healthy, with no errors in its log. SQL Lab is on, as your stack runs in local mode.
 
-- **Not yet done on your stack:** `results-digest --compare /data/upgrade/results-digest-20261128-040111.json`, the check that no dashboard result changed. V3 should change none (every query reads the same files, now on the locked connection), but that has not been checked there.
+- **`results-digest --compare /data/upgrade/results-digest-20261128-040111.json`, run on 2026-12-15 for the review:** "No result changed." Of 25 results, the 23 that were there before are the same, and 2 are new since (the two visuals of The Bucket, made on 2026-12-01); none is missing and none fails. The comparison is kept beside the first file: `/data/upgrade/results-compared-20261215-105214.json` and its `.md`.
+- **Backed up again on 2026-12-15, before V4:** `python -m opsis backup` in your api container wrote `/backups/opsis-20261215-221143.tar` (16.3 MB, database revision 0015) into your `opsis_backups` volume; a copy with the same SHA-256 (`532f3632...8717c7`) is in `C:\Users\prakashm\opsis-backups\pre-v4\`. The image your stack runs is kept as `opsis/app:pre-v4` (`3df08edff069`), so a rebuild does not lose it.
 - **Going back to V2:** the V2 image is no longer on disk, and the rollback steps under V2 restore the backup from before V2. Going back to V2 itself would mean migrating the database down to 0014 with the V3 image (0015's downgrade removes only what V3 added, including any transforms, SQL Lab history and proposals made since), then building commit 729b6c9 and starting it. Those steps have not been tried.
 
 ## v2, V2: workspace model and Model view (reviewed)
@@ -374,6 +375,7 @@ M3.5 benchmark, in one line: 5 million rows on this laptop, typical queries 77 t
 
 ## Review outcomes so far
 
+- **V3 (data prep):** approved as built, ADR-040 accepted. V3-Q1: the assistant proposing transforms goes to the backlog. Before V4: a fresh backup of your stack. At the start of V4, two gaps found while checking what earlier reviews asked for: the server limits what a model proposal by the assistant may change (measures, relationships, and table and field properties), and a replacement rule that gives wider access warns wherever it is saved from (the YAML tab and MCP too, not only the Model page's form) and says so in the audit log.
 - **V2 (the workspace model and the Model view):** approved, ADR-039 accepted. V2-Q2: a small read-only "v1 history" link on each table's page, with no restore from it. The assistant may propose model changes (new measures, relationships, table and field properties) as a diff that you review and apply with one click: nothing changes until you click Apply, and the change is saved as a model version authored by the assistant. Both at the start of V3. V2-Q3, the migration of your stack, in this order: back it up; prove the backup restores in a separate scratch Compose project (it starts, and the dashboard count matches), then remove that project; write down the exact rollback steps here; rebuild your stack with V2 and run `results-digest --compare` against the saved file; show you the summary. If anything in the comparison was not predicted, stop and show you; otherwise continue with V3.
 - **V2 step 1 (the upgrade check):** approved, with the V1 review's fixes. ADR-038 accepted: the check covers every person and every share link. V2-Q1 agreed: a loop of joins is refused when a rule is on the loop or reachable from it; explicit path selection for that case goes to the backlog. The three old worktrees go if they hold nothing unsaved (they held nothing: removed). Then the report runs on your stack: V2 continues if nobody sees fewer rows and nothing needs fixing, and stops to show you otherwise. (It was clean, so V2 continues.)
 - **V1 (bring your own agent):** approved, ADR-036 accepted. The free model-list Test stays the default, plus an optional "Send a test message" (one short billed request) that shows whether the account can pay. A choice that is taken away asks the person to choose again. Switching personal keys off keeps the keys, and people can still delete their own. Usage stays in tokens; estimated cost per provider goes to the backlog. Before V2: test isolation, so that no test can reach your stack (every test stack with its own Compose project, an explicit env file, its own ports, never `.env`; the scripts refuse port 8080 and the project `opsis` with a clear error; a test that proves the guard). All done (ADR-037).
@@ -582,15 +584,14 @@ Not verified:
 - **Later (decided at V2 step 1):** explicit path selection for a loop of relationships that a rule could travel round: the model's author says which path the security filter takes, instead of the loop being refused.
 - **Agreed at the V2 review, for the start of V3:** a read-only "v1 history" link on each table's page (`semantic_model_versions`, no restore); the assistant proposing model changes as a diff that you apply with one click, saved as a version by the assistant. (Both done in V3.)
 - **Later (decided at V1):** estimated cost per provider beside the tokens on the Account page (prices differ per model and change, so they need a table to keep up to date).
+- **Later (decided at the V3 review):** the assistant in the dashboard editor proposing transforms the way it proposes model changes: a card with the steps, Apply and Discard, saved as a version by the assistant.
 - **Later (brief):** OAuth for the MCP server so it can be a claude.ai connector; TOTP second factor.
 
 ## Questions for review
 
 The V1 questions were answered at its review (see "Review outcomes so far").
 
-V2-Q1 was answered at the step 1 review, V2-Q2 and V2-Q3 at the V2 review (see "Review outcomes so far").
-
-- **V3-Q1. Should the assistant in the dashboard editor also propose transforms?** It now reads transforms, previews their steps and runs read-only SQL, but creates and changes none: it changes only the open dashboard (ADR-025), and model changes it only proposes. It could propose a new transform, or a change to one, the way it proposes model changes: a card showing the steps, with Apply and Discard, saved as a version by the assistant. MCP clients can already create and change transforms, and Ask the agent writes SQL in the editor for you to save.
+V2-Q1 was answered at the step 1 review, V2-Q2 and V2-Q3 at the V2 review, V3-Q1 at the V3 review (see "Review outcomes so far").
 
 From v1, still open:
 
@@ -598,9 +599,8 @@ From v1, still open:
 
 ## Exact next step
 
-1. **The V3 review:** ADR-040 (proposed) and V3-Q1. Your stack is already on V3 (see "Your stack and V3"); at your go-ahead, run `results-digest --compare` on it.
-2. **Then V4 (pages, slicers and Edit interactions).**
-3. **Still yours from M8**, unchanged: the three steps below.
+1. **V4 (pages, slicers and Edit interactions),** which begins with the two gaps found at the V3 review.
+2. **Still yours from M8**, unchanged: the three steps below.
 
 Your part of M8, then the M8 review:
 

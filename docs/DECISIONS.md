@@ -680,7 +680,7 @@ V2 builds ADR-031 (one workspace model) and R2 of ADR-032 (row-level security th
 **Left for later:** choosing a path explicitly through a loop that a rule could travel round (backlog, agreed at the V2 step 1 review); dashboards keep v1's reach for filters until V4; many-to-many stays on the backlog (ADR-031).
 
 ## ADR-040: Data prep as built in V3
-- **Status:** proposed, for the V3 review.
+- **Status:** accepted, V3 review (2026-12-15).
 
 V3 builds the Table view, transforms, SQL Lab and the agent's help with SQL (BUILD_BRIEF_V2 4.1 to 4.4) on the rules R3 to R6 and the four gates of ADR-032, and the two follow-ups agreed at the V2 review. These are the choices made while building it that the design left open, and the places it differs from the plan.
 
