@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-01 (v2: V5 ready for your review; your stack runs V4)
+Last updated: 2027-01-01 (v2: V5 ready for your review; your stack runs V5)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -13,23 +13,25 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V2 Workspace model and Model view | Done, reviewed (ADR-039 accepted); your stack migrated, no result changed |
 | V3 Data prep | Done, reviewed (ADR-040 accepted); no result changed on your stack |
 | V4 Slicers | Done, reviewed (ADR-041 accepted); your stack upgraded, no result changed |
-| V5 Visual SDK | Ready for review (ADR-042 proposed); your stack still runs V4 |
+| V5 Visual SDK | Ready for review (ADR-042 proposed); your stack upgraded, no result changed |
 | V6 Mobile | Not started |
 | V7 Export | Not started |
 
 ## v2, V5: imported visuals and the visual SDK (ready for review)
 
-V5 lets an admin add visuals that Opsis does not come with, written by hand or by an AI, without changing or rebuilding it (BUILD_BRIEF_V2 section 6, on ADR-034). The choices made while building it, and the places it differs from the plan, are in ADR-042, proposed for this review. It adds one database migration (0016). Your stack still runs V4.
+V5 lets an admin add visuals that Opsis does not come with, written by hand or by an AI, without changing or rebuilding it (BUILD_BRIEF_V2 section 6, on ADR-034). The choices made while building it, and the places it differs from the plan, are in ADR-042, proposed for this review. It adds one database migration (0016). Your stack runs V5 since the upgrade below.
 
 ### How to run it
 
-Your stack is not upgraded until you say so. To try V5 first, a demo on made-up data runs at http://localhost:24080 (Compose project `opsis-v5-demo`, reachable from this computer only):
+Your stack at http://localhost:8080 runs V5, with **Visuals** in the menu and none installed yet. "The candlestick example" in `sdk/visuals/README.md` says how to get the candlestick dashboard there.
+
+A demo on made-up data, with everything in place, runs at http://localhost:24080 (Compose project `opsis-v5-demo`, reachable from this computer only):
 
 - The dashboard "Share prices (V5)" has the candlestick chart with a company slicer and a date slicer. Click a candle, or drag over several.
 - The dashboard "A visual that a local AI wrote (V5)" uses one as it came from the AI.
 - **Visuals** in the menu has the prompt for an AI, the import and the installed visuals. Another visual by the same AI waits there, to be tried in the playground and installed.
 
-To remove the demo after the review: `docker compose -p opsis-v5-demo down -v`. After an upgrade, "The candlestick example" in `sdk/visuals/README.md` says how to get the same dashboard in your own stack.
+To remove the demo after the review: `docker compose -p opsis-v5-demo down -v`.
 
 ### What V5 built
 
@@ -59,7 +61,7 @@ To remove the demo after the review: `docker compose -p opsis-v5-demo down -v`. 
   - **What it got wrong made the check and the prompt better:** role names may have `_`, sample data that miscounts is only a warning, and the prompt now says how to sort rows, how to read highlighted values and what to look at last. The last of these changes came after the tries.
   - A large model (Claude, GPT) was not tried.
 - **`results-digest --compare` on a copy of your stack's data** (your backup of 2027-01-01, made just before the V4 upgrade): **"No result changed"** for all 25 results, counting relative dates from 2027-01-01, 2026-12-15 and 2026-07-15. All 1,508 requests of the V4 check, recorded on V4 and sent again to V5, give the same answers, and all 21 saved versions open. Pictures of every dashboard, V4 beside V5, differ only in the order of bars, slices and rows in two of them (V4-Q1).
-- **Going back to V4 was tried** on the copy, with a dashboard that uses an imported visual: it needs the migration undone first, because V4 does not start on a V5 database (see "Upgrading your stack" below).
+- **Going back to V4 was tried** on the copy, with a dashboard that uses an imported visual: it needs the migration undone first, because V4 does not start on a V5 database (see "Your stack upgraded to V5" below).
 - **The checks did not touch your stack.** The smoke tests and the copy ran in projects of their own, removed afterwards with the copy of your data. The backup file was only read.
 - **Not checked:** real Safari on a Mac or an iPhone (WebKit here is the test browser for Windows), and a screen reader on an imported visual (what it offers one is up to its author; the tile's own table view works as for any chart).
 
@@ -73,9 +75,15 @@ To remove the demo after the review: `docker compose -p opsis-v5-demo down -v`. 
 - **Found on the way, fixed:** in the editor, selecting a visual whose options were not all set counted as an unsaved change; and the assistant's **Send** looked ready for a moment in which pressing it did nothing. Both were there before V5.
 - **I installed two test browsers on this PC without asking:** Firefox and WebKit for Playwright, about 530 MB in its own folder (`%LOCALAPPDATA%\ms-playwright`), separate from any browser you use. The sandbox test needs them, and `npm run smoke` now installs them where they are missing.
 
-### Upgrading your stack, when you approve it
+### Your stack upgraded to V5 (2027-01-01)
 
-A fresh backup and a digest on V4, a rebuild from `main`, migration 0016 (one new table, run at the start), and `results-digest --compare`. The V4 image is kept as `opsis/app:pre-v5`. To go back, undo the migration with the V5 image before starting V4 (tried on the copy; it removes the imported visuals, and nothing else):
+Done at your go-ahead. The review of V5 itself (ADR-042) is still open.
+
+- **Before:** no job was running, and the database was at revision 0015. `python -m opsis backup` wrote `/backups/opsis-20270101-223408.tar` (16.3 MB) into your `opsis_backups` volume; a copy with the same SHA-256 (`f54e55c3...76ce3e`) is in `C:\Users\prakashm\opsis-backups\pre-v5\`. The data files in it are the same as in the backup that V5 was tested on. `python -m opsis results-digest` then recorded what every dashboard shows on V4, in `/data/upgrade/results-digest-20270101-113430.json`.
+- **Rebuilt** from `main` at a2bd853: `docker compose build api` while V4 kept running, then `docker compose up -d --no-build --wait api`. The image has the same layers as the build that was tested. Migration 0016 ran at the start, and the stack was away for less than 20 seconds. Only the api and config-check containers were recreated; Postgres and proxytest kept running, and sample-mysql stays stopped, as it was. The log has no errors.
+- **`results-digest --compare`:** "No result changed" for all 25 results, against that digest, and for the 23 that are also in the one from before V2 (2026-11-28). Kept beside the digests: `results-compared-20270101-113551.json` and `results-compared-v5-with-20261128.json`, each with its `.md`.
+- **Opened read-only through the API:** all 6 dashboards, with no warning, and all 21 saved versions. The Visuals page is there, with nothing installed. The MCP server answers.
+- **Going back to V4:** the V4 image is kept as `opsis/app:pre-v5`. V4 does not start on a V5 database, so the migration is undone with the V5 image first, which removes the imported visuals and nothing else (tried on the copy):
 
 ```
 docker compose stop api
@@ -741,11 +749,10 @@ From v1, still open:
 
 ## Exact next step
 
-1. **Your review of V5:** ADR-042, and "To report at the review" in the V5 section. A demo on made-up data runs at http://localhost:24080 (see "How to run it" there).
-2. **Your stack, if you approve it:** it still runs V4. The upgrade is a fresh backup, a rebuild from `main` (migration 0016, one new table) and `results-digest --compare`. A copy of your data showed no change.
-3. **V6 (mobile),** after the review.
-4. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
-5. **Still yours from M8**, unchanged: the three steps below.
+1. **Your review of V5:** ADR-042, and "To report at the review" in the V5 section. Your stack runs V5 already. A demo on made-up data runs at http://localhost:24080 (see "How to run it" there).
+2. **V6 (mobile),** after the review.
+3. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
+4. **Still yours from M8**, unchanged: the three steps below.
 
 Your part of M8, then the M8 review:
 
