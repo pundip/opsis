@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-15 (v2: V3 reviewed, no result changed on your stack; V4 in progress)
+Last updated: 2027-01-01 (v2: V4 built, ready for your review; your stack still runs V3)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -12,38 +12,54 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V1 BYO agent | Done, reviewed; the review's follow-ups done |
 | V2 Workspace model and Model view | Done, reviewed (ADR-039 accepted); your stack migrated, no result changed |
 | V3 Data prep | Done, reviewed (ADR-040 accepted); no result changed on your stack |
-| V4 Slicers | In progress |
+| V4 Slicers | Built, ready for review (ADR-041 proposed); no result changed on a copy of your stack |
 | V5 Visual SDK | Not started |
 | V6 Mobile | Not started |
 | V7 Export | Not started |
 
-## v2, V4: pages, slicers and Edit interactions (in progress)
+## v2, V4: pages, slicers and Edit interactions (ready for review)
 
-Paused on 2026-12-15, part-way. The work since commit 7309ce1 is in the working tree: not committed, not pushed, and not on your stack, which stays on V3. ADR-041 is not written yet, so the choices it needs to record are listed here.
+V4 adds slicers, pages and Edit interactions (BUILD_BRIEF_V2 section 5, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-041, proposed until your review. It began with the two gaps found at the V3 review. It was paused half-way on the `v4-wip` branch and finished by another model, which checked the earlier work first (see "Checked when the work changed hands"). It adds no database migration. Your stack still runs V3.
 
-**Built, on the server:** dashboard spec version 2 (`spec/dashboard.schema.json`), with older specs upgraded when read and never rewritten (`dashboards/upgrade.py`); slicers, pages and the interactions matrix (`dashboards/slicers.py`, `interactions.py`, `checks.py`, `tables.py`, `semantic/reach.py`); the routes `slicer-options` (also for share links) and `/dashboards/interactions`; highlight rows; warnings for filters that filter nothing; emails page by page without slicers.
+### What V4 built
 
-**Built, in the browser:** the types and data hooks (`lib/dashboard.ts`), what each item's request needs (`lib/interactions.ts`, no tests yet) and the URL state with slicers and the page. Nothing of V4 can be seen in the app yet.
+- **The two gaps from V3** (commit 7309ce1): a model proposal by the assistant may change only measures, relationships and the properties of tables and fields, compared before and after, so a rule hidden in a replaced table is refused too. A replacement rule that gives wider access warns wherever it is saved from (the YAML tab, MCP, model files, a restored version) and is audited (`model.rls_replacement_checked`).
+- **Slicers** (`dashboards/slicers.py`, `SlicerFrame.tsx`, `slicer/`): tiles of six types: list, dropdown, buttons, a number range, dates (between, relative, before, after) and a hierarchy (periods or text, up to six levels). One slicer filters every visual on its page whose data the model relates to its field, on other tables too, and narrows what other slicers offer. It can reach chosen pages or all of them, and can be shown on several pages with one selection. Options: title, one or several values, Select all, search, Clear, order, direction of the buttons, and what the dashboard opens with.
+- **Edit interactions** (the toolbar's button; `interactions.matrix`): select a slicer or a visual, and each other visual shows Filter, Highlight (bar and pie charts) or None, or says that the model does not relate them.
+- **Pages:** tabs at the bottom, each with its own grid; add, rename, move and delete them, and move a visual to another page. A slicer of another page that filters this one shows its selection above the page.
+- **The address** keeps the page, the filters, what slicers select and what was clicked, so a reload or a link opens the same view, on share links too. Links made before V4 still open.
+- **Dashboards as `specVersion` 2** (`spec/dashboard.schema.json`, promoted; `dashboards/upgrade.py`): older ones are upgraded when they are read, and stored versions are never rewritten. Where V4's rule would reach more visuals than v1's did, the upgrade writes v1's answer down, so no number changes.
+- **Warnings after a save** for what filters nothing: a filter or slicer that the model relates to nothing, a filter whose visuals are gone. Filters gain "Applies to".
+- **The agent:** `list_visuals` has slicers with ready-made examples; `get_dashboard` gives each item's page and what a slicer cannot reach; the guide and the assistant's instructions cover slicers, Edit interactions and pages, and the assistant knows which page is on your screen. No new tools.
+- **KPI comparisons** move every date range on the KPI's date field together. v1 moved only the first, and compared with the wrong days when a dashboard had two.
 
-**Checked:** all 573 backend tests (the new ones are `test_interactions.py` and `test_slicers.py`, against SQL), backend lint, and the frontend typecheck, lint and 78 unit tests. **Not run:** any smoke test.
+### Checked when the work changed hands
 
-**Left to do:**
-- Server: searching a hierarchy finds matches at lower levels, and `slicer-options` answers `searched`.
-- Viewer: page tabs, the slicer component, selection chips of the current page only, highlight in bar and pie charts, the same on share links.
-- Editor: add and set up slicers, pages, a page for each item, sharing a slicer across pages, "Applies to" for filters, Edit interactions, warnings. The JSON tab must save the `spec` the check returns, not what was typed.
-- MCP tools, the agent guide and the assistant's prompt.
-- `e2e/tests/slicers.spec.ts` and the smoke tests in all three modes; two smoke tests still use specVersion 1.
-- `spec/drafts/v2/README.md`, ADR-041, "Docs to update", commit and push.
+All 573 backend tests and 78 frontend tests of the earlier work passed. Reading its server code against the list of choices found four things, now fixed and tested:
 
-**Choices for ADR-041:**
-- Relations follow the compiler; an ambiguous path counts as not related, and a hierarchy is judged on all its fields together.
-- A value clicked in a visual filters only its own page, and never narrows a slicer. Slicers narrow each other, except those that share a selection.
-- Select all filters nothing, so rows with a blank value stay. A selection that no longer fits its slicer filters nothing.
-- A sync group needs the same fields, kind and default; filtering wins over highlighting when its members disagree.
-- Highlight is a second query, drawn over the whole; a visual that cannot highlight is filtered.
-- A KPI comparison now uses all the date ranges on its field together (v1 moved only the first), which could show in a results-digest compare.
+- A date slicer whose mode had changed kept filtering by an end that it no longer shows, and a malformed date in a link would have made every visual fail.
+- A KPI's comparison moved a date range but not separate periods picked beside it (January and March), so it compared unlike days. It now shows no comparison then.
+- A hierarchy slicer asked for a path that does not fit its levels offered every value instead of refusing.
+- The upgrade's description promised more than it does: two cases cannot be written down and are reported in the editor instead (ADR-041).
 
-**To report at the review:** V3 read a replacement rule's roles from the wrong key, so an editor could change whom an admin's rule applies to, with no admin check or audit (fixed in 7309ce1). And an unsaved dashboard could filter on a restricted dataset its editor may not use, which gave away totals (fixed, with a test).
+**One choice changed:** Select all, then unticking some values, is now kept as "all but these". Keeping the list of the rest made links longer than proxies accept, and left out values that a later refresh brings. The other choices stand.
+
+### How V4 was checked
+
+- **Backend:** 609 pytest tests pass (456 after V3). New: `tests/test_interactions.py` (the model relates a field to a query exactly when the compiler accepts it, on random models; every kind of selection as conditions; scope, shared selections, Edit interactions; the upgrade asks the same queries as v1 did; what a spec is refused and warned about) and `tests/test_slicers.py` (real queries against SQL: a date and a list slicer filtering visuals of two tables with one visual left out, every kind of slicer, what slicers offer and to whom, highlighting, restricted tables, emails). `ruff check`, `ruff format --check` and `mypy --strict` pass.
+- **Frontend:** typecheck, lint and 135 unit tests (77 after V3). The main chunk is 1,088 kB (326 kB gzipped; 1,039 and 311 kB after V3).
+- **Smoke tests in all three places** (`npm run smoke`): at the root 17 passed (3 skipped), under `/opsis` 17 passed (3 skipped), in server mode 19 passed (1 skipped), two more in each than after V3. `e2e/tests/slicers.spec.ts` is new: the brief's "done when" (a date and a list slicer filter visuals of two related tables, one visual set to None stays, a reload keeps it all), then every type of slicer, highlighting, a slicer on two pages with one selection, Undo, and the same view on a share link. `mcp.spec.ts` gains an agent adding a slicer to the dashboard that is open in the editor. The dashboards of specVersion 1 in `smoke.spec.ts` still save and open.
+- **`results-digest --compare` on a copy of your stack's data:** your backup of 2026-12-15 restored into a scratch Compose project, its digest recorded with the V3 image your stack runs, then compared with V4: **"No result changed"** for all 25 results of your 6 dashboards, counting relative dates from 2027-01-01, 2026-12-15 and 2026-07-15 (a new financial year). Three of your KPIs compare with the previous year, so the change to comparisons is covered.
+- **Beyond the digest,** which opens each dashboard as it starts: 1,508 requests (every dashboard, draft and published, with other dates, filter values and clicks) recorded on V3 and sent again to V4: no answer differs. All 21 saved versions of your dashboards open as specVersion 2, valid, with no warning. Pictures of every dashboard in light and dark, V3 beside V4, show the same numbers.
+- **Not checked:** slicers with a screen reader, and on a phone (V6 builds the phone layout).
+- **Your stack was not touched:** the smoke tests and the copy ran in projects of their own, removed afterwards with the copy of your data. The backup file was only read.
+
+### To report at the review
+
+- **A security bug in V3, fixed:** the roles of a replacement rule were read from the wrong key, so an editor could change whom an admin's rule applies to, with no admin check and no entry in the audit log (commit 7309ce1). Your stack has it until it is rebuilt.
+- **Another, fixed:** an unsaved dashboard could filter by a field of a restricted dataset its editor may not use, and the totals gave its values away.
+- **Going back to V3 after an upgrade:** there is no database migration to undo, so it is starting the V3 image again (kept as `opsis/app:pre-v4`). Tried on the copy: V3 opens a dashboard that V4 has saved and its visuals work (a slicer shows an error in its tile), but refuses to save it until you restore a version from before V4 in its **History**, which works.
+- **Bars, slices and rows in "Default order"** can change places between two runs, in V3 as well (V4-Q1 under "Questions for review").
 
 ## v2, V3: data prep (reviewed)
 
@@ -218,7 +234,7 @@ The in-app guide (`docs/guide`) is not edited in v2 runs (brief v2, rule 7). Wha
 - **V1:** chapter 8 (the providers table: the workspace's Claude key only for people an admin allows, your own Anthropic and OpenAI keys, Ollama with `OLLAMA_ENABLED`; the picker and its "add a key" message; a revoke stopping a request at its next step); chapter 1 (the Account page's AI providers section and its usage table); chapter 7 (admins: the Users page's AI assistant tab, per person and per group, personal keys on or off, deactivating deletes keys); chapter 9 (settings: `ANTHROPIC_API_KEY` optional, `OLLAMA_ENABLED`, the upgrade note). After the review: chapter 1 (the Account page's "Send a test message", which costs a fraction of a cent and shows whether the key's account can pay, and which needs a default model for an OpenAI key); chapter 7 (personal keys switched off: kept, not used or tested, and their owners can still delete them).
 - **V2:** chapter 4 (one workspace model; the Model page: the canvas, dragging a field onto a field and the key check, the table panel with fields and the measures form, "Through relationship", the YAML tab with Check and Save, History and restore; starter tables; "Generate a date table"; the "Model tables" pages at `/models`; model files, `models/workspace-model.yml` beside `models/<table>.yml`); chapter 5 (relationships instead of joins: many to one or one to one, filter direction, security filter, active and inactive, a measure that names a relationship, left or inner, paths of any length and ties, Suggest relationships; the warnings are now per relationship, and the one about rules that do not carry over is gone); chapter 7 (row-level security through relationships: what a rule on a lookup hides in related tables, `securityFilter: both`, inactive relationships carry nothing, loops a rule could travel round are refused, a restricted table's rules still filter related tables, and asking for its fields gives 403); chapter 8 (MCP: `get_workspace_model`, `patch_workspace_model`, `validate_workspace_model`, `suggest_relationships`; the assistant's new tools); chapter 9 (the upgrade: back up, `results-digest` before, the migration, `--compare` after; the date table's daily refresh needs `FEATURE_SCHEDULED_REFRESH`; current limits). New screenshots of the Model page.
 - **V3:** chapter 3 (a dataset's page: the Table view, typing a column filter, the profile and quick actions; the Lineage page; chains on the Jobs page); a new chapter on data prep (transforms: steps and `prev`, One query, previews, quick actions, Ask the agent, Save and build, versions and restore, a failed build; SQL Lab: who may use it, `FEATURE_SQL_LAB`, history, Ask the agent, Save as transform); chapter 4 (the assistant's proposed model changes with Apply and Discard; the v1 history link; a transform's table in the Model view: "Rules from what it reads", replacements, "Check who would see what", "Confirm it"); chapter 7 (rules carried through transforms and when they are not, replacements and who may write them, restrictions carried to a transform and the admin waiver, sharing a dashboard that reads a transform; previews and SQL Lab read your own rows while builds read every row); chapter 8 (the MCP tools for transforms, SQL and lineage; the in-app assistant reads transforms and proposes model changes; Ask the agent); chapter 9 (`FEATURE_SQL_LAB`, `SQL_LAB_MAX_ROWS`, `TRANSFORM_TIMEOUT_SECONDS`, `TRANSFORM_MEMORY_LIMIT_MB`; migration 0015). New screenshots of the Table view, the transform editor, SQL Lab and Lineage.
-- **V4:** chapter 6 (pages, slicers, Edit interactions, links with slicer state).
+- **V4:** chapter 4 (the assistant may propose only measures, relationships and the properties of tables and fields); chapter 6 (slicers: the six types and their options, "It filters", "Also show it on", "Start with what is selected now", Select all, what narrows the values a slicer offers; Edit interactions: Filter, Highlight, None and "Not related"; pages: the tabs at the bottom, a page's menu, a visual's Page; "Applies to" on a filter; the warnings after a save; "Reset filters"; links that keep the page and what slicers select; the JSON tab with `specVersion` 2; a KPI's comparison with more than one date filter; emailed dashboards page by page, without slicers); chapter 7 (the wider-access warning for a replacement rule wherever it is saved from, and its entry in the audit log); chapter 8 (MCP: slicers in `list_visuals`, each item's page and `notRelated` in `get_dashboard`, warnings with every save; the assistant knows the page on your screen). New screenshots of the editor (its toolbar has Edit interactions, and page tabs at the bottom), a slicer's settings and Edit interactions.
 - **V5:** a new chapter on imported visuals and the playground; chapter 6 (the visual picker).
 - **V6:** chapter 6 (phone layout), chapter 1 (using Opsis on a phone).
 - **V7:** chapters 6 and 7 (export, its permission and audit), chapter 9 (the renderer service).
@@ -433,6 +449,13 @@ Run: `copy .env.local.example .env`, `docker compose up -d`, open http://localho
 - The Model view: `pages/ModelView.tsx`, `components/model/` (the React Flow canvas, side panels, YAML, history), `lib/workspaceModel.ts` and `lib/modelGraph.ts`.
 - The upgrade check: `python -m opsis results-digest` (`services/results_digest.py`, ADR-038), and `--compare` after an upgrade.
 
+**Pages, slicers and Edit interactions (V4)**
+- `opsis/dashboards/`: `slicers.py` (selections as conditions, what a slicer offers), `interactions.py` (what filters, highlights or leaves alone an item), `checks.py` (what the schema cannot check, and warnings), `tables.py` (the tables a spec reads), `upgrade.py` (specVersion 1 to 2 on read), `spec.py` (the queries). `opsis/semantic/reach.py`: what the model relates to what, as the compiler does.
+- Routes: `POST /api/dashboards/{id}/slicer-options` (also on share links) and `POST /api/dashboards/interactions` (for the editor).
+- Frontend libraries: `lib/slicers.ts` (selections), `interactions.ts` (what a request needs), `pages.ts`, `slicerSetup.ts` (types and their options), `highlight.ts`, `urlState.ts`.
+- Frontend components in `components/dashboard/`: `DashboardView` (the view that the viewer, the editor and share links use), `Tile`, `SlicerFrame` and `slicer/`, `PageTabs`, `SlicerPanel`, `EditInteractions`, `PageField`.
+- `e2e/tests/slicers.spec.ts`.
+
 **Platform (M1 and catch-up)**
 - `compose.yml` profiles: `server` (worker), `caddy`, `tunnel`, `ollama`, `proxytest`, `sample`. A one-shot `config-check` service gates `api` and `worker`.
 - `opsis/settings.py`: all flags, fail-fast rules (ADR-014), `base_path` derived from `PUBLIC_BASE_URL`, `TRUSTED_PROXIES`.
@@ -587,13 +610,13 @@ Not verified:
 - No TOTP second factor (a later item in the brief).
 - "View as" shows a person's data, not whether they may open the dashboard.
 - A dashboard's owner cannot be changed in the UI, and a deleted owner leaves admins and existing shares as the only way in.
-- Share links show filters but no "reset filters" control; reloading without `?s=` resets them.
 - Lockouts can be used to lock someone out for a while by guessing their email; they back off from one minute to an hour. The per-address limit only works if the api sees real client addresses, which depends on `TRUSTED_PROXIES` being right.
 - The MCP SDK is on 2.3, a new major version, used through its low-level API.
 - The live event hub lives in the single api process; several processes would need Postgres LISTEN/NOTIFY (R5).
 - A right-hand axis showing counts can have decimal tick labels.
-- Bundle size: main chunk 962 kB (about 289 kB gzipped): 914 kB before V2, whose Model page panels added 48 kB; ECharts (562 kB), Monaco (3.4 MB) and the Model view's canvas (React Flow and dagre, 304 kB) are lazy.
-- Queries reach related tables in any number of steps, but a dashboard's filters keep v1's reach (at most two relationships from an item's table) until V4 migrates dashboards. The query builder has one filter row.
+- Bundle size: main chunk 1,088 kB (326 kB gzipped): 962 kB after V2, 1,039 kB after V3; slicers, pages and Edit interactions added 48 kB. ECharts (562 kB), Monaco (3.4 MB) and the Model view's canvas (React Flow and dagre, 304 kB) are lazy.
+- The query builder has one filter row.
+- A visual with no sort ("Default order") shows its bars, slices or rows in the order DuckDB returns them, which can differ from one run to the next (in V3 too): see V4-Q1.
 - A repeated join key is found by comparing the values as stored: two that differ only after the join casts one side's type are not seen.
 - Merge refresh does not remove rows deleted in the source (Salesforce included) until a full rebuild. One job runs at a time, so a long refresh delays a scheduled backup or email. Datasets cannot be edited after creation.
 - Google Sheets refresh in full only (a sheet has no change marker). Dates in sheets must be formatted as dates to be read as dates. With an OAuth app in Testing status, Google ends the sign-in after 7 days (reconnect, or publish the app). Picking a spreadsheet from the list needs the Google Drive API enabled in the OAuth client's project.
@@ -621,14 +644,20 @@ The V1 questions were answered at its review (see "Review outcomes so far").
 
 V2-Q1 was answered at the step 1 review, V2-Q2 and V2-Q3 at the V2 review, V3-Q1 at the V3 review (see "Review outcomes so far").
 
+New, for the V4 review:
+
+- **V4-Q1. Visuals with no sort.** With "Default order", a bar or pie chart or a table shows its groups in whatever order DuckDB returns them, and two runs of the same query can differ. V3 does this too: it came up while comparing pictures of your dashboards. I suggest a fixed default: the largest value first in bar and pie charts, as Power BI does, and the first column in tables. Not changed in V4, because it changes how existing dashboards look.
+
 From v1, still open:
 
 - **Q1. Emailed dashboards carry numbers, not pictures of charts** (ADR-026): a KPI's value and its comparison, the first 10 rows of each other visual with a bar beside a chart's first measure, and a link to the dashboard. Pictures would need a headless browser in the image (a few hundred MB more, and a browser to keep patched), while tables show reliably in every mail client. Is that enough for v1? (V7's renderer service, if you approve it, could later add them.)
 
 ## Exact next step
 
-1. **V4 (pages, slicers and Edit interactions),** which begins with the two gaps found at the V3 review.
-2. **Still yours from M8**, unchanged: the three steps below.
+1. **Your review of V4:** ADR-041 and V4-Q1. A demo of V4 on made-up data runs at http://localhost:24080 (Compose project `opsis-v4-demo`, reachable from this computer only); its dashboard "Slicers and pages (V4)" has every kind of slicer. To remove it after the review: `docker compose -p opsis-v4-demo down -v`.
+2. **Your stack, if you approve it:** it still runs V3. The upgrade is a fresh backup, a rebuild from `main` (no database migration) and `results-digest --compare`. A copy of your data showed no change.
+3. **V5 (the visual SDK),** after the review.
+4. **Still yours from M8**, unchanged: the three steps below.
 
 Your part of M8, then the M8 review:
 

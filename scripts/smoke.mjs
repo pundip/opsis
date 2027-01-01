@@ -9,7 +9,8 @@
 //      API, email, the worker, and the assistant on Claude's API
 // 1 and 2 run in the project opsis-test, 3 in opsis-test-server. Each starts from
 // nothing, with fresh random secrets, and is removed afterwards, data and all.
-// OPSIS_TEST_PORT_OFFSET moves the ports, OPSIS_TEST_PROJECT renames the projects.
+// OPSIS_TEST_PORT_OFFSET moves the ports, OPSIS_TEST_PROJECT renames the projects: with
+// both, runs can go side by side.
 //
 //   npm run smoke                  all three, building the test image first
 //   npm run smoke -- --no-build    all three, with the test image as it is
@@ -91,11 +92,14 @@ function exec(command, commandArgs, options = {}) {
   return result.status ?? 1;
 }
 
-function playwright(url, env = {}) {
-  return exec("npx", ["playwright", "test", ...extra], {
+function playwright(stack, stage, url, env = {}) {
+  const name = `${stack.project}-${stage}`;
+  const status = exec("npx", ["playwright", "test", ...extra], {
     cwd: join(ROOT, "e2e"),
-    env: { ...process.env, OPSIS_URL: url, OPSIS_FAKE_MODEL: "1", OPSIS_MODE: "local", ...env },
+    env: { ...process.env, OPSIS_URL: url, OPSIS_FAKE_MODEL: "1", OPSIS_MODE: "local", OPSIS_TEST_RUN: name, ...env },
   });
+  rmSync(join(ROOT, "e2e", ".auth", `${name}.json`), { force: true });
+  return status;
 }
 
 /** On a failure, the api's last lines, before the stack is removed. */
@@ -125,14 +129,14 @@ try {
       const google = { OPSIS_FAKE_GOOGLE_URL: local.url("FAKE_GOOGLE_PORT", "") };
       if (run("--root")) {
         up(local, AT_ROOT);
-        if (playwright(local.url("HTTP_PORT"), google) !== 0) {
+        if (playwright(local, "root", local.url("HTTP_PORT"), google) !== 0) {
           failed.push("root");
           showLogs(local, AT_ROOT);
         }
       }
       if (run("--subpath")) {
         up(local, SUBPATH);
-        if (playwright(local.url("PROXYTEST_PORT", "/opsis/"), google) !== 0) {
+        if (playwright(local, "subpath", local.url("PROXYTEST_PORT", "/opsis/"), google) !== 0) {
           failed.push("sub-path");
           showLogs(local, SUBPATH);
         }
@@ -145,7 +149,7 @@ try {
     try {
       server.compose(SERVER, ["down", "-v", "--remove-orphans"]);
       up(server, SERVER);
-      const status = playwright(server.url("PROXYTEST_PORT", "/opsis/"), {
+      const status = playwright(server, "server", server.url("PROXYTEST_PORT", "/opsis/"), {
         OPSIS_MODE: "server",
         OPSIS_ADMIN_EMAIL: admin.email,
         OPSIS_ADMIN_PASSWORD: admin.initial,
@@ -160,7 +164,6 @@ try {
       }
     } finally {
       server.remove(SERVER);
-      rmSync(join(ROOT, "e2e", ".auth"), { recursive: true, force: true });
     }
   }
 } catch (error) {

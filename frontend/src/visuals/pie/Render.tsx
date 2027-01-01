@@ -14,7 +14,7 @@ export default function Render({ data, item, config, theme, calendar, onSelect }
       option={result.option}
       label={`${item.title ?? "Pie"} chart`}
       onClick={
-        onSelect && result.categoryField
+        onSelect && result.selectable && result.categoryField
           ? (event) => {
               const value = result.categories?.[event.dataIndex];
               if (value !== undefined && value !== null) {

@@ -1,51 +1,43 @@
 // One dashboard tile: fetches the item's data and renders its visual.
-import { Suspense, useState } from "react";
-import { ApiError } from "../../lib/api";
+import { Suspense, useMemo, useState } from "react";
 import type { AppConfig } from "../../lib/config";
 import {
   type DataSource,
   type Item,
+  type SetViewState,
   type Spec,
   type ViewState,
   bindingGrain,
   useItemData,
 } from "../../lib/dashboard";
+import { withSelected } from "../../lib/highlight";
 import { GRAIN_LABELS, type Grain } from "../../lib/semantic";
 import type { ChartTheme } from "../../lib/theme";
 import { manifests, renderers } from "../../visuals/registry";
-import { Badge } from "../ui";
+import { RlsBadge, TileError, TileMessage } from "./Tile";
 
 const CALENDAR_LADDER: Grain[] = ["year", "quarter", "month", "week", "day"];
 const FISCAL_LADDER: Grain[] = ["fiscal_year", "fiscal_quarter", "fiscal_month", "week", "day"];
 const CHARTS = new Set(["bar", "line", "area", "combo", "pie", "scatter"]);
 
-interface Props {
+/** What every tile of a dashboard receives: a visual here, a slicer in SlicerFrame. */
+export interface TileProps {
   dashboardId: string;
   item: Item;
   spec: Spec;
   source: DataSource;
   state: ViewState;
-  onState: (next: ViewState) => void;
+  onState: SetViewState;
   theme: ChartTheme;
   calendar: AppConfig["calendar"];
   editing?: boolean;
 }
 
-function Message({ children, tone = "muted" }: { children: React.ReactNode; tone?: "muted" | "error" }) {
-  return (
-    <div
-      role={tone === "error" ? "alert" : undefined}
-      className={`grid h-full place-items-center p-2 text-center text-xs ${tone === "error" ? "text-red-700 dark:text-red-400" : "text-zinc-500"}`}
-    >
-      <div>{children}</div>
-    </div>
-  );
-}
-
-export function ItemFrame({ dashboardId, item, spec, source, state, onState, theme, calendar, editing }: Props) {
+export function ItemFrame({ dashboardId, item, spec, source, state, onState, theme, calendar, editing }: TileProps) {
   const manifest = manifests[item.visual];
   const [asTable, setAsTable] = useState(false);
   const data = useItemData(dashboardId, item, spec, source, state);
+  const shown = useMemo(() => (asTable && data.data ? withSelected(data.data) : data.data), [asTable, data.data]);
   const Renderer = renderers[asTable ? "table" : item.visual];
   const config = item.config ?? {};
 
@@ -57,14 +49,12 @@ export function ItemFrame({ dashboardId, item, spec, source, state, onState, the
 
   const own = state.cross.find((c) => c.source === item.id);
   const crossEnabled = Boolean(spec.interactions?.crossFilter && manifest?.capabilities?.crossFilter);
-  const select = (field: string, value: unknown, label: string) => {
-    const rest = state.cross.filter((c) => c.source !== item.id);
-    const same = own && own.field === field && own.values[0] === value;
-    onState({
-      ...state,
-      cross: same ? rest : [...rest, { field, values: [value as string | number | boolean], source: item.id, label }],
+  const select = (field: string, value: unknown, label: string) =>
+    onState((now) => {
+      const rest = now.cross.filter((c) => c.source !== item.id);
+      const same = now.cross.some((c) => c.source === item.id && c.field === field && c.values[0] === value);
+      return { ...now, cross: same ? rest : [...rest, { field, values: [value as string | number | boolean], source: item.id, label }] };
     });
-  };
 
   const measureTitle = data.data?.columns
     ?.filter((c) => c.role === "measure")
@@ -74,30 +64,20 @@ export function ItemFrame({ dashboardId, item, spec, source, state, onState, the
 
   let body: React.ReactNode;
   if (!manifest || !Renderer) {
-    body = <Message tone="error">There is no visual called "{item.visual}".</Message>;
+    body = <TileMessage tone="error">There is no visual called "{item.visual}".</TileMessage>;
   } else if (data.isError) {
-    const details = data.error instanceof ApiError ? data.error.details : [];
-    body = (
-      <Message tone="error">
-        {data.error.message}
-        {details.map((d) => (
-          <span key={d.message} className="mt-1 block">
-            {d.message}
-          </span>
-        ))}
-      </Message>
-    );
-  } else if (!data.data) {
-    body = <Message>Loading...</Message>;
-  } else if (data.data.empty && item.visual !== "text") {
-    body = <Message>{editing ? "Choose fields for this visual in the panel on the right." : "This visual has no fields yet."}</Message>;
-  } else if (!data.data.empty && data.data.rows.length === 0) {
-    body = <Message>No data for the current filters.</Message>;
+    body = <TileError error={data.error} />;
+  } else if (!shown) {
+    body = <TileMessage>Loading...</TileMessage>;
+  } else if (shown.empty && item.visual !== "text") {
+    body = <TileMessage>{editing ? "Choose fields for this visual in the panel on the right." : "This visual has no fields yet."}</TileMessage>;
+  } else if (!shown.empty && shown.rows.length === 0) {
+    body = <TileMessage>No data for the current filters.</TileMessage>;
   } else {
     body = (
-      <Suspense fallback={<Message>Loading...</Message>}>
+      <Suspense fallback={<TileMessage>Loading...</TileMessage>}>
         <Renderer
-          data={data.data}
+          data={shown}
           item={item}
           config={config}
           theme={theme}
@@ -116,17 +96,16 @@ export function ItemFrame({ dashboardId, item, spec, source, state, onState, the
           <h3 className="mr-auto truncate text-sm font-medium" style={{ color: theme.inkSecondary }} title={title}>
             {title}
           </h3>
-          {data.data?.rlsBypassed && (
-            <span title="Row-level security rules exist on this data but do not apply to your role, so you are seeing every row.">
-              <Badge tone="bad">RLS bypassed</Badge>
-            </span>
-          )}
+          {data.data?.rlsBypassed && <RlsBadge />}
           {data.isFetching && data.data && <span className="text-xs text-zinc-500">Updating</span>}
           {canDrill && grain && (
             <select
               aria-label="Group dates by"
               value={grain}
-              onChange={(event) => onState({ ...state, grains: { ...state.grains, [item.id]: event.target.value as Grain } })}
+              onChange={(event) => {
+                const next = event.target.value as Grain;
+                onState((now) => ({ ...now, grains: { ...now.grains, [item.id]: next } }));
+              }}
               className="rgl-no-drag rounded border bg-transparent px-1 py-0.5 text-xs"
               style={{ borderColor: theme.axis, color: theme.inkSecondary }}
             >

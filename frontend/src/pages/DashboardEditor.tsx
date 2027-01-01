@@ -1,12 +1,14 @@
-// The dashboard editor: a grid to arrange visuals, side panels to configure them,
-// undo and redo, version history, a JSON tab onto the same spec, and the assistant.
+// The dashboard editor: pages of visuals and slicers to arrange, side panels to set
+// them up, Edit interactions, undo and redo, version history, a JSON tab onto the same
+// spec, and the assistant.
 import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { AssistantPanel } from "../components/dashboard/AssistantPanel";
-import { Canvas } from "../components/dashboard/Canvas";
+import { DashboardView } from "../components/dashboard/DashboardView";
+import { InteractionsBar, ReactionRow, selects } from "../components/dashboard/EditInteractions";
 import { FiltersPanel, HistoryPanel, ItemPanel, SettingsPanel } from "../components/dashboard/EditorPanels";
-import { FiltersBar } from "../components/dashboard/FiltersBar";
+import { SlicerPanel } from "../components/dashboard/SlicerPanel";
 import { LeaveGuard } from "../components/LeaveGuard";
 import { Badge, Button, ErrorNote, Input } from "../components/ui";
 import { ApiError, apiGet } from "../lib/api";
@@ -20,8 +22,10 @@ import {
   EMPTY_STATE,
   defaultConfig,
   newId,
+  tableOf,
   useDashboard,
   useDashboardEvents,
+  useEffects,
   useFieldsFor,
   usePublishDashboard,
   useRestoreDashboard,
@@ -30,9 +34,12 @@ import {
   useValidateSpec,
 } from "../lib/dashboard";
 import { useHistory } from "../lib/history";
+import { SLICER, isSlicer } from "../lib/interactions";
+import { addPage, currentPage, moveToPage, movePage, placeFor, removeItems, removePage, renamePage, updateItem, usedIds } from "../lib/pages";
 import { useModels } from "../lib/semantic";
+import { kindFor } from "../lib/slicerSetup";
 import { useChartTheme } from "../lib/theme";
-import { visualList } from "../visuals/registry";
+import { manifests, visualList } from "../visuals/registry";
 
 const MonacoJson = lazy(() => import("../components/dashboard/MonacoJson"));
 
@@ -52,6 +59,23 @@ function ProblemList({ problems }: { problems: Problem[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** What the saved draft does that may not be what was meant. */
+function WarningList({ warnings }: { warnings: Problem[] }) {
+  if (warnings.length === 0) return null;
+  return (
+    <details open className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+      <summary className="cursor-pointer font-medium">
+        {warnings.length === 1 ? "Something may not do what you meant" : `${warnings.length} things may not do what you meant`}
+      </summary>
+      <ul className="mt-1 list-disc space-y-1 pl-5">
+        {warnings.map((warning) => (
+          <li key={warning.path + warning.message}>{warning.message}</li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -78,7 +102,8 @@ function JsonTab({ spec, onApply, dark }: { spec: Spec; onApply: (spec: Spec) =>
     validate.mutate(parsed, {
       onSuccess: (result) => {
         setProblems(result.problems);
-        if (result.valid) onApply(parsed as Spec);
+        // In the current format, whatever specVersion was typed.
+        if (result.valid && result.spec) onApply(result.spec);
       },
     });
   };
@@ -129,6 +154,8 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
   const [tab, setTab] = useState<Tab>("dashboard");
   const [message, setMessage] = useState("");
   const [state, setState] = useState<ViewState>(EMPTY_STATE);
+  const [interacting, setInteracting] = useState(false);
+  const justAdded = useRef<string | null>(null);
   const save = useSaveDashboard(id);
   const publish = usePublishDashboard(id);
   const restore = useRestoreDashboard(id);
@@ -138,7 +165,12 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
   const models = useModels();
   const theme = useChartTheme(spec.theme);
   const dirty = spec !== saved;
-  const item = spec.items.find((i) => i.id === selected) ?? null;
+  const page = currentPage(spec, state)?.id;
+  const showPage = (id: string | undefined) => setState((now) => ({ ...now, page: id }));
+  // What is selected is on the page shown. While interactions are edited it may be on
+  // another: a slicer can filter several pages.
+  const item = spec.items.find((i) => i.id === selected && (interacting || i.page === page)) ?? null;
+  const effects = useEffects(spec, interacting || Boolean(item && isSlicer(item)));
 
   // Live updates: the assistant, another person or another tab saved a version.
   const live = useRef({ dirty, version: dashboard.version, tab });
@@ -193,22 +225,32 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
   };
 
   const datasets = useMemo(() => (models.data ?? []).filter((m) => m.hasData).map((m) => m.dataset), [models.data]);
-  const usedDatasets = useMemo(
-    () => [...new Set(spec.items.map((i) => i.dataset).filter((d): d is string => Boolean(d)))].sort(),
-    [spec.items],
-  );
+  const usedDatasets = useMemo(() => {
+    const read = spec.items.filter((i) => !isSlicer(i)).map((i) => tableOf(i, manifests[i.visual]));
+    return [...new Set(read.filter((d): d is string => Boolean(d)))].sort();
+  }, [spec.items]);
   const fieldsByDataset = useFieldsFor(usedDatasets);
   const allFields = useMemo(() => {
     const seen = new Set<string>();
     return Object.values(fieldsByDataset).flat().filter((f) => !seen.has(f.ref) && seen.add(f.ref));
   }, [fieldsByDataset]);
 
+  // A new item can be below what the window shows. The grid places it a moment later.
+  useEffect(() => {
+    const added = justAdded.current;
+    if (!added) return;
+    justAdded.current = null;
+    const timer = setTimeout(() => document.querySelector(`[data-item="${added}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 100);
+    return () => clearTimeout(timer);
+  }, [spec.items]);
+
   // Keyboard: Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, except while typing in a field or
   // answering a dialog.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      if (target.closest("input, textarea, select, .monaco-editor")) return;
+      // A checkbox or a slider, as slicers have, holds no text to undo.
+      if (target.closest("input:not([type=checkbox], [type=radio], [type=range]), textarea, select, .monaco-editor")) return;
       if (document.querySelector("dialog[open]")) return;
       if (!(event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
@@ -221,24 +263,30 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
     return () => window.removeEventListener("keydown", onKey);
   }, [history]);
 
-  const updateItem = (next: Item) => history.set({ ...spec, items: spec.items.map((i) => (i.id === next.id ? next : i)) });
-  const addVisual = (manifest: Manifest) => {
-    const size = manifest.defaultSize ?? { w: 6, h: 6 };
-    const width = Math.min(size.w, spec.layout.columns);
-    // Continue the last row if the new visual fits beside the previous one, else start a row.
-    const last = spec.items.at(-1)?.position;
-    const beside = last && last.x + last.w + width <= spec.layout.columns;
-    const bottom = Math.max(0, ...spec.items.map((i) => i.position.y + i.position.h));
-    const added: Item = {
-      id: newId("v", [...spec.items.map((i) => i.id), ...(spec.filters ?? []).map((f) => f.id)]),
+  const changeItem = (next: Item) => history.set((now) => updateItem(now, next, manifests));
+  const removeItem = (id: string) => {
+    history.set((now) => removeItems(now, [id], manifests));
+    setSelected(null);
+  };
+  const add = (prefix: string, size: { w: number; h: number }, rest: Omit<Item, "id" | "position" | "page">) => {
+    const added: Item = { id: newId(prefix, usedIds(spec)), ...(page ? { page } : {}), position: placeFor(spec, page, size), ...rest };
+    history.set({ ...spec, items: [...spec.items, added] });
+    justAdded.current = added.id;
+    setSelected(added.id);
+    setInteracting(false);
+    setTab("visual");
+  };
+  const addVisual = (manifest: Manifest) =>
+    add("v", manifest.defaultSize ?? { w: 6, h: 6 }, {
       visual: manifest.id,
-      position: beside ? { x: last.x + last.w, y: last.y, w: width, h: size.h } : { x: 0, y: bottom, w: width, h: size.h },
       ...(Object.keys(manifest.roles).length ? { dataset: usedDatasets[0] ?? datasets[0], bindings: {} } : {}),
       config: defaultConfig(manifest),
-    };
-    history.set({ ...spec, items: [...spec.items, added] });
-    setSelected(added.id);
-    setTab("visual");
+    });
+  const addSlicer = () => add("s", kindFor("list").size, { visual: SLICER, bindings: { field: [] }, slicer: { type: "list" } });
+  /** Move the selected item to another page, and go there with it. */
+  const toPage = (id: string) => {
+    if (item) history.set((now) => moveToPage(now, item.id, id));
+    showPage(id);
   };
 
   const saveProblems = save.error instanceof ApiError ? save.error.details.filter((d): d is Problem => Boolean(d.path)) : [];
@@ -318,6 +366,7 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
       )}
       <ErrorNote error={restore.error} />
       <ProblemList problems={saveProblems} />
+      {!dirty && <WarningList warnings={dashboard.warnings ?? []} />}
       {!saveProblems.length && <ErrorNote error={save.error ?? publish.error} />}
       {conflict && (
         <p className="mb-3 text-sm">
@@ -337,33 +386,60 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
                 {manifest.name}
               </Button>
             ))}
+            <Button onClick={addSlicer} title="A filter on the page: a list, a dropdown, tiles, a range of numbers or dates, or a hierarchy">
+              Slicer
+            </Button>
+            <Button
+              className="ml-auto"
+              variant={interacting ? "primary" : "secondary"}
+              aria-pressed={interacting}
+              disabled={!interacting && spec.items.length < 2}
+              title="Say what a selection in one slicer or visual does to each of the others"
+              onClick={() => setInteracting(!interacting)}
+            >
+              Edit interactions
+            </Button>
           </div>
-          <FiltersBar dashboardId={id} spec={spec} source={{ kind: "inline", spec }} state={state} onState={setState} />
-          {spec.items.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-zinc-300 p-10 text-center text-sm text-zinc-500 dark:border-zinc-700">
-              Add a visual from the buttons above, then choose its fields in the panel.
-            </p>
-          ) : (
-            <Canvas
-              dashboardId={id}
-              spec={spec}
-              source={{ kind: "inline", spec }}
-              state={state}
-              onState={setState}
-              theme={theme}
-              calendar={config.calendar}
-              editing={{
-                selected,
-                // In the assistant, selecting a visual says what "this" means; stay there.
-                onSelect: (next) => { setSelected(next); if (next && tab !== "assistant") setTab("visual"); },
-                onLayout: (positions) =>
-                  history.set((current) => ({
-                    ...current,
-                    items: current.items.map((i) => (positions[i.id] ? { ...i, position: positions[i.id]! } : i)),
-                  })),
-              }}
-            />
+          {interacting && (
+            <InteractionsBar spec={spec} source={item} error={effects.error} onSpec={history.set} onDone={() => setInteracting(false)} />
           )}
+          <DashboardView
+            dashboardId={id}
+            spec={spec}
+            source={{ kind: "inline", spec }}
+            state={state}
+            onState={setState}
+            theme={theme}
+            calendar={config.calendar}
+            empty="Add a visual or a slicer from the buttons above, then choose its fields in the panel."
+            editing={{
+              selected: item?.id ?? null,
+              // In the assistant, selecting a visual says what "this" means; stay there.
+              onSelect: (next) => { setSelected(next); if (tab !== "assistant") setTab("visual"); },
+              onLayout: (positions) =>
+                history.set((current) => ({
+                  ...current,
+                  items: current.items.map((i) => (positions[i.id] ? { ...i, position: positions[i.id]! } : i)),
+                })),
+              above: interacting
+                ? (tile) => item && selects(spec, item) && <ReactionRow spec={spec} source={item} item={tile} effects={effects.data?.effects} onSpec={history.set} />
+                : undefined,
+            }}
+            pageEditing={{
+              onAdd: () => {
+                const added = addPage(spec);
+                history.set(added.spec);
+                showPage(added.id);
+              },
+              onRename: (pageId, title) => history.set((now) => renamePage(now, pageId, title)),
+              onMove: (pageId, by) => history.set((now) => movePage(now, pageId, by)),
+              onRemove: (pageId) => {
+                const at = spec.pages!.findIndex((p) => p.id === pageId);
+                history.set((now) => removePage(now, pageId, manifests));
+                showPage((spec.pages![at - 1] ?? spec.pages![at + 1])?.id);
+              },
+            }}
+          />
         </div>
 
         <aside className="w-full shrink-0 rounded-lg border border-zinc-200 bg-white p-3 xl:w-96 dark:border-zinc-800 dark:bg-zinc-900" aria-label="Editor panel">
@@ -383,20 +459,38 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
           </div>
           <div role="tabpanel" className={tab === "json" ? "h-[34rem]" : tab === "assistant" ? "h-[70vh] min-h-[28rem]" : "max-h-[75vh] overflow-auto pr-1"}>
             {tab === "assistant" && (
-              <AssistantPanel dashboardId={id} items={spec.items} selected={item} dirty={dirty} onUndo={restoreTo} undoing={restore.isPending} />
+              <AssistantPanel dashboardId={id} items={spec.items} selected={item} page={page} dirty={dirty} onUndo={restoreTo} undoing={restore.isPending} />
             )}
             {tab === "visual" &&
-              (item ? (
+              (!item ? (
+                <p className="text-sm text-zinc-500">Select a visual or a slicer on the canvas to configure it.</p>
+              ) : isSlicer(item) ? (
+                <SlicerPanel
+                  key={item.id}
+                  item={item}
+                  spec={spec}
+                  state={state}
+                  calendar={config.calendar}
+                  datasets={datasets}
+                  used={usedDatasets}
+                  effects={effects.data?.effects}
+                  onChange={changeItem}
+                  onSpec={history.set}
+                  onPage={toPage}
+                  onRemove={() => removeItem(item.id)}
+                />
+              ) : (
                 <ItemPanel
                   key={item.id}
                   item={item}
+                  pages={spec.pages ?? []}
+                  dataset={tableOf(item, manifests[item.visual])}
                   datasets={datasets}
-                  fields={item.dataset ? (fieldsByDataset[item.dataset] ?? []) : []}
-                  onChange={updateItem}
-                  onRemove={() => { history.set({ ...spec, items: spec.items.filter((i) => i.id !== item.id) }); setSelected(null); }}
+                  fields={fieldsByDataset[tableOf(item, manifests[item.visual]) ?? ""] ?? []}
+                  onChange={changeItem}
+                  onPage={toPage}
+                  onRemove={() => removeItem(item.id)}
                 />
-              ) : (
-                <p className="text-sm text-zinc-500">Select a visual on the canvas to configure it.</p>
               ))}
             {tab === "filters" && <FiltersPanel spec={spec} fields={allFields} onChange={(filters) => history.set({ ...spec, filters })} />}
             {tab === "dashboard" && <SettingsPanel spec={spec} onChange={history.set} />}

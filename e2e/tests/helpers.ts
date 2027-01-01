@@ -31,10 +31,15 @@ export function watchPage(page: Page): string[] {
 }
 
 async function csrf(page: Page): Promise<Record<string, string>> {
-  const cookies = await page.context().cookies();
-  const token = cookies.find((cookie) => cookie.name === "opsis_csrf");
-  if (!token) throw new Error("No opsis_csrf cookie. Open a page of the app first.");
-  return { "X-CSRF-Token": decodeURIComponent(token.value) };
+  let token: string | undefined;
+  // The built app sends it with the page. With the dev server the first call to the API does.
+  await expect
+    .poll(async () => (token = (await page.context().cookies()).find((cookie) => cookie.name === "opsis_csrf")?.value), {
+      message: "No opsis_csrf cookie. Open a page of the app first.",
+      timeout: 5_000,
+    })
+    .toBeTruthy();
+  return { "X-CSRF-Token": decodeURIComponent(token!) };
 }
 
 async function body(response: APIResponse, what: string): Promise<any> {

@@ -43,7 +43,6 @@ Several blocks:
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -55,7 +54,7 @@ from opsis.connectors.base import ColumnType
 from opsis.errors import ApiError
 from opsis.query.engine import CompiledQuery, ResultColumn
 from opsis.semantic import expressions
-from opsis.semantic.calendar import CalendarConfig, resolve_relative_range
+from opsis.semantic.calendar import CalendarConfig, parse_day, resolve_relative_range
 from opsis.semantic.expressions import ExpressionError
 from opsis.semantic.model import Dimension, Measure, Segment
 from opsis.semantic.relationships import (
@@ -95,7 +94,6 @@ DIALECT = "duckdb"
 DEFAULT_LIMIT = 500
 MAX_TEXT_VALUE = expressions.MAX_TEXT_VALUE
 MAX_INTEGER = 2**63 - 1
-DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 COMPARISONS = {
     "eq": exp.EQ,
     "neq": exp.NEQ,
@@ -135,16 +133,6 @@ def _fail(path: str, message: str) -> ApiError:
     return ApiError(
         422, "invalid_query", "The query is not valid.", [{"path": path, "message": message}]
     )
-
-
-def _parse_date(value: Any) -> date | None:
-    """A date written exactly as YYYY-MM-DD, or None. Nothing looser is accepted."""
-    if not isinstance(value, str) or not DATE_RE.fullmatch(value):
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
-        return None
 
 
 def _col(alias: str, name: str) -> exp.Column:
@@ -527,7 +515,7 @@ class _Compiler:
                 return None
             return exp.Boolean(this=value)
         if kind == "time":
-            parsed = _parse_date(value)
+            parsed = parse_day(value)
             if parsed is None:
                 self.problems.add(path, f"Expected a date such as 2026-01-31, got {value!r}.")
                 return None
@@ -550,8 +538,8 @@ class _Compiler:
         if "relative" in spec:
             start, end = resolve_relative_range(str(spec["relative"]), self.today, self.calendar)
         else:
-            start = _parse_date(spec["from"]) if "from" in spec else None
-            end = _parse_date(spec["to"]) if "to" in spec else None
+            start = parse_day(spec["from"]) if "from" in spec else None
+            end = parse_day(spec["to"]) if "to" in spec else None
             if ("from" in spec and start is None) or ("to" in spec and end is None):
                 self.problems.add(path, "Dates must look like 2026-01-31.")
                 return []

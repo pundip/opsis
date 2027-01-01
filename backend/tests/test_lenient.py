@@ -79,6 +79,35 @@ def test_single_values_become_lists_where_the_schema_wants_a_list(
     assert spec_lists("dashboard.schema.json", {"items": None}) == {"items": None}
 
 
+def test_slicers_are_forgiven_the_same_way() -> None:
+    def fixed(bindings: Any, **options: Any) -> tuple[Any, Any]:
+        item = {"id": "s", "visual": "slicer", "bindings": bindings, "slicer": options}
+        found = spec_lists("dashboard.schema.json", spec_with([item]))["items"][0]
+        return found["bindings"]["field"], found["slicer"]
+
+    year = {"field": "gifts.gift_date", "grain": "year"}
+    assert fixed({"field": year}, type="list", default="2026-01-01") == (
+        [year],
+        {"type": "list", "default": ["2026-01-01"]},
+    )
+    assert fixed({"field": "a.b"}, type="tiles", scope={"pages": "p1"})[1]["scope"] == {
+        "pages": ["p1"]
+    }
+    besides = fixed({"field": ["a.b"]}, type="dropdown", default={"except": "VIC"})
+    assert besides[1]["default"] == {"except": ["VIC"]}
+    # In a hierarchy each value is a path: a value on its own is a path of one.
+    assert fixed({"field": ["a.b", "a.c"]}, type="hierarchy", default=["VIC", ["NSW", "Sydney"]])[
+        1
+    ]["default"] == [["VIC"], ["NSW", "Sydney"]]
+    # These are right as they are: a range is an object, and the scope a word.
+    for options in (
+        {"type": "date", "dateMode": "relative", "default": {"relative": "this_fiscal_year"}},
+        {"type": "between", "default": {"min": 1}, "scope": "dashboard"},
+        {"type": "list", "default": ["VIC", None], "scope": {"pages": ["p1"]}},
+    ):
+        assert fixed({"field": ["a.b"]}, **options) == (["a.b"], options)
+
+
 def test_queries_and_tool_arguments_are_forgiven_the_same_way() -> None:
     query = {
         "dataset": "gifts",

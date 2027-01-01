@@ -59,18 +59,27 @@ test("build a dashboard, save, reload, restore and publish", async ({ page }) =>
       await expect(tiles(page)).toHaveCount(2);
     });
 
-    await test.step("the JSON tab refuses a broken spec with its path", async () => {
+    await test.step("the JSON tab refuses a broken spec with its path, and takes one from before V4", async () => {
       await page.getByRole("tab", { name: "JSON", exact: true }).click();
       const editor = page.locator(".monaco-editor").first();
       await expect(editor).toBeVisible({ timeout: 30_000 });
-      await editor.click();
-      await page.keyboard.press("ControlOrMeta+A");
-      await page.keyboard.press("Delete");
-      await page.keyboard.insertText(' {"specVersion":1,"title":"x","layout":{"columns":12,"rowHeight":40},"filters":[],"items":[],"interactions":{"crossFilter":"yes"}}');
-      await page.getByRole("button", { name: "Apply", exact: true }).click();
+      const apply = async (spec: object) => {
+        await editor.click();
+        await page.keyboard.press("ControlOrMeta+A");
+        await page.keyboard.press("Delete");
+        await page.keyboard.insertText(` ${JSON.stringify({ title: "x", layout: { columns: 12, rowHeight: 40 }, items: [], ...spec })}`);
+        await page.getByRole("button", { name: "Apply", exact: true }).click();
+      };
+      await apply({ specVersion: 2, interactions: { crossFilter: "yes" } });
       await expect(page.getByText("/interactions/crossFilter")).toBeVisible();
       await expect(tiles(page)).toHaveCount(2);
-      await page.getByRole("button", { name: "Discard edits" }).click();
+
+      await apply({ specVersion: 1, interactions: { crossFilter: true } });
+      await expect(tiles(page)).toHaveCount(0);
+      await expect(editor).toContainText('"specVersion": 2');
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(tiles(page)).toHaveCount(2);
+      await expect(status).toHaveText("Saved as version 4");
     });
 
     await test.step("publish", async () => {

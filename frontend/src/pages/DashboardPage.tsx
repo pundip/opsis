@@ -1,11 +1,10 @@
 // Viewing a dashboard. Editors see the draft by default and can switch to the published
-// version. Filters, cross-filters and drill levels live in the URL, so a view can be
-// bookmarked and shared. Admins can look at the data as someone else (View as).
+// version. Filters, slicers, selections, drill levels and the page live in the URL, so a
+// view can be bookmarked and shared. Admins can look at the data as someone else (View as).
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Canvas } from "../components/dashboard/Canvas";
+import { DashboardView } from "../components/dashboard/DashboardView";
 import { EmailPanel } from "../components/dashboard/EmailPanel";
-import { FiltersBar } from "../components/dashboard/FiltersBar";
 import { SharePanel } from "../components/dashboard/SharePanel";
 import { Badge, Button, ErrorNote, Input, Select } from "../components/ui";
 import { useDirectory } from "../lib/access";
@@ -152,14 +151,16 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
           they may open the dashboard.
         </p>
       )}
-      <FiltersBar dashboardId={id} spec={spec} source={source} state={state} onState={setState} />
-      {spec.items.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-zinc-300 p-10 text-center text-sm text-zinc-500 dark:border-zinc-700">
-          This dashboard is empty.{data.canEdit && " Choose Edit to add visuals."}
-        </p>
-      ) : (
-        <Canvas dashboardId={id} spec={spec} source={source} state={state} onState={setState} theme={theme} calendar={config.calendar} />
-      )}
+      <DashboardView
+        dashboardId={id}
+        spec={spec}
+        source={source}
+        state={state}
+        onState={setState}
+        theme={theme}
+        calendar={config.calendar}
+        empty={`This ${spec.items.length === 0 ? "dashboard" : "page"} is empty.${data.canEdit ? " Choose Edit to add visuals." : ""}`}
+      />
     </div>
   );
 }

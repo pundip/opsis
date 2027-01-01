@@ -106,6 +106,8 @@ def test_week_start_sunday() -> None:
         ("last_12_months", (date(2025, 12, 1), date(2026, 11, 14))),
         ("last_2_fiscal_years", (date(2025, 7, 1), date(2026, 11, 14))),
         ("last_4_quarters", (date(2026, 1, 1), date(2026, 11, 14))),
+        ("last_9999_years", (None, date(2026, 11, 14))),  # longer than the calendar
+        ("last_9999_weeks", (date(1835, 3, 30), date(2026, 11, 14))),
     ],
 )
 def test_relative_ranges(relative: str, expected: tuple[date | None, date | None]) -> None:

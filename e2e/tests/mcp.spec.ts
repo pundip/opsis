@@ -139,6 +139,28 @@ test("an agent builds a dashboard over MCP and an open editor follows it live", 
       await expect(status).toHaveText(`Saved as version ${again.version}`);
     });
 
+    await test.step("a slicer the agent adds works in the open editor, except on a visual it sets to None", async () => {
+      const visuals = (await must(client!, "list_visuals", { dataset })).visuals;
+      const slicer = visuals.find((v: any) => v.visual === "slicer").exampleItem;
+      expect(slicer.bindings.field).toEqual([`${dataset}.fund`]);
+      const latest = await must(client!, "get_dashboard", { id: created.id });
+      const kpi = latest.items.find((item: any) => item.visual === "kpi");
+      const copy = { ...latest.spec.items[kpi.index], id: "kpi_all", title: "All funds", position: { x: 8, y: 7, w: 4, h: 3 } };
+      const ops = [
+        { op: "add", path: "/items/-", value: { ...slicer, id: "s_fund", title: "Fund", position: { x: 8, y: 0, w: 4, h: 6 } } },
+        { op: "add", path: "/items/-", value: { ...copy, bindings: { value: [`${dataset}.total_amount`] } } },
+        { op: "replace", path: `/items/${kpi.index}/bindings/value/0`, value: `${dataset}.total_amount` },
+        { op: "add", path: "/interactions/matrix", value: { s_fund: { kpi_all: "none" } } },
+      ];
+      await must(client!, "patch_dashboard", { id: created.id, base_version: latest.version, ops });
+      const tile = (id: string) => page.locator(`[data-item="${id}"]`);
+      await expect(tile(kpi.id)).toContainText("1,000");
+      await tile("s_fund").getByRole("checkbox", { name: "Library" }).check();
+      await expect(tile(kpi.id)).toContainText("300");
+      await expect(tile("kpi_all")).toContainText("1,000");
+      await expect(page.getByText("Unsaved changes")).toHaveCount(0); // a selection is not an edit
+    });
+
     await test.step("a wrong field name is explained well enough to fix", async () => {
       const latest = await must(client!, "get_dashboard", { id: created.id });
       const wrong = await call(client!, "patch_dashboard", {

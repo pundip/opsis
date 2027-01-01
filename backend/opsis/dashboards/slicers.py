@@ -6,10 +6,13 @@ top level first) and its options in `slicer`. What a viewer selects in it:
 
 - list, dropdown, tiles: an array of values;
 - between: {"min", "max"}, either may be left out;
-- date: a range, {"from", "to"} or {"relative"}, as the filter bar's;
+- date: what its mode shows, {"from", "to"}, {"relative"}, {"to"} (before) or {"from"}
+  (after);
 - hierarchy: an array of paths from the top level, `[["VIC", "Melbourne"], ["NSW"]]`;
 - `"all"`, after Select all: every value is ticked, so nothing is filtered (rows whose
-  value the list does not show, such as those with no donor, are kept too).
+  value the list does not show, such as those with no donor, are kept too);
+- `{"except": [...]}`, after unticking some of them: all but these values or paths. So a
+  link stays short however long the list is, and a value new in the data is included.
 
 `null` is the blank value. A field with a grain (a list of financial years, a date
 hierarchy) is selected by the first day of each period, and becomes a date range. A
@@ -27,13 +30,23 @@ from typing import Any, NamedTuple, cast
 
 from opsis.dashboards.tables import Tables, bound_fields
 from opsis.errors import ApiError
-from opsis.semantic.calendar import CalendarConfig, Grain, period_end, period_start
+from opsis.semantic.calendar import (
+    CalendarConfig,
+    Grain,
+    is_relative_range,
+    parse_day,
+    period_end,
+    period_start,
+)
 
 VISUAL = "slicer"
 ROLE = "field"
 VALUE_TYPES = ("list", "dropdown", "tiles")
 MAX_LEVELS = 6
 MAX_ALTERNATIVES = 200  # semantic-query.schema.json, filterGroup
+MAX_EXCEPTIONS = 100  # each is a filter of its own, and a query has at most 200
+# What a date slicer shows in each mode but `relative`, and so filters by.
+DATE_ENDS = {"between": ("from", "to"), "before": ("to",), "after": ("from",)}
 
 Scalar = str | int | float | bool
 Filter = dict[str, Any]
@@ -94,15 +107,15 @@ def selections(spec: Mapping[str, Any], state: Mapping[str, Any]) -> dict[str, A
     return found
 
 
-def date_range(value: Any) -> Filter | None:
-    """A date range as a query takes it, or None when it is empty. An end that is not
-    filled in yet counts as open."""
-    if not isinstance(value, Mapping):
-        return None
-    if value.get("relative"):
-        return None if value["relative"] == "all_time" else {"relative": value["relative"]}
-    ends = {end: value[end] for end in ("from", "to") if value.get(end)}
-    return ends or None
+def text_levels(slicer: Mapping[str, Any], depth: int, tables: Tables) -> list[str]:
+    """The fields whose text a search looks through at a level (0 is the top one): that
+    level and, in a hierarchy, those below it."""
+    found = []
+    for field, grain in levels(slicer)[depth:]:
+        definition = tables.dimension(field)
+        if grain is None and definition is not None and definition.type == "string":
+            found.append(field)
+    return found
 
 
 # ---- conditions ----------------------------------------------------------------------
@@ -123,9 +136,20 @@ class _Days:
         days = {"from": self.start.isoformat(), "to": self.end.isoformat()}
         return {"field": field, "op": "in_range", "range": days}
 
+    def outside(self, field: str) -> Iterator[Filter]:
+        """The days before, and the days after."""
+        if self.start > date.min:
+            last = (self.start - timedelta(days=1)).isoformat()
+            yield {"field": field, "op": "in_range", "range": {"to": last}}
+        if self.end < date.max:
+            first = (self.end + timedelta(days=1)).isoformat()
+            yield {"field": field, "op": "in_range", "range": {"from": first}}
+
 
 Values = tuple[tuple[str, Any], ...]  # (field, value) for each level without a grain
 Periods = tuple[tuple[str, _Days], ...]  # (field, days) for each field with one
+# Rows that match all of it: one of the values listed for each field, and the days.
+Match = tuple[list[tuple[str, list[Any]]], Periods]
 
 
 def conditions(
@@ -140,12 +164,30 @@ def conditions(
     if kind == "between":
         return _between(fields[0].field, selected)
     if kind == "date":
-        days = date_range(selected)
+        days = _date_range(options(slicer).get("dateMode", "between"), selected)
         return [{"field": fields[0].field, "op": "in_range", "range": days}] if days else []
-    if not isinstance(selected, list):
+    besides = isinstance(selected, Mapping)
+    listed = selected.get("except") if besides else selected
+    if not isinstance(listed, list):
         return []
-    paths = selected if kind == "hierarchy" else [[value] for value in selected]
+    paths = listed if kind == "hierarchy" else [[value] for value in listed]
+    if besides:
+        return _all_but(_matches_of(fields, paths, tables, calendar))
     return path_conditions(fields, paths, tables, calendar)
+
+
+def _date_range(mode: str, selected: Any) -> Filter | None:
+    """What a date slicer filters by: only what its mode shows, and only what can be a
+    range. An end that is not filled in yet counts as open."""
+    if not isinstance(selected, Mapping):
+        return None
+    if mode == "relative":
+        name = selected.get("relative")
+        return {"relative": name} if is_relative_range(name) and name != "all_time" else None
+    ends = {end: selected[end] for end in DATE_ENDS[mode] if parse_day(selected.get(end))}
+    if len(ends) == 2 and ends["from"] > ends["to"]:
+        return None
+    return ends or None
 
 
 def _between(field: str, selected: Any) -> list[Filter]:
@@ -153,6 +195,8 @@ def _between(field: str, selected: Any) -> list[Filter]:
         return []
     low, high = (_number(selected.get(end)) for end in ("min", "max"))
     if low is not None and high is not None:
+        if low > high:
+            return []
         return [{"field": field, "op": "between", "values": [low, high]}]
     if low is not None:
         return [{"field": field, "op": "gte", "values": [low]}]
@@ -170,6 +214,51 @@ def path_conditions(
 ) -> list[Filter]:
     """The filters that pass the rows of any of the paths: every value of a path must
     match, at its level."""
+    found = _matches_of(fields, paths, tables, calendar)
+    alternatives = [
+        [*_matches(values), *(days.filter(field) for field, days in periods)]
+        for values, periods in found
+    ]
+    if len(alternatives) <= 1:
+        return alternatives[0] if alternatives else []
+    _no_more_than(MAX_ALTERNATIVES, alternatives)
+    return [{"or": alternatives}]
+
+
+def _all_but(found: Sequence[Match]) -> list[Filter]:
+    """The filters that pass the rows of none of them: for each, the rows that differ from
+    it in some field. A blank differs from any value, and `not_in` alone would drop it."""
+    _no_more_than(MAX_EXCEPTIONS, found)
+    filters: list[Filter] = []
+    for values, periods in found:
+        differs: list[Filter] = []
+        for field, listed in values:
+            if listed == [None]:
+                differs.append({"field": field, "op": "is_not_null"})
+            else:
+                differs.append({"field": field, "op": "not_in", "values": listed})
+                differs.append({"field": field, "op": "is_null"})
+        for field, days in periods:
+            differs += [*days.outside(field), {"field": field, "op": "is_null"}]
+        filters.append({"or": [[one] for one in differs]} if len(differs) > 1 else differs[0])
+    return filters
+
+
+def _no_more_than(most: int, groups: Sequence[Any]) -> None:
+    if len(groups) > most:
+        raise ApiError(
+            422,
+            "too_many_selections",
+            f"Too many separate values are selected in a slicer ({len(groups)} groups of "
+            f"them, and at most {most} can be used). Select fewer.",
+        )
+
+
+def _matches_of(
+    fields: Sequence[Level], paths: Iterable[Any], tables: Tables, calendar: CalendarConfig
+) -> list[Match]:
+    """The paths, with those that differ only in their last value or that touch in time
+    put together. One that does not fit the slicer is left out."""
     definitions = [tables.dimension(level.field) for level in fields]
     types = [None if found is None else found.type for found in definitions]
     groups: dict[Values, list[Periods]] = {}
@@ -178,24 +267,9 @@ def path_conditions(
         if read is not None:
             values, periods = read
             groups.setdefault(values, []).append(periods)
-    alternatives = [
-        [*_matches(values), *(days.filter(field) for field, days in periods)]
-        for values, periods in _values_together(
-            {values: _days_together(found) for values, found in groups.items()}
-        )
-    ]
-    if not alternatives:
-        return []
-    if len(alternatives) == 1:
-        return alternatives[0]
-    if len(alternatives) > MAX_ALTERNATIVES:
-        raise ApiError(
-            422,
-            "too_many_selections",
-            f"Too many separate values are selected in a slicer ({len(alternatives)} groups of "
-            f"them, and at most {MAX_ALTERNATIVES} can be used). Select fewer.",
-        )
-    return [{"or": alternatives}]
+    return list(
+        _values_together({values: _days_together(found) for values, found in groups.items()})
+    )
 
 
 def _suits(value: Any, kind: str | None) -> bool:
@@ -235,10 +309,13 @@ def _path(
 
 def _period(value: Any, grain: str, calendar: CalendarConfig) -> _Days | None:
     """The days of the period a day is in (a period is named by its first day)."""
+    day = parse_day(str(value)[:10])
+    if day is None:
+        return None
     try:
-        start = period_start(date.fromisoformat(str(value)[:10]), cast(Grain, grain), calendar)
+        start = period_start(day, cast(Grain, grain), calendar)
         return _Days(start, period_end(start, cast(Grain, grain)))
-    except (ValueError, OverflowError):  # not a day, or at the very end of the calendar
+    except (ValueError, OverflowError):  # at the very beginning or end of the calendar
         return None
 
 
@@ -264,9 +341,7 @@ def _days_together(found: list[Periods]) -> list[Periods]:
     return joined
 
 
-def _values_together(
-    groups: Mapping[Values, list[Periods]],
-) -> Iterator[tuple[list[tuple[str, list[Any]]], Periods]]:
+def _values_together(groups: Mapping[Values, list[Periods]]) -> Iterator[Match]:
     """Paths that differ only in their last value, as one alternative with a list of
     values."""
     merged: dict[tuple[Values, str, Periods], list[Any]] = {}

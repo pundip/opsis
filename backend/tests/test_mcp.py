@@ -204,7 +204,7 @@ def test_an_agent_can_discover_build_and_change_a_dashboard(
 
     # Every visual's example item, built from this dataset's real fields, is valid as it stands.
     visuals = mcp.call("list_visuals", dataset="gifts")["visuals"]
-    assert len(visuals) == 9
+    assert len(visuals) == 10 and visuals[-1]["visual"] == "slicer"
     items = []
     for row, visual in enumerate(visuals):
         item = visual["exampleItem"]
@@ -224,7 +224,7 @@ def test_an_agent_can_discover_build_and_change_a_dashboard(
     created = mcp.call(
         "create_dashboard", title="Giving", spec=spec_with(items), message="First build"
     )
-    assert created["version"] == 1 and created["itemCount"] == 9
+    assert created["version"] == 1 and created["itemCount"] == 10
     assert created["editUrl"] == f"http://localhost:8080/dashboards/{created['id']}/edit"
     first = db.scalar(select(DashboardVersion).where(DashboardVersion.version == 1))
     assert first is not None and first.author_type == "agent" and first.message == "First build"
@@ -236,14 +236,14 @@ def test_an_agent_can_discover_build_and_change_a_dashboard(
     assert mcp.call("get_dashboard", id="giving")["id"] == created["id"]
 
     got = mcp.call("get_dashboard", id=created["id"])
-    assert got["version"] == 1 and [i["index"] for i in got["items"]] == list(range(9))
+    assert got["version"] == 1 and [i["index"] for i in got["items"]] == list(range(10))
     patched = mcp.call(
         "patch_dashboard",
         id=created["id"],
         base_version=1,
         ops=[
             {"op": "replace", "path": "/title", "value": "Giving overview"},
-            {"op": "remove", "path": "/items/8"},
+            {"op": "remove", "path": "/items/9"},
             {"op": "add", "path": "/items/-", "value": {
                 "id": "combo_axis", "visual": "combo", "position": {"x": 0, "y": 400, "w": 6, "h": 7},
                 "dataset": "gifts", "bindings": {
@@ -270,7 +270,7 @@ def test_an_agent_can_discover_build_and_change_a_dashboard(
         base_version=current,
         ops=[{"op": "remove", "path": "/items/0"}],
     )
-    assert recovered["version"] == 3 and recovered["itemCount"] == 8
+    assert recovered["version"] == 3 and recovered["itemCount"] == 9
 
     # Problems come back with their path and the names that would have worked.
     bad_field = mcp.fail(
@@ -279,7 +279,7 @@ def test_an_agent_can_discover_build_and_change_a_dashboard(
             "id": "k2", "visual": "kpi", "position": {"x": 0, "y": 500, "w": 3, "h": 3},
             "dataset": "gifts", "bindings": {"value": ["gifts.total_amont"]}}}],
     )  # fmt: skip
-    assert "Error (invalid_spec)" in bad_field and "/items/8/bindings/value/0" in bad_field
+    assert "Error (invalid_spec)" in bad_field and "/items/9/bindings/value/0" in bad_field
     assert "Did you mean 'gifts.total_amount'" in bad_field and "Nothing was saved" in bad_field
     bad_path = mcp.fail(
         "patch_dashboard",
@@ -290,7 +290,7 @@ def test_an_agent_can_discover_build_and_change_a_dashboard(
     assert (
         "Error (invalid_patch)" in bad_path
         and "/ops/0" in bad_path
-        and "the list has 8 item(s)" in bad_path
+        and "the list has 9 item(s)" in bad_path
     )
     bad_arguments = mcp.fail("patch_dashboard", id=created["id"], baseVersion=3, ops=[])
     assert (
@@ -307,7 +307,7 @@ def test_an_agent_can_discover_build_and_change_a_dashboard(
     assert [v["version"] for v in history["versions"]] == [3, 2, 1]
     assert {v["authorType"] for v in history["versions"]} == {"agent"}
     restored = mcp.call("restore_version", id=created["id"], version=1)
-    assert restored["version"] == 4 and restored["itemCount"] == 9
+    assert restored["version"] == 4 and restored["itemCount"] == 10
     published = mcp.call("publish_dashboard", id=created["id"])
     assert published["publishedVersion"] == 4 and published["viewUrl"].endswith(created["id"])
     assert created["id"] in {d["id"] for d in mcp.call("list_dashboards")["dashboards"]}
@@ -324,7 +324,7 @@ def test_an_agent_can_discover_build_and_change_a_dashboard(
     assert audited[2].detail["tool"] == "patch_dashboard" and audited[2].detail["version"] == 2
     assert audited[2].detail["arguments"]["ops"] == [
         "replace /title",
-        "remove /items/8",
+        "remove /items/9",
         "add /items/-",
     ]
     assert audited[2].target_id == created["id"]
@@ -429,6 +429,95 @@ def test_data_model_and_refresh_tools(
     schema = mcp.call("get_spec_schema")
     assert schema["name"] == "dashboard" and schema["minimalExample"]["items"][0]["visual"] == "kpi"
     assert mcp.call("get_spec_schema", name="semantic-query")["schema"]["$defs"]["fieldRef"]
+
+
+def test_an_agent_adds_slicers_interactions_and_pages(
+    client_for: ClientFor,
+    source: dict[str, Any],  # noqa: F811
+) -> None:
+    mcp = Mcp(prepared(client_for, source))
+    model = mcp.call("get_workspace_model")
+    donor = {"from": {"table": "gifts", "columns": ["donor_id"]},
+             "to": {"table": "donors", "columns": ["id"]}}  # fmt: skip
+    mcp.call(
+        "patch_workspace_model",
+        base_version=model["version"],
+        ops=[{"op": "add", "path": "/relationships/gifts__donors", "value": donor}],
+    )
+
+    # Slicers of three kinds on the dataset's own fields, each valid as it stands.
+    found = next(
+        v for v in mcp.call("list_visuals", dataset="gifts")["visuals"] if v["visual"] == "slicer"
+    )
+    examples = [found["exampleItem"], *found["moreExamples"]]
+    assert [e["slicer"]["type"] for e in examples] == ["list", "date", "hierarchy"]
+    assert [b["grain"] for b in examples[2]["bindings"]["field"]] == [
+        "fiscal_year", "fiscal_quarter", "fiscal_month",
+    ]  # fmt: skip
+    for example in examples:
+        assert mcp.call("validate_spec", spec=spec_with([example]))["valid"] is True
+    # Its options are those of the schema, each explained.
+    assert set(found["slicerOptions"]) >= {"type", "multi", "search", "default", "scope"}
+    assert all(option["meaning"] for option in found["slicerOptions"].values())
+    assert set(found["sizes"]) == set(found["slicerOptions"]["type"]["oneOf"])
+    plain = mcp.call("list_visuals")["visuals"][-1]
+    assert plain["exampleItem"]["bindings"] == {"field": ["<dataset>.<dimension>"]}
+
+    def at(y: int, item: dict[str, Any], **more: Any) -> dict[str, Any]:
+        return {**item, "position": {"x": 0, "y": y, "w": 3, "h": 3}, **more}
+
+    kpi = {"id": "given", "visual": "kpi", "dataset": "gifts",
+           "bindings": {"value": ["gifts.total_amount"]}}  # fmt: skip
+    people = {"id": "people", "visual": "kpi", "dataset": "donors",
+              "bindings": {"value": ["donors.row_count"]}}  # fmt: skip
+    region = {"id": "s_region", "visual": "slicer", "bindings": {"field": ["donors.region"]},
+              "slicer": {"type": "list"}}  # fmt: skip
+    fund = {"id": "s_fund", "visual": "slicer", "bindings": {"field": ["gifts.fund"]},
+            "slicer": {"type": "tiles"}}  # fmt: skip
+    made = mcp.call(
+        "create_dashboard",
+        title="With slicers",
+        spec=spec_with([at(0, kpi), at(3, people), at(6, region), at(9, fund)]),
+    )
+    got = mcp.call("get_dashboard", id=made["id"])
+    # The region filters both tables. The fund only gifts, which the spec does not show.
+    assert [item.get("notRelated") for item in got["items"]] == [None, None, None, ["people"]]
+    assert "notRelated" in got["note"] and "warnings" not in got
+
+    # As the guide says it: the first entry of the matrix, and the first pages.
+    guide = mcp.rpc("resources/read", {"uri": "opsis://guide"})["contents"][0]["text"]
+    first = '{"op": "add", "path": "/interactions/matrix", "value": {"s_region": {"kpi_total": "none"}}}'
+    assert first in guide and '"pages": [{"id": "p1", "title": "Overview"}' in guide
+    pages = [{"id": "p1", "title": "Overview"}, {"id": "p2", "title": "Donors"}]
+    ops = [
+        {"op": "add", "path": "/interactions/matrix", "value": {"s_region": {"given": "none"}}},
+        {"op": "add", "path": "/pages", "value": pages},
+        *({"op": "add", "path": f"/items/{n}/page", "value": "p1"} for n in (0, 2, 3)),
+    ]
+    missing = mcp.fail("patch_dashboard", id=made["id"], base_version=1, ops=ops)
+    assert "/items/1" in missing and "Say which page the item is on" in missing
+    ops.append({"op": "add", "path": "/items/1/page", "value": "p2"})
+    assert mcp.call("patch_dashboard", id=made["id"], base_version=1, ops=ops)["version"] == 2
+    got = mcp.call("get_dashboard", id=made["id"])
+    assert [item["page"] for item in got["items"]] == ["p1", "p2", "p1", "p1"]
+    # People is now out of the slicers' reach, so it is not named as one they cannot filter.
+    assert all("notRelated" not in item for item in got["items"])
+    assert got["spec"]["interactions"]["matrix"] == {"s_region": {"given": "none"}}
+
+    # A slicer that filters nothing can be saved, and the agent is told.
+    alone = spec_with([at(0, people), at(3, fund)])
+    checked = mcp.call("validate_spec", spec=alone)
+    assert checked["valid"] is True and checked["warnings"][0]["path"] == "/items/1"
+    assert "filters no visual" in checked["warnings"][0]["message"]
+    useless = mcp.call("create_dashboard", title="Useless", spec=alone)
+    assert useless["warnings"] == checked["warnings"]
+    assert mcp.call("get_dashboard", id=useless["id"])["warnings"] == checked["warnings"]
+
+    # What models get wrong: a `dataset` or `config` on a slicer. The error says what to do.
+    wrong = mcp.fail(
+        "create_dashboard", title="Wrong", spec=spec_with([at(0, {**region, "dataset": "gifts"})])
+    )
+    assert "/items/0/dataset" in wrong and "Its field names the table." in wrong
 
 
 # ---- who may do what --------------------------------------------------------------------

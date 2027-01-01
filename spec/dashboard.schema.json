@@ -168,6 +168,18 @@
       "maxLength": 1000,
       "description": "A value of the slicer's field. null is the blank value (rows with nothing in the field). For a field with a grain: the first day of the period, for example 2024-07-01 for the financial year from July 2024."
     },
+    "slicerValues": { "type": "array", "items": { "$ref": "#/$defs/slicerValue" }, "maxItems": 1000 },
+    "slicerPaths": {
+      "type": "array",
+      "description": "Paths from the top level of a hierarchy: [[\"VIC\", \"Melbourne\"], [\"NSW\"]] is Melbourne and all of NSW.",
+      "items": {
+        "type": "array",
+        "items": { "$ref": "#/$defs/slicerValue" },
+        "minItems": 1,
+        "maxItems": 6
+      },
+      "maxItems": 1000
+    },
     "slicer": {
       "type": "object",
       "additionalProperties": false,
@@ -189,7 +201,7 @@
         "showClear": { "type": "boolean", "default": true, "description": "Whether the slicer shows Clear while something is selected." },
         "orientation": { "enum": ["horizontal", "vertical"], "default": "horizontal", "description": "tiles only: in rows, or one under another." },
         "sort": { "enum": ["asc", "desc"], "default": "asc", "description": "The order of the values. desc puts the latest period first." },
-        "default": { "description": "The selection when the dashboard opens. list, dropdown, tiles: [\"VIC\", \"NSW\"]. between: {\"min\": 0, \"max\": 500}. date: {\"from\": \"2025-07-01\", \"to\": \"2026-06-30\"}, {\"relative\": \"this_fiscal_year\"} in relative mode, only `to` in before mode, only `from` in after mode. hierarchy: paths from the top level." },
+        "default": { "description": "The selection when the dashboard opens. list, dropdown, tiles: [\"VIC\", \"NSW\"], or all but some: {\"except\": [\"VIC\"]}. between: {\"min\": 0, \"max\": 500}. date: {\"from\": \"2025-07-01\", \"to\": \"2026-06-30\"}, {\"relative\": \"this_fiscal_year\"} in relative mode, only `to` in before mode, only `from` in after mode. hierarchy: paths from the top level, [[\"VIC\", \"Melbourne\"], [\"NSW\"]], or all but some: {\"except\": [[\"VIC\"]]}." },
         "scope": {
           "description": "Which items it may filter: \"page\" (those on its own page, the default), \"dashboard\" (every page), or {\"pages\": [ids]}. Among them, an item is filtered when the model relates it to the slicer's field and the interactions matrix does not say none.",
           "oneOf": [
@@ -214,7 +226,17 @@
           "if": { "properties": { "type": { "enum": ["list", "dropdown", "tiles"] } } },
           "then": {
             "properties": {
-              "default": { "type": "array", "items": { "$ref": "#/$defs/slicerValue" }, "maxItems": 1000 }
+              "default": {
+                "oneOf": [
+                  { "$ref": "#/$defs/slicerValues" },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["except"],
+                    "properties": { "except": { "$ref": "#/$defs/slicerValues", "minItems": 1 } }
+                  }
+                ]
+              }
             }
           }
         },
@@ -240,15 +262,15 @@
           "then": {
             "properties": {
               "default": {
-                "type": "array",
-                "description": "Paths from the top level: [[\"VIC\", \"Melbourne\"], [\"NSW\"]] is Melbourne and all of NSW.",
-                "items": {
-                  "type": "array",
-                  "items": { "$ref": "#/$defs/slicerValue" },
-                  "minItems": 1,
-                  "maxItems": 6
-                },
-                "maxItems": 1000
+                "oneOf": [
+                  { "$ref": "#/$defs/slicerPaths" },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["except"],
+                    "properties": { "except": { "$ref": "#/$defs/slicerPaths", "minItems": 1 } }
+                  }
+                ]
               }
             }
           }

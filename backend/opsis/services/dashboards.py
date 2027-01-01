@@ -803,7 +803,10 @@ def slicer_options_for_spec(
         )
     )  # fmt: skip
     values = list(dict.fromkeys(row[0] for row in body["rows"]))  # blank and NaN are one
-    return {"kind": "values", "values": values, "truncated": body["truncated"], **_about(body)}
+    found = {"kind": "values", "values": values, "truncated": body["truncated"], **_about(body)}
+    if search:  # when it could not (dates, numbers), the browser looks through their labels
+        found["searched"] = bool(slicers.text_levels(slicer, len(path), tables))
+    return found
 
 
 def _bound(rows: Sequence[Sequence[Any]]) -> Any:

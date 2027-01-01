@@ -30,10 +30,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlglot import exp
 
 from opsis.auth.principal import Permission, Principal
+from opsis.dashboards import interactions, slicers
 from opsis.dashboards import patch as patches
 from opsis.db.models import Dashboard, Dataset
 from opsis.errors import ApiError
 from opsis.mcp import lenient, transform_tools
+from opsis.semantic.model import schema_registry
 from opsis.services import (
     access,
     audit,
@@ -575,6 +577,95 @@ def _example_item(
     return item
 
 
+# The size that suits each type of slicer, as the editor gives it (slicerSetup.ts).
+SLICER_SIZES = {
+    "list": {"w": 3, "h": 6},
+    "dropdown": {"w": 3, "h": 2},
+    "tiles": {"w": 6, "h": 2},
+    "between": {"w": 3, "h": 3},
+    "date": {"w": 4, "h": 3},
+    "hierarchy": {"w": 3, "h": 7},
+}
+
+
+def _slicer_examples(
+    dataset: str | None, fields: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Valid slicers on real fields of `dataset` (placeholders without one): a list of
+    values, a range of dates and a hierarchy of periods."""
+
+    def example(kind: str, name: str, bindings: list[Any]) -> dict[str, Any]:
+        return {
+            "id": f"slicer_{name}",
+            "visual": slicers.VISUAL,
+            "title": f"Example {kind} slicer",
+            "position": {"x": 0, "y": 0, **SLICER_SIZES[kind]},
+            "bindings": {slicers.ROLE: bindings},
+            "slicer": {"type": kind},
+        }
+
+    def first(kind: str) -> Mapping[str, Any]:
+        """A dimension of this type, of the dataset itself when it has one."""
+        found = [f for f in fields if f["kind"] == "dimension" and f["type"] == kind]
+        return min(found, key=lambda f: f["dataset"] != dataset, default={})
+
+    text, day, periods = "<dataset>.<dimension>", "<dataset>.<date>", ["year", "month"]
+    if dataset is not None:
+        text, time = first("string").get("ref", ""), first("time")
+        day, grains = time.get("ref", ""), time.get("grains") or []
+        fiscal = [g for g in ("fiscal_year", "fiscal_quarter", "fiscal_month") if g in grains]
+        periods = fiscal or [g for g in ("year", "quarter", "month") if g in grains]
+    found = []
+    if text:
+        found.append(example("list", "values", [text]))
+    if day:
+        found.append(example("date", "dates", [day]))
+        if periods:
+            levels = [{"field": day, "grain": grain} for grain in periods]
+            found.append(example("hierarchy", "periods", levels))
+    return found
+
+
+def _slicer_entry(
+    ctx: ToolContext, dataset: str | None, fields: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """The slicer as list_visuals shows it. It has no manifest: its options are in the
+    dashboard schema, which explains them."""
+    schema = schema_registry(ctx.settings.spec_dir)[1]["dashboard.schema.json"]
+    options: dict[str, Any] = {}
+    for name, spec in schema["$defs"]["slicer"]["properties"].items():
+        options[name] = {
+            **({"oneOf": spec["enum"]} if "enum" in spec else {}),
+            **({"type": spec["type"]} if "type" in spec else {}),
+            **({"default": spec["default"]} if "default" in spec else {}),
+            "meaning": spec["description"],
+        }
+    entry: dict[str, Any] = {
+        "visual": slicers.VISUAL,
+        "name": "Slicer",
+        "whenToUse": (
+            "A control on the page for choosing values, which filters the visuals around it. It "
+            "filters every visual the model relates to its field, whatever table that visual "
+            "reads, so prefer a field of the table that describes the others: donors.region "
+            "filters visuals of gifts and of donors, gifts.fund only those of gifts. It has no "
+            "`dataset` and no `config`: its options are in `slicer`."
+        ),
+        "roles": {
+            slicers.ROLE: {
+                "needs": "dimension",
+                "count": f"1, or for a hierarchy 1 to {slicers.MAX_LEVELS}, top level first",
+            }
+        },
+        "slicerOptions": options,
+        "sizes": SLICER_SIZES,
+    }
+    examples = _slicer_examples(dataset, fields)
+    entry["exampleItem"] = examples[0] if examples else None
+    if examples[1:]:
+        entry["moreExamples"] = examples[1:]
+    return entry
+
+
 def list_visuals(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
     dataset_name = args.get("dataset")
     fields: list[dict[str, Any]] = []
@@ -615,17 +706,21 @@ def list_visuals(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
             entry["exampleItem"] = None
             entry["note"] = f"Dataset {dataset_name!r} does not have the fields this visual needs."
         visuals.append(entry)
+    visuals.append(_slicer_entry(ctx, dataset_name, fields))
     return {
         "visuals": visuals,
         "layout": (
             "The grid is 12 columns wide. position is {x, y, w, h} in grid cells: x from 0 to 11, "
             "x + w at most 12, y counts rows downward. Items must not overlap. Put KPI cards in a "
-            "row at y 0, charts below them."
+            "row at y 0, charts below them, and slicers in a row above or a column at the left. "
+            "In a dashboard with `pages` each page has a grid of its own, and every item names "
+            "its page in `page`."
         ),
         "bindings": (
             "bindings maps each role to a list of field refs from describe_dataset. Every role "
-            "with a count starting at 1 or more must be filled. Measures must come from the "
-            "item's own dataset."
+            "with a count starting at 1 or more must be filled. An item uses the measures of its "
+            "`dataset`. For measures of several tables in one visual, leave `dataset` out: its "
+            "dimensions must then be ones that each of those tables can use."
         ),
     }
 
@@ -655,14 +750,23 @@ def get_spec_schema(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
                     "position": {"x": 0, "y": 0, "w": 3, "h": 3},
                     "dataset": "gifts",
                     "bindings": {"value": ["gifts.total_amount"]},
-                }
+                },
+                {
+                    "id": "s_region",
+                    "visual": "slicer",
+                    "title": "Region",
+                    "position": {"x": 3, "y": 0, "w": 3, "h": 6},
+                    "bindings": {"field": ["donors.region"]},
+                    "slicer": {"type": "list"},
+                },
             ],
             "interactions": {"crossFilter": True},
         }
         result["note"] = (
             "The example uses made-up field names. Take real ones from describe_dataset and "
-            "ready-made items from list_visuals. `$ref`s to semantic-query.schema.json resolve in "
-            'get_spec_schema with name "semantic-query".'
+            "ready-made items from list_visuals. A dashboard of one page has no `pages`; with "
+            "`pages`, every item names one in `page`. `$ref`s to semantic-query.schema.json "
+            'resolve in get_spec_schema with name "semantic-query".'
         )
     return result
 
@@ -1102,9 +1206,38 @@ def list_dashboards(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
     }
 
 
+def _listed_items(ctx: ToolContext, db: Session, spec: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The items with their index for paths, their page, and for a slicer the visuals it
+    cannot filter (the spec does not show that: it comes from the model)."""
+    items = spec.get("items") or []
+    chosen = {item["id"] for item in slicers.slicers(spec)}
+    effects = dashboards.effects(db, ctx.settings, spec, ctx.principal) if chosen else {}
+    listed = []
+    for index, item in enumerate(items):
+        entry = {
+            "index": index,
+            "id": item["id"],
+            "visual": item["visual"],
+            "title": item.get("title"),
+        }
+        if item.get("page"):
+            entry["page"] = item["page"]
+        if item["id"] in chosen:
+            unrelated = [
+                target
+                for target, how in effects.get(item["id"], {}).items()
+                if how == interactions.UNRELATED and target not in chosen
+            ]
+            if unrelated:
+                entry["notRelated"] = unrelated
+        listed.append(entry)
+    return listed
+
+
 def get_dashboard(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
     dashboard = _dashboard(ctx, db, args["id"])
     wanted = args.get("version")
+    warnings: list[Any] = []
     if wanted is not None:
         version: int | None = int(wanted)
         spec = dashboards.get_version(db, ctx.settings, dashboard, int(wanted), ctx.principal)[
@@ -1114,23 +1247,29 @@ def get_dashboard(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
         detail = dashboards.detail(db, ctx.settings, dashboard, ctx.principal)
         spec = detail["spec"]
         version = dashboard.version if detail["source"] == "draft" else dashboard.published_version
+        warnings = detail.get("warnings") or []
+    items = _listed_items(ctx, db, spec)
+    note = (
+        f"To change it, call patch_dashboard with base_version {dashboard.version}. Paths "
+        'point into `spec`: "/items/0/title" is the title of the item with index 0, '
+        '"/items/-" appends a new item.'
+    )
+    if any("notRelated" in item for item in items):
+        note += (
+            " `notRelated` lists the visuals a slicer leaves alone because the model does not "
+            "relate them to its field."
+        )
     return {
         "id": str(dashboard.id),
         "title": dashboard.title,
         "version": version,
         "latestVersion": dashboard.version,
         "publishedVersion": dashboard.published_version,
-        "items": [
-            {"index": index, "id": item["id"], "visual": item["visual"], "title": item.get("title")}
-            for index, item in enumerate(spec.get("items") or [])
-        ],
+        "items": items,
         "spec": spec,
+        **({"warnings": warnings} if warnings else {}),
         **_urls(ctx.settings, dashboard.id),
-        "note": (
-            f"To change it, call patch_dashboard with base_version {dashboard.version}. Paths "
-            'point into `spec`: "/items/0/title" is the title of the item with index 0, '
-            '"/items/-" appends a new item.'
-        ),
+        "note": note,
     }
 
 
@@ -1199,10 +1338,12 @@ def patch_dashboard(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
 
 def validate_spec(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
     spec = ctx.lists("dashboard.schema.json", args["spec"], "validate_spec spec")
-    found = dashboards.problems(db, ctx.settings, spec, ctx.principal)
+    _, found, warnings = dashboards.check(db, ctx.settings, spec, ctx.principal)
     result: dict[str, Any] = {"valid": not found, "problems": found[:50]}
     if found:
         result["whatToDo"] = GENERAL_HINTS["invalid_spec"]
+    if warnings:
+        result["warnings"] = warnings[:MAX_WARNINGS]
     return result
 
 
@@ -1433,8 +1574,8 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "list_visuals",
         "List visuals",
-        "List the kinds of visual a dashboard can contain (KPI card, bar, line, table and so "
-        "on), the roles each one binds fields to, its config options, and guidance on when to "
+        "List the kinds of visual a dashboard can contain (KPI card, bar, line, table, slicer "
+        "and so on), the roles each one binds fields to, its options, and guidance on when to "
         "use it. Pass `dataset` to get a ready-to-use `exampleItem` for each visual built from "
         "that dataset's real fields: copy it, change the id, title and position, and put it in "
         'a dashboard. Example input: {"dataset": "gifts"}',
@@ -1750,7 +1891,8 @@ TOOLS: tuple[Tool, ...] = (
         "Get a dashboard",
         "Get a dashboard's full spec and its current version number. Always call this before "
         "patch_dashboard: you need the version for `base_version` and the spec to build "
-        "correct paths. The result lists each item with its index for use in paths. "
+        "correct paths. The result lists each item with its index for use in paths and its "
+        "page, and `warnings` about filters and slicers that filter nothing. "
         'Example input: {"id": "3f2b6c1e-8d4a-4f0b-9c7e-2a1d5e6f7a8b"}',
         _schema(
             {
@@ -1770,9 +1912,10 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "validate_spec",
         "Validate a dashboard spec",
-        "Check a complete dashboard spec without saving it. Returns `valid` and a list of "
-        "problems, each with the JSON path of what to fix. create_dashboard and patch_dashboard "
-        "run the same check, so this is only needed to test a draft first. "
+        "Check a complete dashboard spec without saving it. Returns `valid`, a list of "
+        "problems, each with the JSON path of what to fix, and `warnings` (such as a slicer "
+        "that filters no visual). create_dashboard and patch_dashboard run the same check, so "
+        "this is only needed to test a draft first. "
         'Example input: {"spec": {"specVersion": 2, "title": "Gifts", "layout": {"columns": 12, '
         '"rowHeight": 40}, "filters": [], "items": [], "interactions": {"crossFilter": true}}}',
         _schema({"spec": {"type": "object"}}, ["spec"]),

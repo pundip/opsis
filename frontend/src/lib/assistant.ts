@@ -274,7 +274,7 @@ export function parseEvent(chunk: string): LiveEvent | null {
  * when the stream ends; the request itself goes on even if the stream is cut. */
 export async function sendToAssistant(
   dashboardId: string,
-  body: { text: string; selectedItemId: string | null },
+  body: { text: string; selectedItemId: string | null; pageId: string | null },
   onEvent: (event: LiveEvent) => void,
 ): Promise<void> {
   const response = await fetch(url(`/api/dashboards/${dashboardId}/assistant/messages`), {

@@ -4,12 +4,14 @@
 // 2px lines, light area washes, hairline solid gridlines, one value axis (never
 // two), a legend whenever there are two or more series, colours taken from the
 // palette in order with the overflow folded into "Other", and text in ink
-// colours, never in the series colour.
+// colours, never in the series colour. In a bar or pie chart that highlights a
+// selection, the rest of each mark is faded (lib/highlight.ts).
 import type { EChartsCoreOption } from "echarts/core";
 import { periodLabel } from "./calendar";
 import type { AppConfig } from "./config";
 import { type Item, type ItemData, bindingAxis, bindingField, bound } from "./dashboard";
 import { formatMeasure } from "./format";
+import { FADED, partsOf } from "./highlight";
 import type { ResultColumn } from "./semantic";
 import { type ChartTheme, seriesColor } from "./theme";
 
@@ -51,6 +53,12 @@ function escapeHtml(text: string): string {
 }
 
 const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+
+/** "300 of 1,000": what a tooltip says of a mark that highlights a selection. */
+function selectedOf(selected: number | null, whole: number | null, column: ResultColumn): string {
+  const part = selected === null ? "none" : formatMeasure(selected, column.format);
+  return `<b>${escapeHtml(part)}</b> selected of ${escapeHtml(formatMeasure(whole, column.format))}`;
+}
 
 function chrome(theme: ChartTheme) {
   const axisLabel = { color: theme.muted, fontSize: 11 };
@@ -97,6 +105,8 @@ interface SeriesData {
   color: string;
   /** Drawn against the right-hand value axis (combo chart only). */
   right?: boolean;
+  /** The part of each value that is selected in another visual or a slicer. */
+  selected?: (number | null)[];
 }
 
 /** Bar, line, area and combo charts: one category axis and one value axis.
@@ -127,9 +137,10 @@ export function cartesianOption(kind: "bar" | "line" | "area" | "combo", input: 
       categories.push(row[ci]);
     }
   }
-  const at = (row: unknown[]) => position.get(JSON.stringify(row[ci]))!;
 
   const series: SeriesData[] = [];
+  /** The series a row has values for, and the values. */
+  let valuesIn: (row: unknown[]) => [SeriesData | undefined, unknown][];
   const si = index(seriesRef);
   if (si >= 0) {
     // One measure, split by a dimension. Keep the largest groups, fold the rest into Other.
@@ -151,21 +162,31 @@ export function cartesianOption(kind: "bar" | "line" | "area" | "combo", input: 
     if (kept.length < ranked.length) {
       lookup.set(OTHER, { name: OTHER, values: categories.map(() => null), column: data.columns[mi]!, kind: measure.kind, color: theme.other });
     }
-    for (const row of data.rows) {
-      const name = displayValue(row[si], data.columns[si], calendar);
-      const target = lookup.get(name) ?? lookup.get(OTHER)!;
-      const value = number(row[mi]);
-      if (value !== null) target.values[at(row)] = (target.values[at(row)] ?? 0) + value;
-    }
     series.push(...lookup.values());
+    valuesIn = (row) => [[lookup.get(displayValue(row[si], data.columns[si], calendar)) ?? lookup.get(OTHER), row[mi]]];
   } else {
     usable.forEach((measure, i) => {
-      const mi = index(measure.ref);
-      const column = data.columns[mi]!;
-      const values: (number | null)[] = categories.map(() => null);
-      for (const row of data.rows) values[at(row)] = number(row[mi]);
-      series.push({ name: column.label ?? column.name, values, column, kind: measure.kind, color: seriesColor(theme, i), right: Boolean(measure.right) });
+      const column = data.columns[index(measure.ref)]!;
+      series.push({ name: column.label ?? column.name, values: categories.map(() => null), column, kind: measure.kind, color: seriesColor(theme, i), right: Boolean(measure.right) });
     });
+    const places = usable.map((measure) => index(measure.ref));
+    valuesIn = (row) => series.map((target, i) => [target, row[places[i]!]]);
+  }
+  const addUp = (rows: unknown[][], into: "values" | "selected") => {
+    for (const row of rows) {
+      const at = position.get(JSON.stringify(row[ci]));
+      if (at === undefined) continue;
+      for (const [target, found] of valuesIn(row)) {
+        const value = number(found);
+        const totals = target?.[into];
+        if (totals && value !== null) totals[at] = (totals[at] ?? 0) + value;
+      }
+    }
+  };
+  addUp(data.rows, "values");
+  if (data.highlight && kind === "bar") {
+    for (const s of series) s.selected = categories.map(() => null);
+    addUp(data.highlight.rows, "selected");
   }
 
   const c = chrome(theme);
@@ -190,16 +211,32 @@ export function cartesianOption(kind: "bar" | "line" | "area" | "combo", input: 
     alignTicks: right ? true : undefined,
   });
   const legendName = (s: SeriesData) => (dual && s.right ? `${s.name} (right axis)` : s.name);
+  // With a selection highlighted, each series is drawn as two (its parts, in that order),
+  // and the tooltip says both on one line.
+  const aboutParts = (marks: { marker: string; seriesIndex: number; dataIndex: number }[]) => {
+    const lines = marks
+      .filter((mark) => mark.seriesIndex % 2 === 0)
+      .map((mark) => {
+        const s = series[mark.seriesIndex / 2]!;
+        return `${mark.marker}${escapeHtml(s.name)}: ${selectedOf(s.selected?.[mark.dataIndex] ?? null, s.values[mark.dataIndex] ?? null, s.column)}`;
+      });
+    return [escapeHtml(labels[marks[0]?.dataIndex ?? 0] ?? ""), ...lines].join("<br/>");
+  };
   const option: EChartsCoreOption = {
     textStyle: c.text,
     animationDuration: 250,
     aria: { enabled: true },
     grid: { left: 8, right: dual ? 8 : 16, top: (showLegend ? 34 : 12) + (dual ? 22 : 0), bottom: 4, containLabel: true },
-    tooltip: { ...c.tooltip, trigger: "axis", axisPointer: { type: kind === "bar" ? "shadow" : "line", lineStyle: { color: theme.axis } } },
+    tooltip: {
+      ...c.tooltip,
+      trigger: "axis",
+      axisPointer: { type: kind === "bar" ? "shadow" : "line", lineStyle: { color: theme.axis } },
+      formatter: series.some((s) => s.selected) ? aboutParts : undefined,
+    },
     legend: showLegend ? c.legend : undefined,
     xAxis: horizontal ? c.valueAxis : categoryAxis,
     yAxis: horizontal ? categoryAxis : dual ? [namedAxis(false), namedAxis(true)] : c.valueAxis,
-    series: series.map((s) => {
+    series: series.flatMap((s, i): object[] => {
       const isArea = kind === "area";
       const base = {
         name: legendName(s),
@@ -209,7 +246,7 @@ export function cartesianOption(kind: "bar" | "line" | "area" | "combo", input: 
         emphasis: { focus: "series" as const },
       };
       if (s.kind === "bar") {
-        return {
+        const bar = {
           ...base,
           type: "bar",
           stack: stacked ? "total" : undefined,
@@ -225,8 +262,16 @@ export function cartesianOption(kind: "bar" | "line" | "area" | "combo", input: 
             ? { show: true, position: horizontal ? "right" : "top", color: theme.inkSecondary, fontSize: 11, formatter: (p: { value: unknown }) => formatMeasure(p.value, s.column.format) }
             : undefined,
         };
+        if (!s.selected) return [bar];
+        const parts = s.values.map((whole, at) => partsOf(whole, s.selected![at] ?? null));
+        const part = { ...bar, stack: bar.stack ?? `series ${i}`, label: undefined, emphasis: undefined };
+        return [
+          // Only the far end of a bar is rounded, whichever part that is.
+          { ...part, data: parts.map(([value, rest]) => (rest ? { value, itemStyle: { borderRadius: 0 } } : value)) },
+          { ...part, data: parts.map(([, rest]) => rest), itemStyle: { ...bar.itemStyle, opacity: FADED } },
+        ];
       }
-      return {
+      return [{
         ...base,
         type: "line",
         stack: isArea && stacked ? "total" : undefined,
@@ -238,7 +283,7 @@ export function cartesianOption(kind: "bar" | "line" | "area" | "combo", input: 
         itemStyle: { color: s.color, borderColor: theme.surface, borderWidth: 2 },
         areaStyle: isArea ? { color: s.color, opacity: stacked ? 0.22 : 0.1 } : undefined,
         connectNulls: false,
-      };
+      }];
     }),
   };
   return { option, categoryField: categoryRef, categories, selectable: categoryColumn.role === "dimension" };
@@ -253,42 +298,90 @@ export function pieOption(input: ChartInput): ChartResult {
   if (ci < 0 || vi < 0) return { option: {} };
   const column = data.columns[vi]!;
   const max = Math.min(Number(config.maxSlices ?? 6), theme.palette.length);
+  const picked = data.highlight && new Map(data.highlight.rows.map((row) => [JSON.stringify(row[ci]), number(row[vi])]));
   const all = data.rows
-    .map((row) => ({ raw: row[ci], name: displayValue(row[ci], data.columns[ci], calendar), value: number(row[vi]) ?? 0 }))
+    .map((row) => ({
+      raw: row[ci],
+      name: displayValue(row[ci], data.columns[ci], calendar),
+      value: number(row[vi]) ?? 0,
+      selected: picked?.get(JSON.stringify(row[ci])) ?? null,
+    }))
     .filter((slice) => slice.value > 0)
     .sort((a, b) => b.value - a.value);
   const kept = all.length > max ? all.slice(0, max - 1) : all;
-  const rest = all.slice(kept.length).reduce((sum, slice) => sum + slice.value, 0);
+  const folded = all.slice(kept.length);
   const order = [...kept].map((s) => s.name).sort((a, b) => a.localeCompare(b));
-  const slices = kept.map((slice) => ({
-    name: slice.name,
-    value: slice.value,
-    itemStyle: { color: seriesColor(theme, order.indexOf(slice.name)) },
-  }));
-  if (rest > 0) slices.push({ name: OTHER, value: rest, itemStyle: { color: theme.other } });
+  const slices = kept.map((slice) => ({ ...slice, color: seriesColor(theme, order.indexOf(slice.name)) }));
+  if (folded.length > 0) {
+    slices.push({
+      raw: undefined,
+      name: OTHER,
+      value: folded.reduce((sum, slice) => sum + slice.value, 0),
+      selected: folded.reduce<number | null>((sum, slice) => (slice.selected === null ? sum : (sum ?? 0) + slice.selected), null),
+      color: theme.other,
+    });
+  }
+  const total = slices.reduce((sum, slice) => sum + slice.value, 0);
+  const marks = slices.flatMap((slice) => {
+    const plain = { slice, value: slice.value, itemStyle: { color: slice.color }, named: true };
+    if (!picked) return [plain];
+    const selected = Math.min(Math.max(slice.selected ?? 0, 0), slice.value);
+    const rest = slice.value - selected;
+    return [
+      { ...plain, value: selected, named: selected >= rest },
+      { ...plain, value: rest, named: rest > selected, itemStyle: { color: slice.color, opacity: FADED } },
+    ].filter((mark) => mark.value > 0);
+  });
   const c = chrome(theme);
   return {
     option: {
       textStyle: c.text,
       animationDuration: 250,
       aria: { enabled: true },
-      tooltip: { ...c.tooltip, trigger: "item", valueFormatter: (v: unknown) => formatMeasure(v, column.format) },
+      tooltip: {
+        ...c.tooltip,
+        trigger: "item",
+        valueFormatter: (v: unknown) => formatMeasure(v, column.format),
+        formatter: picked
+          ? ({ marker, dataIndex }: { marker: string; dataIndex: number }) => {
+              const { slice } = marks[dataIndex]!;
+              return `${marker}${escapeHtml(slice.name)}: ${selectedOf(slice.selected, slice.value, column)}`;
+            }
+          : undefined,
+      },
       series: [
         {
           type: "pie",
           radius: config.donut === false ? "70%" : ["48%", "70%"],
           center: ["50%", "52%"],
-          data: slices,
+          // The two parts of a slice that highlights a selection have one label between them.
+          data: marks.map(({ slice, value, itemStyle, named }) => ({
+            name: slice.name,
+            value,
+            itemStyle,
+            ...(named ? {} : { label: { show: false }, labelLine: { show: false } }),
+          })),
           itemStyle: { borderColor: theme.surface, borderWidth: 2 },
-          label: { color: theme.inkSecondary, fontSize: 12, formatter: "{b}\n{d}%" },
-          labelLine: { lineStyle: { color: theme.axis } },
+          // Opaque on a faded part too.
+          label: {
+            color: theme.inkSecondary,
+            opacity: 1,
+            fontSize: 12,
+            formatter: picked
+              ? ({ dataIndex }: { dataIndex: number }) => {
+                  const { slice } = marks[dataIndex]!;
+                  return `${slice.name}\n${Number(((100 * slice.value) / total).toFixed(2))}%`;
+                }
+              : "{b}\n{d}%",
+          },
+          labelLine: { lineStyle: { color: theme.axis, opacity: 1 } },
           emphasis: { scale: true, scaleSize: 4 },
         },
       ],
     },
     categoryField: categoryRef,
-    categories: [...kept.map((s) => s.raw), ...(rest > 0 ? [undefined] : [])],
-    selectable: true,
+    categories: marks.map((mark) => mark.slice.raw),
+    selectable: data.columns[ci]!.role === "dimension",
   };
 }
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from opsis.dashboards import slicers
 from opsis.mcp.guide import SPEC_GUIDE
 
 INSTRUCTIONS = """\
@@ -20,8 +21,9 @@ one person build and change the dashboard they have open, and answer questions a
 
 How to work:
 - Each request starts with a <context> block: today's date, the open dashboard (its id, \
-version and items), the item the person has selected, and the datasets they may use. Work on \
-that dashboard. "This", "it" or "the chart" means the selected item.
+version, pages and items), the item the person has selected, and the datasets they may use. \
+Work on that dashboard. "This", "it" or "the chart" means the selected item. "This page" is the \
+one they are looking at: new items go there, unless they name another.
 - Use the tools. Never invent a dataset or field name: take field refs (written dataset.field) \
 from describe_dataset or list_visuals.
 - Every patch_dashboard call saves a new draft version at once. The person watches each change \
@@ -44,8 +46,8 @@ sentences or short lists, no headings or tables.
 BUILD = """\
 ## Building a dashboard here
 1. describe_dataset for the dataset you need (the context lists the ones you may use).
-2. list_visuals with that dataset: copy the `exampleItem` of each visual you want, then change \
-its `id`, `title`, `position` and bindings.
+2. list_visuals with that dataset: copy the `exampleItem` of each visual or slicer you want, \
+then change its `id`, `title`, `position` and bindings.
 """
 
 ALL_AT_ONCE = """\
@@ -88,7 +90,12 @@ def instructions(one_item_per_call: bool = False) -> str:
 def _item_line(index: int, item: dict[str, Any]) -> str:
     title = f' "{item["title"]}"' if item.get("title") else ""
     dataset = f", dataset {item['dataset']}" if item.get("dataset") else ""
-    return f"- index {index}: {item.get('id')} ({item.get('visual')}{title}{dataset})"
+    page = f", page {item['page']}" if item.get("page") else ""
+    field = ""
+    if slicers.is_slicer(item):
+        refs = ", ".join(dict.fromkeys(level.field for level in slicers.levels(item)))
+        field = f", {slicers.options(item)['type']} on {refs}"
+    return f"- index {index}: {item.get('id')} ({item.get('visual')}{title}{field}{dataset}{page})"
 
 
 def context_block(
@@ -99,6 +106,7 @@ def context_block(
     dashboard: dict[str, Any],
     spec: dict[str, Any],
     selected: str | None,
+    page: str | None = None,
     datasets: list[dict[str, Any]],
 ) -> str:
     """The <context> block that starts each request."""
@@ -111,6 +119,16 @@ def context_block(
         + (f"version {published} is published" if published else "not published")
         + ").",
     ]
+    pages = spec.get("pages") or []
+    if pages:
+        shown = page if any(p["id"] == page for p in pages) else pages[0]["id"]
+        lines.append(
+            "Pages: "
+            + ", ".join(
+                f'{p["id"]} "{p["title"]}"' + (" (on their screen)" if p["id"] == shown else "")
+                for p in pages
+            )
+        )
     items = spec.get("items") or []
     if items:
         lines.append(f"It has {len(items)} items:")

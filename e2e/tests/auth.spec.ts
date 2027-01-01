@@ -65,7 +65,7 @@ test("people sign in; viewers cannot edit; share links stop when revoked; Google
   const fixture = await createDataset(page);
   const dataset = fixture.dataset;
   const spec = (title: string) => ({
-    specVersion: 1,
+    specVersion: 2,
     title,
     layout: { columns: 12, rowHeight: 40 },
     filters: [],

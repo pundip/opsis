@@ -21,6 +21,7 @@ import {
   useStopAssistant,
 } from "../../lib/assistant";
 import type { Item } from "../../lib/dashboard";
+import { isSlicer } from "../../lib/interactions";
 import { type PatchOp, useDecideProposal, useModelProposal } from "../../lib/workspaceModel";
 import { Button, ErrorNote } from "../ui";
 
@@ -28,6 +29,8 @@ interface Props {
   dashboardId: string;
   items: Item[];
   selected: Item | null;
+  /** The page on the screen, when the dashboard has pages. */
+  page: string | undefined;
   /** The editor has unsaved changes: the assistant works on the saved version. */
   dirty: boolean;
   onUndo: (version: number) => void;
@@ -327,7 +330,7 @@ function LiveRows({ live }: { live: Live }) {
   );
 }
 
-export function AssistantPanel({ dashboardId, items, selected, dirty, onUndo, undoing }: Props) {
+export function AssistantPanel({ dashboardId, items, selected, page, dirty, onUndo, undoing }: Props) {
   const client = useQueryClient();
   const [live, setLive] = useState<Live | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -358,7 +361,7 @@ export function AssistantPanel({ dashboardId, items, selected, dirty, onUndo, un
     setLive({ ...NO_LIVE });
     let accepted = false;
     try {
-      await sendToAssistant(dashboardId, { text: request, selectedItemId: selected?.id ?? null }, (event) => {
+      await sendToAssistant(dashboardId, { text: request, selectedItemId: selected?.id ?? null, pageId: page ?? null }, (event) => {
         accepted ||= event.event === "start";
         setLive((current) => applyEvent(current ?? NO_LIVE, event));
       });
@@ -421,7 +424,7 @@ export function AssistantPanel({ dashboardId, items, selected, dirty, onUndo, un
       )}
       <ErrorNote error={state.error ?? error ?? stop.error ?? fresh.error} />
       {dirty && !busy && <p className="text-xs text-amber-700 dark:text-amber-400">Save your changes first, so the assistant works on what you see.</p>}
-      {selected && <p className="truncate text-xs text-zinc-500">About the selected visual: {selected.title || selected.id}</p>}
+      {selected && <p className="truncate text-xs text-zinc-500">About the selected {isSlicer(selected) ? "slicer" : "visual"}: {selected.title || selected.id}</p>}
       <form
         className="flex flex-col gap-2"
         onSubmit={(event) => {

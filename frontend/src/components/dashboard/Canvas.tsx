@@ -1,31 +1,35 @@
-// The dashboard grid. Read-only when viewing; draggable and resizable when editing.
+// The grid of one page. Read-only when viewing; draggable and resizable when editing.
+import type { ReactNode } from "react";
 import ReactGridLayout, { type Layout, useContainerWidth } from "react-grid-layout";
 import "react-grid-layout/css/styles.css";
-import type { AppConfig } from "../../lib/config";
-import type { DataSource, Item, Position, Spec, ViewState } from "../../lib/dashboard";
-import type { ChartTheme } from "../../lib/theme";
+import type { Item, Position } from "../../lib/dashboard";
+import { isSlicer } from "../../lib/interactions";
 import { manifests } from "../../visuals/registry";
-import { ItemFrame } from "./ItemFrame";
+import { ItemFrame, type TileProps } from "./ItemFrame";
+import { SlicerFrame } from "./SlicerFrame";
 
-interface Props {
-  dashboardId: string;
-  spec: Spec;
-  source: DataSource;
-  state: ViewState;
-  onState: (next: ViewState) => void;
-  theme: ChartTheme;
-  calendar: AppConfig["calendar"];
-  editing?: {
-    selected: string | null;
-    onSelect: (id: string | null) => void;
-    onLayout: (positions: Record<string, Position>) => void;
-  };
+const SLICER_MIN = { w: 2, h: 2 };
+
+export interface CanvasEditing {
+  selected: string | null;
+  onSelect: (id: string) => void;
+  onLayout: (positions: Record<string, Position>) => void;
+  /** What goes on top of a tile while interactions are edited. Nothing moves then. */
+  above?: (item: Item) => ReactNode;
 }
 
-export function Canvas({ dashboardId, spec, source, state, onState, theme, calendar, editing }: Props) {
+interface Props extends Omit<TileProps, "item" | "editing"> {
+  /** The items of the page shown. `spec` has those of every page. */
+  items: Item[];
+  editing?: CanvasEditing;
+}
+
+export function Canvas({ items, editing, ...shared }: Props) {
+  const { spec } = shared;
   const { width, containerRef, mounted } = useContainerWidth();
-  const layout: Layout = spec.items.map((item: Item) => {
-    const min = manifests[item.visual]?.minSize;
+  const movable = Boolean(editing && !editing.above);
+  const layout: Layout = items.map((item) => {
+    const min = isSlicer(item) ? SLICER_MIN : manifests[item.visual]?.minSize;
     return { i: item.id, ...item.position, minW: min?.w ?? 1, minH: min?.h ?? 1 };
   });
 
@@ -34,7 +38,7 @@ export function Canvas({ dashboardId, spec, source, state, onState, theme, calen
     const positions: Record<string, Position> = {};
     let moved = false;
     for (const entry of next) {
-      const before = spec.items.find((item) => item.id === entry.i)?.position;
+      const before = items.find((item) => item.id === entry.i)?.position;
       if (!before) continue;
       positions[entry.i] = { x: entry.x, y: entry.y, w: entry.w, h: entry.h };
       if (before.x !== entry.x || before.y !== entry.y || before.w !== entry.w || before.h !== entry.h) moved = true;
@@ -43,37 +47,41 @@ export function Canvas({ dashboardId, spec, source, state, onState, theme, calen
   };
 
   return (
-    <div ref={containerRef} className={editing ? "opsis-canvas-editing" : undefined}>
+    <div ref={containerRef} className={movable ? "opsis-canvas-editing" : undefined}>
       {mounted && (
         <ReactGridLayout
           width={width}
           layout={layout}
           gridConfig={{ cols: spec.layout.columns, rowHeight: spec.layout.rowHeight, margin: [12, 12], containerPadding: [0, 0] }}
-          dragConfig={{ enabled: Boolean(editing), cancel: ".rgl-no-drag" }}
-          resizeConfig={{ enabled: Boolean(editing) }}
+          dragConfig={{ enabled: movable, cancel: ".rgl-no-drag" }}
+          resizeConfig={{ enabled: movable }}
           // Only a finished drag or resize is an edit. The grid also reports
           // its own compaction (after a removal or an undo), and recording
           // that would bury the real step in the undo history.
           onDragStop={changed}
           onResizeStop={changed}
         >
-          {spec.items.map((item) => {
+          {items.map((item) => {
             const selected = editing?.selected === item.id;
+            const Frame = isSlicer(item) ? SlicerFrame : ItemFrame;
             return (
               <div
                 key={item.id}
                 data-item={item.id}
-                className={`overflow-hidden rounded-lg border ${selected ? "border-brand ring-2 ring-brand/40" : "border-zinc-200 dark:border-zinc-800"} ${editing ? "cursor-move" : ""}`}
+                className={`flex scroll-my-16 flex-col overflow-hidden rounded-lg border ${selected ? "border-brand ring-2 ring-brand/40" : "border-zinc-200 dark:border-zinc-800"} ${movable ? "cursor-move" : ""}`}
               >
+                {editing?.above?.(item)}
                 {/* The grid library owns the outer element's mouse handlers, so
                     selection lives on this inner one. Enter or Space selects too. */}
                 <div
-                  className="h-full"
+                  className="min-h-0 flex-1"
                   role={editing ? "button" : undefined}
                   aria-pressed={editing ? selected : undefined}
-                  aria-label={editing ? `Select visual ${item.title ?? item.id}` : undefined}
+                  aria-label={editing ? `Select ${isSlicer(item) ? "slicer" : "visual"} ${item.title ?? item.id}` : undefined}
                   tabIndex={editing ? 0 : undefined}
-                  onClickCapture={editing ? () => editing.onSelect(item.id) : undefined}
+                  // Not while capturing: that would redraw a slicer's checkbox as it was
+                  // before its own handler heard of the click.
+                  onClick={editing ? () => editing.onSelect(item.id) : undefined}
                   onKeyDown={
                     editing
                       ? (event) => {
@@ -85,17 +93,7 @@ export function Canvas({ dashboardId, spec, source, state, onState, theme, calen
                       : undefined
                   }
                 >
-                <ItemFrame
-                  dashboardId={dashboardId}
-                  item={item}
-                  spec={spec}
-                  source={source}
-                  state={state}
-                  onState={onState}
-                  theme={theme}
-                  calendar={calendar}
-                  editing={Boolean(editing)}
-                />
+                  <Frame {...shared} item={item} editing={Boolean(editing)} />
                 </div>
               </div>
             );

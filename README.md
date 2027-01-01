@@ -2,7 +2,7 @@
 
 A self-hosted, AI-native business intelligence platform. Open source, Docker-based, and built so that a person and an AI agent edit the same dashboards.
 
-**Status:** version 1 is feature-complete and in its final install checks. You can connect to CSV or Excel files, PostgreSQL, MySQL, Google Sheets and Salesforce, pull tables into local storage on demand or on a schedule, define one model of your datasets (tables, measures, relationships, and row-level security that follows them), build dashboards with a drag-and-drop editor, let an AI agent do the same through the built-in MCP server or the assistant in the editor, and, on a server, sign in (local accounts and Google), share dashboards, publish read-only share links, have dashboards emailed, and take nightly backups. See [PROGRESS.md](PROGRESS.md).
+**Status:** version 1 is feature-complete and in its final install checks. You can connect to CSV or Excel files, PostgreSQL, MySQL, Google Sheets and Salesforce, pull tables into local storage on demand or on a schedule, define one model of your datasets (tables, measures, relationships, and row-level security that follows them), build dashboards of one or more pages with slicers in a drag-and-drop editor, let an AI agent do the same through the built-in MCP server or the assistant in the editor, and, on a server, sign in (local accounts and Google), share dashboards, publish read-only share links, have dashboards emailed, and take nightly backups. See [PROGRESS.md](PROGRESS.md).
 
 **How to use it:** the [user guide](docs/guide/README.md) walks through connections, datasets, joins, semantic models, dashboards, sharing, AI agents and running an install, with screenshots. A running Opsis shows it too: **Help** in the menu, at `<your address>/docs/guide` (for example http://localhost:8080/docs/guide). It works offline, and with sign-in on only signed-in people can read it.
 
@@ -139,15 +139,18 @@ More that a model can say:
 
 Open **Dashboards**, name a new one, and you are in the editor:
 
-- **Add** a visual from the toolbar: table, KPI card, bar, line, area, combo, pie or donut, scatter, or text. Drag a tile to move it and pull its corner to resize it. On a combo chart each measure can use the left or the right value axis (for example amount as bars on the left, number of gifts as a line on the right).
+- **Add** a visual from the toolbar: table, KPI card, bar, line, area, combo, pie or donut, scatter, or text, or a slicer (see below). Drag a tile to move it and pull its corner to resize it. On a combo chart each measure can use the left or the right value axis (for example amount as bars on the left, number of gifts as a line on the right).
 - Click a tile to select it. The **Visual** tab picks its dataset, puts fields into the visual's roles (for example Category, Values, Split by), sets sort and row limit, and shows the visual's own options. Drag a field from the list into a role, or between roles; a role only takes fields that fit it. Each role also has an **Add a field** menu.
-- **Filters** adds controls above the dashboard: a dropdown, a multi-select, a date range (including "This financial year") or a text search.
+- **Filters** adds controls above the dashboard: a dropdown, a multi-select, a date range (including "This financial year") or a text search. **Applies to** limits one to the visuals you choose.
+- **Slicers** are filters on the dashboard itself, as tiles: a list, a dropdown, buttons, a number range, a date range (between two days, relative, before or after), or a hierarchy such as financial year, quarter and month. A slicer filters every visual on its page whose data the model relates to its field, other tables included. **It filters** lets it reach other pages, **Also show it on** shows it on several pages with one selection, and **Start with what is selected now** sets what the dashboard opens with.
+- **Edit interactions**, in the toolbar: select a slicer or a visual, then choose on each other visual what a selection in it does there: **Filter**, **Highlight** (bar and pie charts keep the whole, faded, and draw the selected part over it) or **None**.
+- **Pages** are the tabs at the bottom. **Add a page** makes one, and the menu of a page renames, moves or deletes it. Each visual's **Page** moves it to another.
 - **Dashboard** holds the title, description, colour mode (auto, light or dark) and whether clicking a value filters the other visuals. **History** lists every saved version, shows what changed, and can restore one. **JSON** is the whole dashboard as text (the grid size is set there); Apply checks it first and reports each problem with its path.
 - **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) cover everything since you opened the editor. **Save** makes a new version. **Publish** makes the saved version the one viewers see.
 
-When viewing, click a bar, slice, point or table value to filter the other visuals by it, change the time grain on a time chart (year to day), and switch any chart to a table of the same data. A tile shows "RLS bypassed" when row-level security rules exist on its data but do not apply to your role. With email on, **Email me** sends you the dashboard on a schedule (see Email below).
+When viewing, click a bar, slice, point or table value to filter the other visuals by it, change the time grain on a time chart (year to day), and switch any chart to a table of the same data. The address keeps the page, filters and selections, so a reload or a copied link shows the same view. A tile shows "RLS bypassed" when row-level security rules exist on its data but do not apply to your role. With email on, **Email me** sends you the dashboard on a schedule (see Email below).
 
-The format is [spec/dashboard.schema.json](spec/dashboard.schema.json). Each visual declares its roles and options in `frontend/src/visuals/<id>/manifest.json`.
+The format is [spec/dashboard.schema.json](spec/dashboard.schema.json), now `specVersion` 2. Dashboards saved with version 1 open as they were: they are upgraded as they are read, and stored versions are never rewritten. Each visual declares its roles and options in `frontend/src/visuals/<id>/manifest.json`.
 
 ### Working with an AI agent (MCP)
 

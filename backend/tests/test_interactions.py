@@ -303,12 +303,31 @@ PLACE = ["countries.name", "regions.state"]
                   [days("gifts.day", "2026-03-01", "2026-03-31")]]}]),
         (MONTH, "list", ["2026-02-01T00:00:00", "nonsense", None],
          [{"or": [[days("gifts.day", "2026-02-01", "2026-02-28")], [blank("gifts.day")]]}]),
+        # All but some, after Select all. A blank is not one of them, so it stays.
+        ("donors.tier", "list", {"except": ["a", "b"]},
+         [{"or": [[{"field": "donors.tier", "op": "not_in", "values": ["a", "b"]}], [blank("donors.tier")]]}]),
+        ("donors.tier", "tiles", {"except": [None]}, [{"field": "donors.tier", "op": "is_not_null"}]),
+        ("gifts.amount", "dropdown", {"except": [5, "x", None]},
+         [{"or": [[{"field": "gifts.amount", "op": "not_in", "values": [5]}], [blank("gifts.amount")]]},
+          {"field": "gifts.amount", "op": "is_not_null"}]),
+        (FY, "list", {"except": ["2025-07-01", "2024-07-01"]},
+         [{"or": [[{"field": "gifts.day", "op": "in_range", "range": {"to": "2024-06-30"}}],
+                  [{"field": "gifts.day", "op": "in_range", "range": {"from": "2026-07-01"}}],
+                  [blank("gifts.day")]]}]),
+        (PLACE, "hierarchy", {"except": [["Australia", "VIC"], ["Japan"]]},
+         [{"or": [[{"field": "countries.name", "op": "not_in", "values": ["Australia"]}], [blank("countries.name")],
+                  [{"field": "regions.state", "op": "not_in", "values": ["VIC"]}], [blank("regions.state")]]},
+          {"or": [[{"field": "countries.name", "op": "not_in", "values": ["Japan"]}], [blank("countries.name")]]}]),
+        *[("donors.tier", "list", {"except": nothing}, []) for nothing in ([], None, "a", [["a"]])],
         # A number between two others, or beyond one.
         ("gifts.amount", "between", {"min": 5, "max": 10},
          [{"field": "gifts.amount", "op": "between", "values": [5, 10]}]),
         ("gifts.amount", "between", {"min": 5}, [{"field": "gifts.amount", "op": "gte", "values": [5]}]),
         ("gifts.amount", "between", {"min": None, "max": 10},
          [{"field": "gifts.amount", "op": "lte", "values": [10]}]),
+        ("gifts.amount", "between", {"min": 5, "max": 5},
+         [{"field": "gifts.amount", "op": "between", "values": [5, 5]}]),
+        ("gifts.amount", "between", {"min": 10, "max": 5}, []),
         ("gifts.amount", "between", {"min": "x", "max": True}, []),
         ("gifts.amount", "between", [5], []),
         # Days. An end that is not filled in yet is open.
@@ -316,9 +335,6 @@ PLACE = ["countries.name", "regions.state"]
          [days("gifts.day", "2026-01-01", "2026-01-31")]),
         ("gifts.day", "date", {"from": "2026-01-01", "to": ""},
          [{"field": "gifts.day", "op": "in_range", "range": {"from": "2026-01-01"}}]),
-        ("gifts.day", "date", {"relative": "last_7_days"},
-         [{"field": "gifts.day", "op": "in_range", "range": {"relative": "last_7_days"}}]),
-        ("gifts.day", "date", {"relative": "all_time"}, []),
         ("gifts.day", "date", {}, []),
         ("gifts.day", "date", ["2026-01-01"], []),
         # A hierarchy: paths from the top level. Values below one parent go together.
@@ -348,15 +364,56 @@ def test_selections_as_conditions(field: Any, kind: str, selected: Any, expected
     assert slicers.conditions(slicer("s", field, kind), selected, TABLES, AU) == expected
 
 
+@pytest.mark.parametrize(
+    ("mode", "selected", "expected"),
+    [
+        ("relative", {"relative": "last_7_days"}, {"relative": "last_7_days"}),
+        ("relative", {"relative": "all_time"}, None),
+        ("before", {"to": "2026-01-31"}, {"to": "2026-01-31"}),
+        ("after", {"from": "2026-01-01"}, {"from": "2026-01-01"}),
+        # A link from before the slicer's mode was changed: what it no longer shows does
+        # not filter, where nobody could see it.
+        ("between", {"relative": "last_7_days"}, None),
+        ("relative", {"from": "2026-01-01", "to": "2026-01-31"}, None),
+        ("before", {"from": "2026-01-01", "to": "2026-01-31"}, {"to": "2026-01-31"}),
+        ("after", {"to": "2026-01-31"}, None),
+        # What no query would take filters nothing either, and breaks no visual.
+        ("relative", {"relative": "last_week_of_never"}, None),
+        ("relative", {"relative": 7}, None),
+        ("between", {"from": "2026-02-30", "to": "2026-03-01"}, {"to": "2026-03-01"}),
+        ("between", {"from": 20260101, "to": ["2026-03-01"]}, None),
+        ("between", {"from": "2026-03-01", "to": "2026-01-01"}, None),
+    ],
+)
+def test_a_date_slicer_filters_by_what_its_mode_shows(
+    mode: str, selected: Any, expected: Any
+) -> None:
+    made = slicer("s", "gifts.day", "date", dateMode=mode)
+    found = slicers.conditions(made, selected, TABLES, AU)
+    assert found == (
+        [] if expected is None else [{"field": "gifts.day", "op": "in_range", "range": expected}]
+    )
+
+
 def test_the_conditions_of_many_selections_are_valid_queries_up_to_a_limit() -> None:
     chosen = [[f"c{n}", f"s{n}"] for n in range(200)]
     found = slicers.conditions(slicer("s", PLACE, "hierarchy"), chosen, TABLES, AU)
     validator = semantic.schema_validator(SPEC_DIR, "semantic-query.schema.json")
     query = {"measures": ["gifts.rows"], "filters": found}
     assert semantic.schema_problems(validator, query) == [] and len(found[0]["or"]) == 200
-    with pytest.raises(ApiError) as info:
-        slicers.conditions(slicer("s", PLACE, "hierarchy"), [*chosen, ["a", "b"]], TABLES, AU)
-    assert (info.value.status, info.value.code) == (422, "too_many_selections")
+    but = slicers.conditions(slicer("s", PLACE, "hierarchy"), {"except": chosen[:100]}, TABLES, AU)
+    query = {"measures": ["gifts.rows"], "filters": but}
+    assert semantic.schema_problems(validator, query) == [] and len(but) == 100
+    for too_many in ([*chosen, ["a", "b"]], {"except": chosen[:101]}):
+        with pytest.raises(ApiError) as info:
+            slicers.conditions(slicer("s", PLACE, "hierarchy"), too_many, TABLES, AU)
+        assert (info.value.status, info.value.code) == (422, "too_many_selections")
+    # However long a list is, all but a few of it is one condition.
+    many = slicers.conditions(
+        slicer("s", "donors.tier"), {"except": [f"t{n}" for n in range(900)]}, TABLES, AU
+    )
+    query = {"measures": ["gifts.rows"], "filters": many}
+    assert semantic.schema_problems(validator, query) == [] and len(many) == 1
 
 
 def test_a_default_holds_until_something_or_nothing_is_chosen() -> None:
@@ -597,6 +654,25 @@ def test_a_comparison_moves_every_range_on_the_first_dated_field() -> None:
     assert specs.comparison_query(half, "previous_period", AU, TODAY)[1] == {  # type: ignore[index]
         "from": "2025-12-01", "to": "2025-12-31",
     }  # fmt: skip
+    # Separate months picked beside a range are not one run of days, so there is no one
+    # period before them. (Left where they are, they would empty the comparison.)
+    january, march = (
+        days("gifts.day", "2026-01-01", "2026-01-31"),
+        days("gifts.day", "2026-03-01", "2026-03-31"),
+    )
+    months = {"filters": [bar_filter, {"or": [[january], [march]]}]}
+    within = {
+        "filters": [
+            {"or": [[one_of("gifts.fund", "Arts")], [one_of("gifts.fund", "Law"), march]]},
+            bar_filter,
+        ]
+    }
+    for mixed in (months, within):
+        assert specs.comparison_query(mixed, "previous_year", AU, TODAY) is None
+    elsewhere = {"or": [[other], [blank("donors.joined")]]}
+    found = specs.comparison_query({"filters": [bar_filter, elsewhere]}, "previous_year", AU, TODAY)
+    assert found is not None
+    assert found[0]["filters"] == [days("gifts.day", "2024-07-01", "2025-06-30"), elsewhere]
     dawn = {"filters": [days("gifts.day", "0001-01-01", "0001-12-31")]}
     for mode in ("previous_year", "previous_period"):
         assert specs.comparison_query(dawn, mode, AU, TODAY) is None
@@ -819,10 +895,19 @@ def test_pages_are_checked() -> None:
         (slicer("s", "gifts.amount", default=["a"]), "/slicer/default/0", "Expected a number"),
         (slicer("s", "gifts.online", default=["yes"]), "/slicer/default/0", "Expected true or false"),
         (slicer("s", FY, default=["2025-08-01"]), "/slicer/default/0", "by its first day: 2025-07-01"),
+        (slicer("s", FY, default=["20250701"]), "/slicer/default/0", "by its first day, such as"),
         (slicer("s", FY, default=["FY26"]), "/slicer/default/0", "by its first day, such as"),
         (slicer("s", PLACE, "hierarchy", default=[["a", "b", "c"]]), "/slicer/default/0", "has 3 values, but the hierarchy has 2"),
         (slicer("s", [FY, MONTH], "hierarchy", default=[["2025-07-01", "2025-07-02"]]), "/slicer/default/0/1", "by its first day"),
-        (slicer("s", "donors.tier", default="Major"), "/slicer/default", "is not of type 'array'"),
+        (slicer("s", "donors.tier", default="Major"), "/slicer/default", 'of a list slicer is an array of values, such as ["VIC"'),
+        (slicer("s", "donors.tier", default={"except": []}), "/slicer/default", 'all but some: {"except"'),
+        (slicer("s", "donors.tier", multi=False, default={"except": ["a"]}), "/slicer/default/except", "one value at a time"),
+        (slicer("s", "gifts.amount", default={"except": [1, "a"]}), "/slicer/default/except/1", "Expected a number"),
+        (slicer("s", PLACE, "hierarchy", default=["VIC"]), "/slicer/default", "an array of paths from the top level"),
+        (slicer("s", PLACE, "hierarchy", default={"except": [["a", "b", "c"]]}), "/slicer/default/except/0", "has 3 values"),
+        (slicer("s", "gifts.amount", "between", default=[1, 5]), "/slicer/default", 'is {"min": 0, "max": 500}'),
+        (slicer("s", "gifts.day", "date", default={"since": "2025"}), "/slicer/default", 'is {"from": "2025-07-01"'),
+        (slicer("s", "gifts.day", "date", default={"from": "20250701"}), "/slicer/default/from", "Expected a date such as"),
         (slicer("s", "gifts.amount", "between", default={"min": 5, "max": 1}), "/slicer/default", "`min` is greater"),
         (slicer("s", "gifts.day", "date", default={"relative": "this_year"}), "/slicer/default", "in between mode has a default such as"),
         (slicer("s", "gifts.day", "date", dateMode="relative", default={"from": "2025-01-01"}), "/slicer/default", "in relative mode"),
@@ -853,6 +938,8 @@ def test_good_slicers_of_every_kind() -> None:
         slicer("h", [FY, QUARTER, MONTH], "hierarchy", default=[["2025-07-01", "2026-01-01"]]),
         slicer("i", [*PLACE, "donors.tier"], "hierarchy", scope="dashboard",
                filters=[one_of("countries.name", "Australia")]),
+        slicer("j", "donors.tier", "dropdown", default={"except": ["Test", None]}),
+        slicer("k", PLACE, "hierarchy", default={"except": [["Australia", "VIC"]]}),
     ]  # fmt: skip
     spec = dashboard(*[{**made, "page": "one"} for made in good], pages=pages)
     assert problems(spec) == {}
@@ -932,11 +1019,13 @@ def test_warnings_about_filters_that_filter_nothing() -> None:
             {"id": "f1", "type": "select", "field": "alone.word", "label": "Word"},
             {"id": "f2", "type": "select", "field": "gifts.fund", "targets": ["k", "d"]},
             {"id": "f3", "type": "select", "field": "gifts.fund"},
+            {"id": "f4", "type": "select", "field": "gifts.fund", "label": "Gone", "targets": []},
         ],
     )  # fmt: skip
     assert problems(spec) == {}
     found = {w["path"]: w["message"] for w in checks.warnings(spec, MANIFESTS, TABLES)}
-    assert set(found) == {"/filters/0", "/filters/1/targets", "/items/2"}
+    assert set(found) == {"/filters/0", "/filters/1/targets", "/filters/3/targets", "/items/2"}
+    assert "'Gone' applies to no visual" in found["/filters/3/targets"]
     assert "'Word' filters no visual" in found["/filters/0"]  # it only narrows a slicer
     assert "does not filter d" in found["/filters/1/targets"]
     assert "The slicer 'lost' filters no visual" in found["/items/2"]

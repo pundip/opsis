@@ -2,17 +2,21 @@
 (ADR-033, V2_DESIGN section 4.3).
 
 Stored versions are never rewritten: one is upgraded each time it is read, and saving it
-stores specVersion 2. The upgrade changes no result. v1 let a filter or a selection reach
-an item when the item's dataset reached the field in at most two many-to-one steps; v2
-follows the model's relationships (`opsis.dashboards.interactions`). Where the two would
-differ, the upgrade writes the v1 answer down:
+stores specVersion 2. v1 let a filter or a selection reach an item when the item's dataset
+reached the field in at most two many-to-one steps; v2 follows the model's relationships
+(`opsis.dashboards.interactions`). Where the two would differ, the upgrade writes the v1
+answer down, so that a dashboard opens with the numbers it had:
 
 - a filter control gets the `targets` v1 reached;
 - a visual whose selections did not reach another one gets `none` for it in
   `interactions.matrix`.
 
-Where v2 reaches less than v1 did (only after someone changed the model so that v1's
-query would now be refused), nothing is written: it is reported, to be looked at.
+Two cases cannot be written down, and are reported to whoever edits the dashboard:
+
+- v2 reaches less than v1 did, which takes a model changed since, so that v1's query
+  would be refused now;
+- a visual has several fields to select, and only some of them reached the other one: the
+  matrix has one answer for the pair, so selecting one of the rest now filters it too.
 """
 
 from __future__ import annotations

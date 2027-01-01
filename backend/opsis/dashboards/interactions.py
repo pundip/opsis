@@ -76,13 +76,24 @@ def within_reach(source: Item, target: Item) -> bool:
     return bool(source.get("page") == page)
 
 
+def _date_range(value: Any) -> Filter | None:
+    """A date range of the filter bar as a query takes it, or None when it is empty. An
+    end that is not filled in yet counts as open."""
+    if not isinstance(value, Mapping):
+        return None
+    if value.get("relative"):
+        return None if value["relative"] == "all_time" else {"relative": value["relative"]}
+    ends = {end: value[end] for end in ("from", "to") if value.get(end)}
+    return ends or None
+
+
 def filter_condition(control: Mapping[str, Any], value: Any) -> Filter | None:
     """The semantic filter for one control of the filter bar and its current value."""
     ref, kind = control["field"], control["type"]
     if value is None or value == "" or value == []:
         return None
     if kind == "dateRange":
-        days = slicers.date_range(value)
+        days = _date_range(value)
         return {"field": ref, "op": "in_range", "range": days} if days else None
     if kind == "multiSelect":
         return {"field": ref, "op": "in", "values": value if isinstance(value, list) else [value]}

@@ -1,9 +1,9 @@
 // What a viewer has chosen (filters, slicers, selections, drill levels and the page) in
 // the URL (?s=...), so a view can be bookmarked, reloaded and shared. Base64url JSON
 // keeps it compact. Links from before slicers and pages still open.
-import { useCallback, useMemo } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useOptimistic, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { EMPTY_STATE, type ViewState } from "./dashboard";
+import { EMPTY_STATE, type SetViewState, type ViewState } from "./dashboard";
 
 const PARAM = "s";
 
@@ -47,23 +47,36 @@ export function decodeViewState(value: string | null): ViewState {
   }
 }
 
-export function useUrlViewState(): [ViewState, (next: ViewState) => void] {
+/** The router updates the URL in a transition, which can wait for a busy page. What was
+ * chosen shows at once, and the next choice builds on it. */
+export function useUrlViewState(): [ViewState, SetViewState] {
   const [params, setParams] = useSearchParams();
   const encoded = params.get(PARAM);
-  const state = useMemo(() => decodeViewState(encoded), [encoded]);
-  const setState = useCallback(
-    (next: ViewState) =>
-      setParams(
-        (current) => {
-          const updated = new URLSearchParams(current);
-          const value = encodeViewState(next);
-          if (value) updated.set(PARAM, value);
-          else updated.delete(PARAM);
-          return updated;
-        },
-        { replace: true },
-      ),
-    [setParams],
+  const inUrl = useMemo(() => decodeViewState(encoded), [encoded]);
+  const [state, showAtOnce] = useOptimistic(inUrl);
+  const latest = useRef(state);
+  useEffect(() => {
+    latest.current = state;
+  }, [state]);
+  const setState = useCallback<SetViewState>(
+    (update) => {
+      const next = typeof update === "function" ? update(latest.current) : update;
+      latest.current = next;
+      startTransition(() => {
+        showAtOnce(next);
+        setParams(
+          (current) => {
+            const updated = new URLSearchParams(current);
+            const value = encodeViewState(next);
+            if (value) updated.set(PARAM, value);
+            else updated.delete(PARAM);
+            return updated;
+          },
+          { replace: true },
+        );
+      });
+    },
+    [setParams, showAtOnce],
   );
   return [state, setState];
 }

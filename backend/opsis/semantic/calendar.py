@@ -35,6 +35,9 @@ _RELATIVE = re.compile(
 )
 
 
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
 @dataclass(frozen=True)
 class CalendarConfig:
     week_start: WeekStart = "monday"
@@ -47,6 +50,21 @@ class CalendarConfig:
     def __post_init__(self) -> None:
         if not 1 <= self.fiscal_year_start_month <= 12:
             raise ValueError("fiscal_year_start_month must be between 1 and 12")
+
+
+def parse_day(value: object) -> date | None:
+    """A date written exactly as YYYY-MM-DD, or None. Nothing looser is accepted."""
+    if not isinstance(value, str) or not _DAY.fullmatch(value):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def is_relative_range(name: object) -> bool:
+    """Whether `resolve_relative_range` knows this name."""
+    return isinstance(name, str) and _RELATIVE.match(name) is not None
 
 
 def _add_months(d: date, months: int) -> date:
@@ -128,7 +146,8 @@ def resolve_relative_range(
 
     - this_<unit>: the whole current period, including its future part.
     - last_<unit>: the previous complete period.
-    - last_N_<units>: N periods ending with the current one, up to today.
+    - last_N_<units>: N periods ending with the current one, up to today. One that would
+      begin before the first day of the calendar has no beginning.
     - <unit>_to_date: start of the current period up to today.
     """
     match = _RELATIVE.match(relative)
@@ -148,7 +167,10 @@ def resolve_relative_range(
         return start, period_end(start, grain)
     if match["n"]:
         grain = match["units"]  # type: ignore[assignment]
-        start = shift_period(period_start(today, grain, cfg), grain, -(int(match["n"]) - 1))
+        try:
+            start = shift_period(period_start(today, grain, cfg), grain, -(int(match["n"]) - 1))
+        except (ValueError, OverflowError):
+            return None, today
         return start, today
     grain = match["todate"]  # type: ignore[assignment]
     return period_start(today, grain, cfg), today

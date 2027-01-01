@@ -61,6 +61,8 @@ def _fits(schema: dict[str, Any], value: Any) -> bool:
     """Whether a value is of a type the schema allows (or the schema does not say)."""
     types = _types(schema)
     if not types:
+        if "enum" in schema:
+            return value in schema["enum"]
         if "properties" in schema:
             return isinstance(value, dict)
         if "items" in schema:
@@ -114,11 +116,13 @@ class _Walk:
             if branch is not None:
                 value = self.value(branch, value, resolver, path)
         for keyword in ("oneOf", "anyOf"):
-            for branch in schema.get(keyword) or []:
-                contents, inner = self.resolve(branch, resolver)
-                if contents and _fits(contents, value):
-                    value = self.value(contents, value, inner, path)
-                    break
+            branches = [self.resolve(branch, resolver) for branch in schema.get(keyword) or []]
+            # The one of the value's own type, or else the list that it may be one of.
+            fitting = [b for b in branches if b[0] and _fits(b[0], value)] or [
+                b for b in branches if "array" in _types(b[0])
+            ]
+            if fitting:
+                value = self.value(fitting[0][0], value, fitting[0][1], path)
         return value
 
     def members(

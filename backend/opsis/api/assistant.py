@@ -55,6 +55,7 @@ def person(principal: Principal = Depends(edit)) -> Principal:
 class MessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
     selectedItemId: str | None = Field(default=None, max_length=100)
+    pageId: str | None = Field(default=None, max_length=100)  # the page on their screen
 
 
 class ChoiceIn(BaseModel):
@@ -285,6 +286,7 @@ async def send_message(
         dashboard_id=dashboard_id,
         text=body.text,
         selected=body.selectedItemId,
+        page=body.pageId,
         option=resolved.option,
     )
 

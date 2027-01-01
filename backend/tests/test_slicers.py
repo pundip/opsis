@@ -159,6 +159,14 @@ def test_every_kind_of_slicer_against_sql(world: World) -> None:
     check("g.gift_at::date IN ('2026-01-31', '2026-02-01') "
           "OR date_trunc('month', g.gift_at) = '2026-03-01'",
           when=[["2026-01-01", "2026-01-31"], ["2026-02-01", "2026-02-01"], ["2026-03-01"]])  # fmt: skip
+    # All but some: a blank is not one of them, so it stays unless it is unticked too.
+    check("d.region IS DISTINCT FROM 'VIC'", region={"except": ["VIC"]})
+    check("d.region NOT IN ('VIC', 'QLD')", region={"except": ["VIC", None, "QLD"]})
+    check("date_trunc('month', g.gift_at) <> '2026-02-01'", month={"except": ["2026-02-01"]})
+    check("NOT coalesce(r.name = 'Victoria' OR (r.name = 'Queensland' AND d.name = 'Donor 5'), false)",
+          place={"except": [["Victoria"], ["Queensland", "Donor 5"]]})  # fmt: skip
+    check("date_trunc('month', g.gift_at) <> '2026-03-01' AND g.gift_at::date <> '2026-01-31'",
+          when={"except": [["2026-03-01"], ["2026-01-01", "2026-01-31"]]})  # fmt: skip
     # All of them together.
     check("d.region = 'VIC' AND g.amount >= 100 AND date_trunc('month', g.gift_at) = '2026-01-01'",
           region=["VIC"], amount={"min": 100}, month=["2026-01-01"])  # fmt: skip
@@ -207,7 +215,30 @@ def test_what_slicers_offer(world: World) -> None:
     ]
     assert values("place", path=[None, None]) == ["Donor 13"]
     assert values("when", path=["2026-01-01"]) == ["2026-01-01", "2026-02-01", "2026-03-01"]
-    assert options(world.admin, board, "place", 422, path=["a", "b", "c"])["error"]["code"]
+    for path in (["a", "b", "c"], [["a"]]):  # below the last level, and not a path
+        assert options(world.admin, board, "place", 422, path=path)["error"]["code"]
+    assert options(world.admin, board, "when", 422, path=["someday"])["error"]["code"]
+    # Searching one finds what is below each value too.
+    assert values("place", search="donor 1") == [
+        row[0]
+        for row in sql(
+            world,
+            "SELECT r.name FROM r2.donors d LEFT JOIN r2.regions r ON r.code = d.region "
+            "WHERE d.name ILIKE '%donor 1%' GROUP BY 1 ORDER BY 1 NULLS LAST",
+        )
+    ]
+    assert values("place", search="vic") == ["Victoria"]
+    assert values("place", path=["Victoria"], search="donor 1") == ["VIC"]
+    assert values("place", path=["Victoria", "VIC"], search="donor 1") == ["Donor 12"]
+    assert values("place", path=["Queensland"], search="donor 1") == ["QLD"]
+    assert values("place", path=["Queensland"], search="donor 12") == []
+    # The answer says whether the values were searched: dates and numbers are not, and
+    # the browser looks through their labels instead.
+    assert options(world.admin, board, "place", search="vic")["searched"] is True
+    assert options(world.admin, board, "region", search="vic")["searched"] is True
+    assert "searched" not in options(world.admin, board, "region")
+    found = options(world.admin, board, "when", search="2026")
+    assert found["searched"] is False and found["values"] == ["2026-01-01"]
     # The lowest and the highest.
     bounds = options(world.admin, board, "amount")
     assert (bounds["kind"], bounds["min"], bounds["max"]) == ("bounds", 10, 600)

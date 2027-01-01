@@ -1,13 +1,19 @@
-// The row of filter controls above a dashboard, plus active cross-filter chips.
+// The row above a dashboard: its filter controls, and a chip for each selection that
+// filters the page shown and is made where it may not be seen: in a visual, or in a
+// slicer of another page.
 import { useEffect, useState } from "react";
+import type { AppConfig } from "../../lib/config";
 import {
   type DataSource,
   type FilterControl,
+  type SetViewState,
   type Spec,
   type ViewState,
   useFilterOptions,
 } from "../../lib/dashboard";
+import { isSlicer } from "../../lib/interactions";
 import { RELATIVE_RANGES } from "../../lib/semantic";
+import { selectedIn, selectionLabel, slicerName, slicersElsewhere, withSelection } from "../../lib/slicers";
 
 const CONTROL = "rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-950";
 
@@ -129,17 +135,41 @@ function Search({ control, value, onChange }: ControlProps) {
   );
 }
 
+/** A selection in words, with a click to remove it where it may be removed. */
+function Chip({ label, onRemove }: { label: string; onRemove?: () => void }) {
+  const look = "rounded-full border border-zinc-300 px-2.5 py-1 text-xs dark:border-zinc-700";
+  if (!onRemove) return <span className={look}>{label}</span>;
+  return (
+    <button type="button" className={look} title="Remove this selection" onClick={onRemove}>
+      {label} <span aria-hidden>×</span>
+    </button>
+  );
+}
+
 interface Props {
   dashboardId: string;
   spec: Spec;
+  /** The page shown, when the dashboard has pages. */
+  page?: string;
   source: DataSource;
   state: ViewState;
-  onState: (next: ViewState) => void;
+  onState: SetViewState;
+  calendar: AppConfig["calendar"];
 }
 
-export function FiltersBar({ dashboardId, spec, source, state, onState }: Props) {
+export function FiltersBar({ dashboardId, spec, page, source, state, onState, calendar }: Props) {
   const controls = spec.filters ?? [];
-  if (controls.length === 0 && state.cross.length === 0) return null;
+  const pageOf = new Map(spec.items.map((item) => [item.id, item.page]));
+  // One from an item that is gone (an old link) still filters, so it is shown.
+  const cross = state.cross.filter((c) => !pageOf.has(c.source) || pageOf.get(c.source) === page);
+  const elsewhere = slicersElsewhere(spec, page).flatMap((slicer) => {
+    const label = selectionLabel(slicer, selectedIn(spec, state, slicer), calendar);
+    return label === null ? [] : [{ slicer, label }];
+  });
+  const chosen = [state.filters, state.slicers, state.cross].some((part) => Object.keys(part).length > 0);
+  // With slicers the row is always there: the page would jump at the first selection.
+  const sliced = spec.items.some(isSlicer);
+  if (controls.length + cross.length + elsewhere.length === 0 && !sliced) return null;
   return (
     <div className="mb-3 flex flex-wrap items-end gap-x-4 gap-y-2" role="group" aria-label="Filters">
       {controls.map((control) => {
@@ -148,7 +178,7 @@ export function FiltersBar({ dashboardId, spec, source, state, onState }: Props)
           control,
           source,
           value: control.id in state.filters ? state.filters[control.id] : control.default,
-          onChange: (value) => onState({ ...state, filters: { ...state.filters, [control.id]: value } }),
+          onChange: (value) => onState((now) => ({ ...now, filters: { ...now.filters, [control.id]: value } })),
         };
         return (
           <div key={control.id}>
@@ -159,19 +189,28 @@ export function FiltersBar({ dashboardId, spec, source, state, onState }: Props)
           </div>
         );
       })}
-      {state.cross.map((cross) => (
-        <button
-          key={cross.source}
-          type="button"
-          className="rounded-full border border-zinc-300 px-2.5 py-1 text-xs dark:border-zinc-700"
-          title="Remove this selection"
-          onClick={() => onState({ ...state, cross: state.cross.filter((c) => c.source !== cross.source) })}
-        >
-          {cross.field.split(".")[1]?.replace(/_/g, " ")}: {cross.label} <span aria-hidden>×</span>
-        </button>
+      {elsewhere.map(({ slicer, label }) => (
+        <Chip
+          key={slicer.id}
+          label={`${slicerName(slicer)}: ${label}`}
+          onRemove={slicer.slicer?.showClear === false ? undefined : () => onState((now) => withSelection(spec, now, slicer, null))}
+        />
       ))}
-      {(Object.keys(state.filters).length > 0 || state.cross.length > 0) && (
-        <button type="button" className="py-1 text-xs text-brand underline" onClick={() => onState({ ...state, filters: {}, slicers: {}, cross: [] })}>
+      {cross.map(({ source: from, field, label }) => (
+        <Chip
+          key={from}
+          label={`${field.split(".")[1]?.replace(/_/g, " ")}: ${label}`}
+          onRemove={() => onState((now) => ({ ...now, cross: now.cross.filter((c) => c.source !== from) }))}
+        />
+      ))}
+      {(chosen || sliced) && (
+        <button
+          type="button"
+          className="py-1 text-xs text-brand underline disabled:cursor-default disabled:text-zinc-500 disabled:no-underline"
+          disabled={!chosen}
+          title="Back to what the dashboard starts with"
+          onClick={() => onState((now) => ({ ...now, filters: {}, slicers: {}, cross: [] }))}
+        >
           Reset filters
         </button>
       )}

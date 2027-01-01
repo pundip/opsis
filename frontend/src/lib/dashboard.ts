@@ -1,6 +1,6 @@
 // Types and data hooks for dashboards.
-import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { keepPreviousData, queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type Dispatch, type SetStateAction, useEffect, useRef } from "react";
 import { CLIENT_ID, apiDelete, apiGet, apiPost, apiPut } from "./api";
 import { isSlicer, relevantState } from "./interactions";
 import { url } from "./runtime";
@@ -165,6 +165,10 @@ export interface ViewState {
 
 export const EMPTY_STATE: ViewState = { filters: {}, slicers: {}, cross: [], grains: {} };
 
+/** Takes the next state, or a function of the present one: two changes made close
+ * together then both count. */
+export type SetViewState = Dispatch<SetStateAction<ViewState>>;
+
 export interface ItemData {
   itemId: string;
   empty?: boolean;
@@ -217,6 +221,15 @@ export const bindingAxis = (binding: Binding): Axis => (typeof binding === "stri
 /** Fields bound to a role, in order. */
 export function bound(item: Item, role: string): string[] {
   return (item.bindings?.[role] ?? []).map(bindingField);
+}
+
+/** The table a visual reads: the one it names, or else that of its measures, or of its
+ * first field. The server works it out the same way for the usual case of one table. */
+export function tableOf(item: Item, manifest: Manifest | undefined): string | undefined {
+  if (item.dataset) return item.dataset;
+  const roles = Object.keys(item.bindings ?? {});
+  const measures = roles.filter((role) => manifest?.roles[role]?.kind === "measure");
+  return [...measures, ...roles].flatMap((role) => bound(item, role))[0]?.split(".")[0];
 }
 
 export function newId(prefix: string, taken: Iterable<string>): string {
@@ -449,26 +462,25 @@ export function useFilterOptions(dashboardId: string, filter: FilterControl, sou
   });
 }
 
-interface OfferOptions {
+interface OfferRequest {
   /** A value of each level above, for a hierarchy. */
   path?: unknown[];
   search?: string;
-  enabled?: boolean;
 }
 
-/** What a slicer offers, narrowed by the filter bar and the other slicers. */
-export function useSlicerOffer(
+/** The request for what a slicer offers, narrowed by the filter bar and the other slicers. */
+export function slicerOffer(
   dashboardId: string,
   item: Item,
   spec: Spec,
   source: DataSource,
   state: ViewState,
-  { path = [], search = "", enabled = true }: OfferOptions = {},
+  { path = [], search = "" }: OfferRequest = {},
 ) {
   const key = source.kind === "inline" ? dataFingerprint(spec, item) : source.kind;
   const viewAs = viewAsBody(source);
   const asked = { slicerId: item.id, path, search: search || undefined, state: relevantState(spec, item, state) };
-  return useQuery({
+  return queryOptions({
     queryKey: ["slicer-options", dashboardId, item.id, key, JSON.stringify(asked), JSON.stringify(viewAs ?? null)],
     queryFn: () =>
       source.kind === "link"
@@ -479,11 +491,20 @@ export function useSlicerOffer(
             spec: source.kind === "inline" ? source.spec : undefined,
             viewAs,
           }),
-    enabled,
-    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000,
   });
+}
+
+export function useSlicerOffer(
+  dashboardId: string,
+  item: Item,
+  spec: Spec,
+  source: DataSource,
+  state: ViewState,
+  { enabled = true, ...request }: OfferRequest & { enabled?: boolean } = {},
+) {
+  return useQuery({ ...slicerOffer(dashboardId, item, spec, source, state, request), enabled, placeholderData: keepPreviousData });
 }
 
 /** Model fields for several datasets at once (the editor's field pickers). */

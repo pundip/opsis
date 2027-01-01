@@ -724,3 +724,56 @@ V3 builds the Table view, transforms, SQL Lab and the agent's help with SQL (BUI
 - **The v1 history link** on each table's page lists the table's versions from before the workspace model, read only, with no restore (`/api/models/{dataset}/v1-history`).
 
 **Left for later:** the Table view does not edit cells; SQL Lab keeps no named queries apart from its history and Save as transform.
+
+## ADR-041: Pages, slicers and Edit interactions as built in V4
+- **Status:** proposed, for the V4 review (2027-01-01).
+
+V4 builds section 5 of BUILD_BRIEF_V2 (slicers, Edit interactions, pages) on ADR-033 and `V2_DESIGN.md` section 4. These are the choices the design left open, and the places it differs from the plan. The rules are in `dashboards/interactions.py` and `dashboards/slicers.py`; the browser has the same ones in `lib/interactions.ts` and `lib/slicers.ts`, and only uses them to leave out of a request what cannot change its answer.
+
+**What filters what**
+- **A relation is what the query compiler accepts** (`semantic/reach.py`): a slicer filters an item when the item's query could be filtered by the slicer's field, whichever table the item reads. A test compares the two on random models. Two shortest ways to a table count as not related (the compiler refuses to choose), and an item with measures of several tables is filtered when the field reaches any of them (the measures it does not reach stay whole, as in any query). A hierarchy is one condition, so all its levels must relate.
+- **A value clicked in a visual filters the other visuals of its own page,** never those of another page, and never what a slicer offers. A selection whose visual is gone (an old link) still filters, and shows as a chip like any other.
+- **What a slicer offers is narrowed** by the filter bar (unless its `targets` leave the slicer out) and by the other slicers that reach it, not by a slicer that shares its selection, with the viewer's row-level security. A slicer's own `filters` limit its values for everyone, on dimensions only. At most 500 values are listed; its search finds the rest.
+- **Nothing filters a page unseen:** a slicer of another page that filters this one shows its selection as a chip above it.
+
+**Selections**
+- **What is kept:** a list of values (`null` is the blank one, a period is its first day), `{min, max}`, `{from, to}` or `{relative}`, a list of paths for a hierarchy; under the slicer's id or its sync group. A key with `null` or nothing selected clears the slicer's default.
+- **Select all is `"all"` and filters nothing,** so rows whose value the list does not show (gifts with no donor) stay. Unticking some afterwards keeps `{"except": [...]}`, all but these: listing the rest would make links longer than proxies accept (8 KB in nginx) and would leave out values that the next refresh brings. Blanks are not among the exceptions unless they are unticked too. Every value unticked one by one is nothing selected.
+- **A selection that does not fit its slicer filters nothing** (an old link, or a slicer changed since): values of another type, a path that is not in the hierarchy, a range whose ends are crossed. A date slicer only uses what its mode shows, so an end that nobody can see never filters.
+- **Periods that touch become one date range,** and paths that differ only in their last value one list. More than 200 separate groups, or 100 exceptions, are refused with 422 `too_many_selections` rather than cut short.
+- **A date in a list, dropdown, tiles or hierarchy slicer needs a grain;** a date slicer takes days and has none. The levels of a date hierarchy go from long periods to short ones.
+- **Searching a hierarchy looks below a level too,** through its text fields; the answer says whether the server could search (`searched`). Where it could not (periods, numbers), the browser looks through the labels it has.
+
+**One selection on several pages**
+- **A sync group** needs the same fields, the same kind of selection (list, dropdown and tiles are one kind; a date slicer also the same mode) and the same default, and its name may not be another slicer's id. Its selection applies to an item once. When its slicers disagree on an item, filtering wins over highlighting. In the editor, "Also show it on" makes the group, a change to one of its slicers changes the others, and what Edit interactions says of one holds for all.
+
+**Edit interactions**
+- **Filter, Highlight, None** per pair, kept in `interactions.matrix` only where it is not Filter. **Highlight** is for bar and pie charts (a new `highlight` capability in the manifests): a second query for the selected part, matched to the whole by category in the browser and drawn in full colour over a faded whole, with both numbers in the tooltip and in the table view. On a visual that cannot highlight, the server filters instead.
+- **The editor shows, on each tile, what a selection does to it,** including "Not related" (the model relates nothing it shows to the field) and "Not affected" (on a page the slicer does not filter).
+- **Warnings, not errors,** for a filter or a slicer that the model relates to nothing, a filter that applies to no visual (the one it was for is gone), and filter targets it does not reach. A saved draft is judged on the whole model, and an unsaved one on the tables its editor may use, so a warning never names a table they may not know of.
+
+**KPI comparisons**
+- **The comparison now moves every date range on the KPI's date field together.** v1 moved only the first one it found: with a dashboard filter and a filter of the KPI's own on the same date, it compared with the wrong days. When separate periods are selected (January and March), there is no single period before, and the KPI shows no comparison.
+- A relative range longer than the calendar has no beginning, rather than failing. A custom range in the filter bar that is still empty filters nothing, where v1 showed an error.
+
+**Opening older dashboards**
+- **Upgraded when read, never rewritten** (ADR-033). Where v2 would reach more items than v1, the upgrade writes v1's answer down as `targets`, or as `none` in the matrix, so numbers stay. Two cases cannot be written down and are reported in the editor: a model changed since, so that v2 reaches less; and a visual with several fields to click, of which only some reached another one.
+- **A specVersion 1 spec is still taken** everywhere a spec is (the API, MCP, the JSON tab) and comes back as version 2. The JSON tab applies the spec that the check returns, not what was typed.
+- A pie of periods no longer takes clicks, as bars of periods never did: it filtered the others by one day, not by the period.
+
+**Viewer and editor**
+- **A choice shows at once** and the URL follows. What is dragged or typed in a range is selected once it rests (350 ms), so a drag is one query. Resetting brings back what the dashboard starts with.
+- **Slicers are drawn in the dashboard's colours,** like charts. A slicer whose first field is a date becomes a date slicer. Its size follows its type until someone changes it.
+- **Deleting a page** deletes what is on it, and clears what named it (scopes, targets, the matrix). Undo brings it all back. The first added page makes the existing items page 1.
+- **Emails** go page by page, at the dashboard's default filters and selections, without the slicers.
+
+**The agent**
+- **No new tools:** slicers are items, so `patch_dashboard` and `create_dashboard` make them. `list_visuals` has an entry for them, with its options read from the schema and ready-made examples (a list, a date slicer, a hierarchy of periods). The guide covers slicers, Edit interactions and pages. `get_dashboard` gives each item's page and the visuals a slicer cannot reach, and it, `validate_spec` and every save pass on the warnings.
+- **The assistant** is told the pages, which one is on the person's screen, and that new items go there.
+
+**Security**
+- **A dashboard reads what it filters by.** Until now an unsaved dashboard could filter by a field of a restricted dataset its editor may not use, and the totals gave values away. Now every table that a spec names is checked, in filters and slicers too. What a slicer offers goes through the same checks as an item's data, on share links as well.
+
+**The schema, against the draft of V0:** a selection may hold `null`, `sort` is only `asc` or `desc`, a list may be of periods, and defaults may be `{"except": [...]}`. `phone` and `visualVersion` are left out until V6 and V5 build them; their shapes are kept in `spec/drafts/v2/README.md`.
+
+**Left for later:** the server does not search the labels of periods; Edit interactions has one answer for a pair of visuals, not one for each field that can be clicked.

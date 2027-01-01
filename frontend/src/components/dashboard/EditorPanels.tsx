@@ -6,6 +6,7 @@ import {
   type FilterControl,
   type FilterType,
   type Item,
+  type Page,
   type Spec,
   bindingField,
   bindingAxis,
@@ -18,10 +19,14 @@ import {
 } from "../../lib/dashboard";
 import { countChanges, diffLines, withContext } from "../../lib/diff";
 import { authorOf, timeAgo } from "../../lib/format";
+import { isSlicer } from "../../lib/interactions";
+import { usedIds } from "../../lib/pages";
 import { type Field as ModelField, GRAIN_LABELS, type Grain, RELATIVE_RANGES } from "../../lib/semantic";
 import { manifests, visualList } from "../../visuals/registry";
 import { ConfigForm } from "../ConfigForm";
 import { Badge, Button, ErrorNote, Field, Input, Select } from "../ui";
+import { itemName } from "./itemName";
+import { PageField } from "./PageField";
 
 const SECTION = "border-t border-zinc-200 pt-3 dark:border-zinc-800";
 const short = (ref: string) => ref.split(".")[1]?.replace(/_/g, " ") ?? ref;
@@ -34,13 +39,17 @@ function fieldLabel(fields: ModelField[], ref: string): string {
 
 interface ItemPanelProps {
   item: Item;
+  pages: Page[];
+  /** The table it reads, and that table's fields with those it reaches. */
+  dataset: string | undefined;
   datasets: string[];
   fields: ModelField[];
   onChange: (item: Item) => void;
+  onPage: (page: string) => void;
   onRemove: () => void;
 }
 
-export function ItemPanel({ item, datasets, fields, onChange, onRemove }: ItemPanelProps) {
+export function ItemPanel({ item, pages, dataset, datasets, fields, onChange, onPage, onRemove }: ItemPanelProps) {
   // Drag and drop: a field from the list (from undefined) or from another role.
   const [dragging, setDragging] = useState<{ ref: string; from?: string } | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -57,7 +66,7 @@ export function ItemPanel({ item, datasets, fields, onChange, onRemove }: ItemPa
   const setBindings = (role: string, next: Binding[]) => setAll({ ...bindings, [role]: next });
   const hasGrain = Object.values(bindings).flat().some((b) => bindingGrain(b));
   const fits = (rule: Rule, field: ModelField) =>
-    (field.kind === "dimension" || (field.kind === "measure" && field.dataset === item.dataset)) &&
+    (field.kind === "dimension" || (field.kind === "measure" && field.dataset === dataset)) &&
     (rule.kind === "any" || rule.kind === field.kind) &&
     (!rule.types || field.kind !== "dimension" || rule.types.includes(field.type));
   // A date on a chart starts grouped by month; a table shows each value.
@@ -90,7 +99,7 @@ export function ItemPanel({ item, datasets, fields, onChange, onRemove }: ItemPa
     setOver(null);
   };
   const palette = fields.filter(
-    (f) => (f.kind === "dimension" || (f.kind === "measure" && f.dataset === item.dataset)) && !boundRefs.includes(f.ref),
+    (f) => (f.kind === "dimension" || (f.kind === "measure" && f.dataset === dataset)) && !boundRefs.includes(f.ref),
   );
 
   return (
@@ -116,24 +125,25 @@ export function ItemPanel({ item, datasets, fields, onChange, onRemove }: ItemPa
       <Field label="Title" htmlFor="item-title" hint="Leave empty to use the measure names.">
         <Input id="item-title" value={item.title ?? ""} onChange={(e) => onChange({ ...item, title: e.target.value || undefined })} />
       </Field>
+      <PageField pages={pages} page={item.page} onPage={onPage} />
 
       {roles.length > 0 && (
         <div className={`${SECTION} space-y-3`}>
           <Field label="Dataset" htmlFor="item-dataset">
             <Select
               id="item-dataset"
-              value={item.dataset ?? ""}
+              value={dataset ?? ""}
               onChange={(e) => onChange({ ...item, dataset: e.target.value || undefined, bindings: {}, sort: undefined, filters: undefined, segments: undefined })}
             >
               <option value="">Choose a dataset</option>
-              {datasets.map((dataset) => (
-                <option key={dataset} value={dataset}>
-                  {dataset}
+              {datasets.map((name) => (
+                <option key={name} value={name}>
+                  {name}
                 </option>
               ))}
             </Select>
           </Field>
-          {item.dataset && palette.length > 0 && (
+          {dataset && palette.length > 0 && (
             <div>
               <p id="fields-hint" className="mb-1 text-xs text-zinc-500">
                 Drag a field into a role below, or choose it under Add a field.
@@ -157,13 +167,13 @@ export function ItemPanel({ item, datasets, fields, onChange, onRemove }: ItemPa
                     }`}
                   >
                     {field.label}
-                    {field.dataset !== item.dataset ? ` (${field.dataset})` : ""}
+                    {field.dataset !== dataset ? ` (${field.dataset})` : ""}
                   </li>
                 ))}
               </ul>
             </div>
           )}
-          {item.dataset &&
+          {dataset &&
             roles.map(([role, rule]) => {
               const entries = bindings[role] ?? [];
               const eligible = fields.filter((f) => !boundRefs.includes(f.ref) && fits(rule, f));
@@ -264,7 +274,7 @@ export function ItemPanel({ item, datasets, fields, onChange, onRemove }: ItemPa
                       {eligible.map((f) => (
                         <option key={f.ref} value={f.ref}>
                           {f.label}
-                          {f.dataset !== item.dataset ? ` (${f.dataset})` : ""}
+                          {f.dataset !== dataset ? ` (${f.dataset})` : ""}
                           {f.kind === "measure" ? " · measure" : ""}
                         </option>
                       ))}
@@ -273,7 +283,7 @@ export function ItemPanel({ item, datasets, fields, onChange, onRemove }: ItemPa
                 </fieldset>
               );
             })}
-          {item.dataset && (
+          {dataset && (
             <div className="grid grid-cols-2 gap-2">
               <Field label="Sort by" htmlFor="item-sort">
                 <Select
@@ -355,10 +365,14 @@ export function FiltersPanel({ spec, fields, onChange }: FiltersPanelProps) {
     if (isTime) return "dateRange";
     return wanted === "dateRange" ? "multiSelect" : wanted;
   };
+  const pages = spec.pages ?? [];
+  // What shows no data, such as text, has nothing to filter.
+  const items = spec.items.filter((item) => isSlicer(item) || Object.keys(manifests[item.visual]?.roles ?? {}).length > 0);
+  const byPage = pages.length > 1 ? pages.map((page) => ({ title: page.title, items: items.filter((i) => i.page === page.id) })) : [{ title: "", items }];
   return (
     <div className="space-y-3">
       <p className="text-xs text-zinc-500">
-        A filter applies to every visual whose dataset has the field, or can reach it through a join.
+        These filters are above the dashboard, on every page. Each one filters what the model relates to its field. For a filter on the page itself, add a slicer.
       </p>
       {filters.map((filter, index) => {
         const isTime = dimensions.find((f) => f.ref === filter.field)?.type === "time";
@@ -412,6 +426,40 @@ export function FiltersPanel({ spec, fields, onChange }: FiltersPanelProps) {
                 </Select>
               </Field>
             )}
+            <Field label="Applies to" htmlFor={`f-targets-${filter.id}`}>
+              <Select
+                id={`f-targets-${filter.id}`}
+                value={filter.targets ? "chosen" : ""}
+                onChange={(e) => update(index, { targets: e.target.value ? items.map((i) => i.id) : undefined })}
+              >
+                <option value="">Everything it can filter</option>
+                <option value="chosen">Only what is chosen here</option>
+              </Select>
+            </Field>
+            {filter.targets && (
+              <fieldset className="max-h-48 space-y-1 overflow-auto pl-2">
+                <legend className="sr-only">What {filter.label ?? filter.id} applies to</legend>
+                {byPage.map((page) => (
+                  <div key={page.title}>
+                    {page.title && page.items.length > 0 && <p className="text-xs text-zinc-500">{page.title}</p>}
+                    {page.items.map((target) => (
+                      <label key={target.id} className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={filter.targets!.includes(target.id)}
+                          onChange={(e) =>
+                            update(index, {
+                              targets: e.target.checked ? [...filter.targets!, target.id] : filter.targets!.filter((id) => id !== target.id),
+                            })
+                          }
+                        />
+                        <span className="truncate">{itemName(target)}</span>
+                      </label>
+                    ))}
+                  </div>
+                ))}
+              </fieldset>
+            )}
             <Button variant="ghost" onClick={() => onChange(filters.filter((_, i) => i !== index))}>
               Remove filter
             </Button>
@@ -423,7 +471,7 @@ export function FiltersPanel({ spec, fields, onChange }: FiltersPanelProps) {
         title={dimensions.length === 0 ? "Add a visual with a dataset first" : undefined}
         onClick={() => {
           const first = dimensions[0]!;
-          const id = newId("f", filters.map((f) => f.id).concat(spec.items.map((i) => i.id)));
+          const id = newId("f", usedIds(spec));
           onChange([...filters, { id, type: first.type === "time" ? "dateRange" : "multiSelect", field: first.ref }]);
         }}
       >
@@ -461,7 +509,7 @@ export function SettingsPanel({ spec, onChange }: { spec: Spec; onChange: (spec:
           checked={spec.interactions?.crossFilter ?? false}
           onChange={(e) => onChange({ ...spec, interactions: { ...spec.interactions, crossFilter: e.target.checked } })}
         />
-        Clicking a value in one visual filters the others
+        Clicking a value in one visual filters the others on its page
       </label>
     </div>
   );

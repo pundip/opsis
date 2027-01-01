@@ -321,12 +321,12 @@ def use(client: TestClient, fake: FakeModel, **overrides: Any) -> Settings:
 
 
 def ask(
-    client: TestClient, dashboard_id: str, text: str, selected: str | None = None
+    client: TestClient, dashboard_id: str, text: str, selected: str | None = None, **more: Any
 ) -> list[tuple[str, Any]]:
     """Send a request and read the whole event stream."""
     response = client.post(
         f"/api/dashboards/{dashboard_id}/assistant/messages",
-        json={"text": text, "selectedItemId": selected},
+        json={"text": text, "selectedItemId": selected, **more},
     )
     assert response.status_code == 200, response.text
     assert response.headers["content-type"].startswith("text/event-stream")
@@ -827,8 +827,43 @@ def test_the_context_names_the_dashboard_selection_and_datasets() -> None:
     assert '- index 0: kpi_total (kpi "Total", dataset gifts)' in text
     assert "Selected item: kpi_total (index 0). Its spec:" in text
     assert "- gifts (Gifts, 2000 rows)" in text and "refresh before use): late" in text
+    assert "Pages:" not in text  # a dashboard of one page
     # The instructions never change, so the prompt cache and Claude's thinking hold.
     assert prompt.instructions() == prompt.instructions() and "2026" not in prompt.instructions()
+
+
+def test_the_assistant_knows_the_page_on_the_screen_and_the_slicers(
+    client_for: ClientFor,
+    source: dict[str, Any],  # noqa: F811
+) -> None:
+    client = client_for()
+    load(client, source)
+    dashboard = new_dashboard(client)
+    spec = ok(client.get(f"/api/dashboards/{dashboard}"))["spec"]
+    at = {"position": {"x": 0, "y": 0, "w": 3, "h": 6}}
+    levels = [{"field": "gifts.gift_date", "grain": grain} for grain in ("year", "month")]
+    spec |= {
+        "pages": [{"id": "p1", "title": "Overview"}, {"id": "p2", "title": "Detail"}],
+        "items": [
+            {"id": "s_fund", "visual": "slicer", "title": "Fund", "page": "p1", **at,
+             "bindings": {"field": ["gifts.fund"]}, "slicer": {"type": "tiles"}},
+            {"id": "s_when", "visual": "slicer", "page": "p2", **at,
+             "bindings": {"field": levels}, "slicer": {"type": "hierarchy"}},
+        ],
+    }  # fmt: skip
+    ok(client.put(f"/api/dashboards/{dashboard}", json={"spec": spec, "baseVersion": 1}))
+
+    fake = FakeModel("anthropic", [lambda body: ([("text", "Hello.")], "end_turn")] * 2)
+    use(client, fake)
+    ask(client, dashboard, "What is on this page?", pageId="p2")
+    context = str(fake.requests[0]["messages"][-1]["content"])
+    assert 'Pages: p1 "Overview", p2 "Detail" (on their screen)' in context
+    assert '- index 0: s_fund (slicer "Fund", tiles on gifts.fund, page p1)' in context
+    assert "- index 1: s_when (slicer, hierarchy on gifts.gift_date, page p2)" in context
+    # A page that has gone, or none sent: the first one is what opens.
+    ask(client, dashboard, "And now?", pageId="p9")
+    context = str(fake.requests[1]["messages"][-1]["content"])
+    assert 'Pages: p1 "Overview" (on their screen), p2 "Detail"' in context
 
 
 def test_after_a_fallback_only_text_is_sent_back_from_before_it() -> None:

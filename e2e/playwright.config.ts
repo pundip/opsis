@@ -5,7 +5,7 @@
 //   http://localhost:18089/opsis/   server mode, with sign-in (OPSIS_MODE=server)
 // They never run against your own stack: port 8080 is refused.
 import { defineConfig } from "@playwright/test";
-import { STATE } from "./global-setup";
+import { RUN, STATE } from "./global-setup";
 
 const raw = process.env.OPSIS_URL ?? "http://localhost:18080/";
 if (new URL(raw).port === "8080") {
@@ -26,6 +26,7 @@ export const serverMode = process.env.OPSIS_MODE === "server";
 
 export default defineConfig({
   testDir: "./tests",
+  outputDir: `./test-results/${RUN}`,
   globalSetup: "./global-setup.ts",
   timeout: 120_000,
   expect: { timeout: 15_000 },

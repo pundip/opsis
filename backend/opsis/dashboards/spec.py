@@ -38,7 +38,8 @@ from opsis.dashboards.tables import (
     tables_of,
     usable_field,
 )
-from opsis.semantic.calendar import CalendarConfig, resolve_relative_range
+from opsis.errors import ApiError
+from opsis.semantic.calendar import CalendarConfig, parse_day, resolve_relative_range
 from opsis.semantic.model import Dimension, Model, Problem, schema_problems, schema_validator
 
 __all__ = [
@@ -437,17 +438,26 @@ def values_query(
     limit: int,
 ) -> Query:
     """The values a slicer offers: of its field, or in a hierarchy of the level below
-    `path`. Narrowed by its own filters, the filter bar and the other slicers."""
+    `path`. Narrowed by its own filters, the filter bar and the other slicers, and by a
+    search of their text (`slicers.text_levels`): in a hierarchy a value is found by its
+    own text or by that of anything below it."""
     tables = tables_of(models)
     fields = slicers.levels(slicer)
     level = fields[len(path)]
     query = _offered(spec, slicer, tables, state, calendar)
     conditions = query.pop("filters", [])
     if path:
-        conditions += slicers.path_conditions(fields, [list(path)], tables, calendar)
-    definition = tables.dimension(level.field)
-    if search and level.grain is None and definition is not None and definition.type == "string":
-        conditions.append({"field": level.field, "op": "contains", "values": [search[:200]]})
+        place = slicers.path_conditions(fields, [list(path)], tables, calendar)
+        if not place:
+            raise ApiError(422, "invalid_request", "There is no such place in the hierarchy.")
+        conditions += place
+    if search:
+        matches: list[Query] = [
+            {"field": ref, "op": "contains", "values": [search[:200]]}
+            for ref in slicers.text_levels(slicer, len(path), tables)
+        ]
+        if matches:
+            conditions.append({"or": [[m] for m in matches]} if len(matches) > 1 else matches[0])
     if level.grain is None:
         query["dimensions"] = [level.field]
     else:
@@ -497,14 +507,19 @@ def comparison_query(
     Uses the dates of the first field with a date range among the query's filters: the
     days in all of that field's ranges (a period from the filter bar and a date slicer,
     say). previous_period is the same number of days immediately before; previous_year
-    is the same dates a year earlier. Returns None when there is no bounded range.
+    is the same dates a year earlier. Returns None when there is no bounded range, or
+    when the field is also in an `or` group: separate months, or all but one, are not
+    one run of days, so no one period comes before them.
     """
     filters = list(query.get("filters") or [])
     ranged = [i for i, f in enumerate(filters) if f.get("op") == "in_range"]
     if not ranged or mode not in ("previous_period", "previous_year"):
         return None
     first = ranged[0]
-    same_field = [i for i in ranged if filters[i]["field"] == filters[first]["field"]]
+    field = filters[first]["field"]
+    if field in filter_fields([f for f in filters if "or" in f]):
+        return None
+    same_field = [i for i in ranged if filters[i]["field"] == field]
     start: date | None = None
     end: date | None = None
     for index in same_field:
@@ -534,13 +549,8 @@ def _days_of(
 ) -> tuple[date | None, date | None] | None:
     if "relative" in spec:
         return resolve_relative_range(spec["relative"], today, calendar)
-    try:
-        return (
-            date.fromisoformat(spec["from"]) if "from" in spec else None,
-            date.fromisoformat(spec["to"]) if "to" in spec else None,
-        )
-    except ValueError:
-        return None
+    ends = {end: parse_day(spec[end]) for end in ("from", "to") if end in spec}
+    return None if None in ends.values() else (ends.get("from"), ends.get("to"))
 
 
 def _year_before(day: date) -> date:

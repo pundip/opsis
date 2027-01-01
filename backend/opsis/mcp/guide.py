@@ -12,8 +12,8 @@ How to work:
 (written dataset.field) exactly from its result. Never invent a field name.
 2. To answer a question about the data, use run_query.
 3. To build a dashboard: list_visuals with the dataset name gives a ready-made exampleItem for \
-each visual. Assemble items into a spec and call create_dashboard. Later changes go through \
-get_dashboard then patch_dashboard with base_version.
+each visual, slicers included. Assemble items into a spec and call create_dashboard. Later \
+changes go through get_dashboard then patch_dashboard with base_version.
 4. When a call fails, read the "Problems" and "What to do" lines of the error and fix exactly \
 those. A version_conflict means: get_dashboard again, then retry with the new version.
 5. Dashboards you create are drafts. Publish only when the user asks. Always give the user the \
@@ -77,7 +77,45 @@ not overlap. A good layout: KPI cards (w 3, h 3) across the top at y 0, two char
 {"id": "f_date", "type": "dateRange", "field": "gifts.gift_date", "label": "Gift date",
  "default": {"relative": "last_12_months"}}
 ```
-`type` is `select`, `multiSelect`, `dateRange` or `search`.
+`type` is `select`, `multiSelect`, `dateRange` or `search`. Filters are in a bar above every \
+page. For a choice beside the visuals, use a slicer.
+
+## A slicer
+A slicer is an item: a control on the page that filters the visuals around it.
+```json
+{
+  "id": "s_region",
+  "visual": "slicer",
+  "title": "Region",
+  "position": {"x": 0, "y": 0, "w": 3, "h": 6},
+  "bindings": {"field": ["donors.region"]},
+  "slicer": {"type": "list"}
+}
+```
+- `type`: `list`, `dropdown`, `tiles` (buttons, for a few values), `between` (a number field), \
+`date` (a date field with no grain: a range of days) or `hierarchy` (1 to 6 fields, top level \
+first). In the other types a date field needs a grain: `{"field": "gifts.gift_date", "grain": \
+"fiscal_year"}` lists the financial years.
+- It has no `dataset`. It filters every visual on its page that the model relates to its field, \
+whatever table that visual reads: `donors.region` filters visuals of gifts and of donors, \
+`gifts.fund` only those of gifts.
+- `slicer` takes more options, such as `multi`, `search`, `default` (what is selected at first) \
+and `scope` (`"dashboard"` to filter every page). list_visuals explains them.
+
+## Edit interactions
+`interactions.matrix` says what a selection in one item does to another: `filter` (also when the \
+matrix says nothing), `highlight` (bar and pie only: the selected part stands out from the whole) \
+or `none`. `{"s_region": {"kpi_total": "none"}}` leaves kpi_total alone whatever region is \
+selected. To set the first one: `{"op": "add", "path": "/interactions/matrix", "value": \
+{"s_region": {"kpi_total": "none"}}}`.
+
+## Pages
+A dashboard without `pages` is one page. With `"pages": [{"id": "p1", "title": "Overview"}, \
+{"id": "p2", "title": "Detail"}]` it has tabs at the bottom; every item then says which page it is \
+on (`"page": "p1"`), and each page has a grid of its own, starting at y 0. To give a dashboard its \
+first pages, add `/pages` and the `page` of every item in one patch_dashboard call. To show a \
+slicer on two pages, put one on each with the same field and the same `syncGroup`: they share one \
+selection.
 
 """
 
@@ -130,7 +168,8 @@ chart over time if there is a time dimension, a comparison across the most usefu
 a table for detail. Tell the user the plan in two or three lines.
 3. Assemble. Call list_visuals with {{"dataset": "{dataset}"}} and copy the exampleItem of each \
 visual you chose. Give every item a unique id, a clear title, and a position on the 12-column \
-grid that does not overlap any other item. Add a dateRange filter if there is a time dimension.
+grid that does not overlap any other item. If there is a time dimension, add a dateRange filter, \
+or a date slicer when the user wants to choose on the page itself.
 4. Create. Call create_dashboard with the title and the complete spec.
 5. Fix. If the result is an error, change exactly what each problem's path points to, and call \
 create_dashboard again. Repeat until it succeeds.

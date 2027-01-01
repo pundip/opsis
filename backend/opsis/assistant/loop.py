@@ -180,6 +180,7 @@ class Request:
         dashboard_id: uuid.UUID,
         text: str,
         selected: str | None,
+        page: str | None = None,
         option: choices.Option | None = None,
     ) -> None:
         self.run = run
@@ -192,6 +193,7 @@ class Request:
         self.dashboard_id = dashboard_id
         self.text = text
         self.selected = selected
+        self.page = page
         self.tools = tools_for(ctx.settings, ctx.principal)
         self.by_name = {tool.name: tool for tool in self.tools}
         self.totals = Totals()
@@ -268,6 +270,7 @@ class Request:
             dashboard=detail,
             spec=detail["spec"],
             selected=self.selected,
+            page=self.page,
             datasets=listing,
         )
 

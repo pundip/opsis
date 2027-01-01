@@ -13,7 +13,7 @@ from opsis.dashboards import interactions, slicers
 from opsis.dashboards.manifests import Manifest
 from opsis.dashboards.slicers import Level
 from opsis.dashboards.tables import Tables, item_bases, item_blocks, table_of
-from opsis.semantic.calendar import CalendarConfig, Grain, period_start
+from opsis.semantic.calendar import CalendarConfig, Grain, parse_day, period_start
 from opsis.semantic.model import Problem
 
 Add = Callable[[str, str], None]
@@ -31,6 +31,17 @@ SLICER_HAS_NO = {
     "sort": "Use `slicer.sort`.",
     "limit": "Turn on `slicer.search` for a long list.",
 }
+_VALUES = 'an array of values, such as ["VIC", "NSW"], or all but some: {"except": ["VIC"]}'
+# What `default` looks like, by the slicer's type.
+DEFAULTS = {
+    "list": _VALUES,
+    "dropdown": _VALUES,
+    "tiles": _VALUES,
+    "between": '{"min": 0, "max": 500}, where either may be left out',
+    "date": '{"from": "2025-07-01", "to": "2026-06-30"}, or {"relative": "this_fiscal_year"}',
+    "hierarchy": 'an array of paths from the top level, such as [["VIC", "Melbourne"], ["NSW"]], '
+    'or all but some: {"except": [["VIC"]]}',
+}
 
 
 def clearer(problem: Problem, spec: Any) -> Problem:
@@ -43,6 +54,10 @@ def clearer(problem: Problem, spec: Any) -> Problem:
         return {**problem, "message": f"A slicer has no `{parts[3]}`. {SLICER_HAS_NO[parts[3]]}"}
     if parts[3:] == ["slicer"] and item.get("visual") != slicers.VISUAL:
         return {**problem, "message": 'Only an item with "visual": "slicer" has `slicer`.'}
+    if parts[3:] == ["slicer", "default"]:
+        kind = item["slicer"].get("type")
+        if kind in DEFAULTS:
+            return {**problem, "message": f"The default of a {kind} slicer is {DEFAULTS[kind]}."}
     if parts[3:] == ["slicer", "scope"]:
         message = '`scope` is "page", "dashboard" or {"pages": [page ids]}.'
         return {**problem, "message": message}
@@ -238,9 +253,12 @@ def _check_default(
     if kind == "date":
         _check_default_range(add, path, options.get("dateMode", "between"), default)
         return
-    if not options.get("multi", True) and len(default) > 1:
+    listed = default
+    if isinstance(default, Mapping):  # all but these
+        path, listed = f"{path}/except", default["except"]
+    if not options.get("multi", True) and (listed is not default or len(listed) > 1):
         add(path, "This slicer selects one value at a time (`multi` is false): give one.")
-    paths = default if kind == "hierarchy" else [[value] for value in default]
+    paths = listed if kind == "hierarchy" else [[value] for value in listed]
     for index, chosen in enumerate(paths):
         if len(chosen) > len(fields):
             add(
@@ -266,10 +284,12 @@ def _wrong_value(value: Any, kind: str, grain: str | None, calendar: CalendarCon
     if kind != "time":
         return None
     name = str(grain).replace("_", " ")
+    day = parse_day(value)
     try:
-        day = date.fromisoformat(str(value))
-        first = period_start(day, cast(Grain, grain), calendar)
+        first = None if day is None else period_start(day, cast(Grain, grain), calendar)
     except (ValueError, OverflowError):
+        first = None
+    if first is None:
         return f"Name a {name} by its first day, such as 2025-07-01, not {value!r}."
     if first != day:
         return f"Name a {name} by its first day: {first.isoformat()}, not {value!r}."
@@ -289,14 +309,14 @@ def _check_default_range(add: Add, path: str, mode: str, default: Mapping[str, A
     if not set(default) <= wanted:
         add(path, f"A date slicer in {mode} mode has a default such as {example}.")
         return
-    days = []
+    days: list[date] = []
     for end in ("from", "to"):
         if end in default:
-            try:
-                days.append(date.fromisoformat(default[end]))
-            except ValueError:
+            day = parse_day(default[end])
+            if day is None:
                 add(f"{path}/{end}", f"Expected a date such as 2026-01-31, got {default[end]!r}.")
                 return
+            days.append(day)
     if len(days) == 2 and days[0] > days[1]:
         add(path, "`from` is after `to`.")
 
@@ -390,7 +410,8 @@ def warnings(
     spec: Mapping[str, Any], manifests: Mapping[str, Manifest], tables: Tables
 ) -> list[Problem]:
     """What can be saved but may not do what was meant: a filter or a slicer that the
-    model relates to nothing, and filter targets it does not relate."""
+    model relates to nothing, a filter for no visual (the one it was for is gone), and
+    filter targets it does not relate."""
     found: list[Problem] = []
     shown = {
         item["id"]: item_blocks(item, tables)
@@ -404,7 +425,14 @@ def warnings(
         wanted = [i for i in visuals if listed is None or i["id"] in listed]
         missed = [i["id"] for i in wanted if not tables.related(shown[i["id"]], [ref])]
         drawn = [i["id"] for i in wanted if not slicers.is_slicer(i)]
-        if drawn and set(drawn) <= set(missed):
+        if not wanted and any(not slicers.is_slicer(i) for i in visuals):
+            found.append(
+                {
+                    "path": f"/filters/{index}/targets",
+                    "message": f"The filter {name!r} applies to no visual, so it filters nothing.",
+                }
+            )
+        elif drawn and set(drawn) <= set(missed):
             found.append(
                 {
                     "path": f"/filters/{index}",
