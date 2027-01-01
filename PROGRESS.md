@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-01 (v2: V5 ready for your review; your stack runs V5)
+Last updated: 2027-01-01 (v2: V5 reviewed; V6 in progress; your stack runs V5)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -13,25 +13,17 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V2 Workspace model and Model view | Done, reviewed (ADR-039 accepted); your stack migrated, no result changed |
 | V3 Data prep | Done, reviewed (ADR-040 accepted); no result changed on your stack |
 | V4 Slicers | Done, reviewed (ADR-041 accepted); your stack upgraded, no result changed |
-| V5 Visual SDK | Ready for review (ADR-042 proposed); your stack upgraded, no result changed |
-| V6 Mobile | Not started |
+| V5 Visual SDK | Done, reviewed (ADR-042 accepted); your stack upgraded, no result changed |
+| V6 Mobile | In progress |
 | V7 Export | Not started |
 
-## v2, V5: imported visuals and the visual SDK (ready for review)
+## v2, V5: imported visuals and the visual SDK (reviewed)
 
-V5 lets an admin add visuals that Opsis does not come with, written by hand or by an AI, without changing or rebuilding it (BUILD_BRIEF_V2 section 6, on ADR-034). The choices made while building it, and the places it differs from the plan, are in ADR-042, proposed for this review. It adds one database migration (0016). Your stack runs V5 since the upgrade below.
+V5 lets an admin add visuals that Opsis does not come with, written by hand or by an AI, without changing or rebuilding it (BUILD_BRIEF_V2 section 6, on ADR-034). The choices made while building it, and the places it differs from the plan, are in ADR-042, accepted at the review. It adds one database migration (0016). Your stack runs V5 since the upgrade below.
 
 ### How to run it
 
-Your stack at http://localhost:8080 runs V5, with **Visuals** in the menu and none installed yet. "The candlestick example" in `sdk/visuals/README.md` says how to get the candlestick dashboard there.
-
-A demo on made-up data, with everything in place, runs at http://localhost:24080 (Compose project `opsis-v5-demo`, reachable from this computer only):
-
-- The dashboard "Share prices (V5)" has the candlestick chart with a company slicer and a date slicer. Click a candle, or drag over several.
-- The dashboard "A visual that a local AI wrote (V5)" uses one as it came from the AI.
-- **Visuals** in the menu has the prompt for an AI, the import and the installed visuals. Another visual by the same AI waits there, to be tried in the playground and installed.
-
-To remove the demo after the review: `docker compose -p opsis-v5-demo down -v`.
+Your stack at http://localhost:8080 runs V5, with **Visuals** in the menu and none installed yet. "The candlestick example" in `sdk/visuals/README.md` says how to get the candlestick dashboard there. The demo on made-up data that stood beside it for the review is removed.
 
 ### What V5 built
 
@@ -77,7 +69,7 @@ To remove the demo after the review: `docker compose -p opsis-v5-demo down -v`.
 
 ### Your stack upgraded to V5 (2027-01-01)
 
-Done at your go-ahead. The review of V5 itself (ADR-042) is still open.
+Done at your go-ahead, before the review of V5 itself.
 
 - **Before:** no job was running, and the database was at revision 0015. `python -m opsis backup` wrote `/backups/opsis-20270101-223408.tar` (16.3 MB) into your `opsis_backups` volume; a copy with the same SHA-256 (`f54e55c3...76ce3e`) is in `C:\Users\prakashm\opsis-backups\pre-v5\`. The data files in it are the same as in the backup that V5 was tested on. `python -m opsis results-digest` then recorded what every dashboard shows on V4, in `/data/upgrade/results-digest-20270101-113430.json`.
 - **Rebuilt** from `main` at a2bd853: `docker compose build api` while V4 kept running, then `docker compose up -d --no-build --wait api`. The image has the same layers as the build that was tested. Migration 0016 ran at the start, and the stack was away for less than 20 seconds. Only the api and config-check containers were recreated; Postgres and proxytest kept running, and sample-mysql stays stopped, as it was. The log has no errors.
@@ -503,6 +495,7 @@ M3.5 benchmark, in one line: 5 million rows on this laptop, typical queries 77 t
 
 ## Review outcomes so far
 
+- **V5 (imported visuals and the visual SDK):** approved as built, ADR-042 accepted, and your stack upgraded first (no result changed).
 - **V4 (pages, slicers and Edit interactions):** approved as built, ADR-041 accepted, and your stack upgraded first (no result changed). V4-Q1, a fixed order for visuals with no sort, was not answered: nothing changes until it is, and it stays under "Questions for review".
 - **V3 (data prep):** approved as built, ADR-040 accepted. V3-Q1: the assistant proposing transforms goes to the backlog. Before V4: a fresh backup of your stack. At the start of V4, two gaps found while checking what earlier reviews asked for: the server limits what a model proposal by the assistant may change (measures, relationships, and table and field properties), and a replacement rule that gives wider access warns wherever it is saved from (the YAML tab and MCP too, not only the Model page's form) and says so in the audit log.
 - **V2 (the workspace model and the Model view):** approved, ADR-039 accepted. V2-Q2: a small read-only "v1 history" link on each table's page, with no restore from it. The assistant may propose model changes (new measures, relationships, table and field properties) as a diff that you review and apply with one click: nothing changes until you click Apply, and the change is saved as a model version authored by the assistant. Both at the start of V3. V2-Q3, the migration of your stack, in this order: back it up; prove the backup restores in a separate scratch Compose project (it starts, and the dashboard count matches), then remove that project; write down the exact rollback steps here; rebuild your stack with V2 and run `results-digest --compare` against the saved file; show you the summary. If anything in the comparison was not predicted, stop and show you; otherwise continue with V3.
@@ -696,7 +689,7 @@ Not verified:
 - **v2, proposed in V1 (ADR-036):** "deleting a user deletes their keys" happens when someone is deactivated, since Opsis deactivates people rather than deleting them (the foreign key cascades as well); in local mode the one built-in admin may always use the workspace key, as there is nobody to grant it to; the key's Test lists its models rather than sending a message, which is free but cannot tell whether the account has credit (kept as the default at the review, with an optional "Send a test message" beside it).
 - **v2, agreed at the V2 step 1 review (ADR-038):** the upgrade check runs as every active person and every live share link, not only the people who have attributes (`V2_DESIGN.md` section 1.4), since a rule can also use the role or the email; a loop of relationships is refused when a rule is on it or reachable from it (V2-Q1).
 - **v2, proposed in V2 (ADR-039):** a table's page shows the workspace versions in which that table changed; the v1 per-dataset history stays in the database, unchanged, but is no longer shown (the drafts README said it would stay readable; V2-Q2). The in-app assistant gets `get_workspace_model` and `suggest_relationships` but not `patch_workspace_model`, and keeps v1's `patch_semantic_model` for one table. The per-table pages stay, at `/models`, beside the Model view. The YAML tab highlights YAML but leaves checking to the server's Check (no YAML language worker).
-- **v2, proposed in V5 (ADR-042):** imported visuals are kept in the metadata database, not in `/data/visual-packages`, so that every backup has them; the contract has two additions to "nothing else" (`host.lib` for ECharts or D3, as decided in V0, and `context.canSelect`); an AI's whole answer can be pasted as text, beside importing files; a visual cannot have links.
+- **v2, approved at the V5 review (ADR-042):** imported visuals are kept in the metadata database, not in `/data/visual-packages`, so that every backup has them; the contract has two additions to "nothing else" (`host.lib` for ECharts or D3, as decided in V0, and `context.canSelect`); an AI's whole answer can be pasted as text, beside importing files; a visual cannot have links.
 
 ## Open issues and notes
 
@@ -749,10 +742,9 @@ From v1, still open:
 
 ## Exact next step
 
-1. **Your review of V5:** ADR-042, and "To report at the review" in the V5 section. Your stack runs V5 already. A demo on made-up data runs at http://localhost:24080 (see "How to run it" there).
-2. **V6 (mobile),** after the review.
-3. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
-4. **Still yours from M8**, unchanged: the three steps below.
+1. **V6 (mobile)** is being built, on ADR-033 and `docs/V2_DESIGN.md` section 4.4. Then your review.
+2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
+3. **Still yours from M8**, unchanged: the three steps below.
 
 Your part of M8, then the M8 review:
 

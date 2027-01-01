@@ -779,7 +779,7 @@ V4 builds section 5 of BUILD_BRIEF_V2 (slicers, Edit interactions, pages) on ADR
 **Left for later:** the server does not search the labels of periods; Edit interactions has one answer for a pair of visuals, not one for each field that can be clicked.
 
 ## ADR-042: Imported visuals as built in V5
-- **Status:** proposed, for the V5 review (2027-01-01).
+- **Status:** accepted at the V5 review (2027-01-01).
 
 V5 builds section 6 of BUILD_BRIEF_V2 on ADR-034 and `V2_DESIGN.md` section 5. These are the choices the design left open, and the places it differs from the plan. The check of a package and its frame are in `opsis/visuals/`, installing and versions in `services/visuals.py`, the page's side of the sandbox in `frontend/src/visuals/sandbox/`, and the kit for authors in `sdk/visuals/`.
 
