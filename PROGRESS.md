@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-01 (v2: V4 built and ready for your review; your stack runs V4)
+Last updated: 2027-01-01 (v2: V4 reviewed; V5 in progress; your stack runs V4)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -12,14 +12,14 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V1 BYO agent | Done, reviewed; the review's follow-ups done |
 | V2 Workspace model and Model view | Done, reviewed (ADR-039 accepted); your stack migrated, no result changed |
 | V3 Data prep | Done, reviewed (ADR-040 accepted); no result changed on your stack |
-| V4 Slicers | Built, ready for review (ADR-041 proposed); your stack upgraded, no result changed |
-| V5 Visual SDK | Not started |
+| V4 Slicers | Done, reviewed (ADR-041 accepted); your stack upgraded, no result changed |
+| V5 Visual SDK | In progress |
 | V6 Mobile | Not started |
 | V7 Export | Not started |
 
-## v2, V4: pages, slicers and Edit interactions (ready for review)
+## v2, V4: pages, slicers and Edit interactions (reviewed)
 
-V4 adds slicers, pages and Edit interactions (BUILD_BRIEF_V2 section 5, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-041, proposed until your review. It began with the two gaps found at the V3 review. It was paused half-way on the `v4-wip` branch and finished by another model, which checked the earlier work first (see "Checked when the work changed hands"). It adds no database migration. Your stack was upgraded to V4 on 2027-01-01, at your go-ahead (see "Your stack upgraded to V4" below).
+V4 adds slicers, pages and Edit interactions (BUILD_BRIEF_V2 section 5, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-041, accepted at the review. It began with the two gaps found at the V3 review. It was paused half-way on the `v4-wip` branch and finished by another model, which checked the earlier work first (see "Checked when the work changed hands"). It adds no database migration. Your stack was upgraded to V4 on 2027-01-01, at your go-ahead (see "Your stack upgraded to V4" below).
 
 ### What V4 built
 
@@ -62,7 +62,7 @@ All 573 backend tests and 78 frontend tests of the earlier work passed. Reading 
 
 ### Your stack upgraded to V4 (2027-01-01)
 
-Done at your go-ahead. The review of V4 itself (ADR-041, V4-Q1) is still open.
+Done at your go-ahead, before the review of V4 itself.
 
 - **Before:** no job was running, and the database was at revision 0015. `python -m opsis backup` wrote `/backups/opsis-20270101-162110.tar` (16.3 MB) into your `opsis_backups` volume; a copy with the same SHA-256 (`61b43e07...a9c32d`) is in `C:\Users\prakashm\opsis-backups\pre-v4\`, beside the one of 2026-12-15. The data files in the two are the same, so your data is what V4 was tested on. `python -m opsis results-digest` then recorded what every dashboard shows on V3, in `/data/upgrade/results-digest-20270101-052126.json`.
 - **Rebuilt** from `main` at ca89cc7: `docker compose build api`, then `docker compose up -d --no-build --wait api`. The image has the same layers as the build that was tested. Only the api and config-check containers were recreated; Postgres and proxytest kept running, and sample-mysql stays stopped, as it was. No database migration ran. The api was healthy within 11 seconds and its log has no errors.
@@ -428,6 +428,7 @@ M3.5 benchmark, in one line: 5 million rows on this laptop, typical queries 77 t
 
 ## Review outcomes so far
 
+- **V4 (pages, slicers and Edit interactions):** approved as built, ADR-041 accepted, and your stack upgraded first (no result changed). V4-Q1, a fixed order for visuals with no sort, was not answered: nothing changes until it is, and it stays under "Questions for review".
 - **V3 (data prep):** approved as built, ADR-040 accepted. V3-Q1: the assistant proposing transforms goes to the backlog. Before V4: a fresh backup of your stack. At the start of V4, two gaps found while checking what earlier reviews asked for: the server limits what a model proposal by the assistant may change (measures, relationships, and table and field properties), and a replacement rule that gives wider access warns wherever it is saved from (the YAML tab and MCP too, not only the Model page's form) and says so in the audit log.
 - **V2 (the workspace model and the Model view):** approved, ADR-039 accepted. V2-Q2: a small read-only "v1 history" link on each table's page, with no restore from it. The assistant may propose model changes (new measures, relationships, table and field properties) as a diff that you review and apply with one click: nothing changes until you click Apply, and the change is saved as a model version authored by the assistant. Both at the start of V3. V2-Q3, the migration of your stack, in this order: back it up; prove the backup restores in a separate scratch Compose project (it starts, and the dashboard count matches), then remove that project; write down the exact rollback steps here; rebuild your stack with V2 and run `results-digest --compare` against the saved file; show you the summary. If anything in the comparison was not predicted, stop and show you; otherwise continue with V3.
 - **V2 step 1 (the upgrade check):** approved, with the V1 review's fixes. ADR-038 accepted: the check covers every person and every share link. V2-Q1 agreed: a loop of joins is refused when a rule is on the loop or reachable from it; explicit path selection for that case goes to the backlog. The three old worktrees go if they hold nothing unsaved (they held nothing: removed). Then the report runs on your stack: V2 continues if nobody sees fewer rows and nothing needs fixing, and stops to show you otherwise. (It was clean, so V2 continues.)
@@ -653,7 +654,7 @@ The V1 questions were answered at its review (see "Review outcomes so far").
 
 V2-Q1 was answered at the step 1 review, V2-Q2 and V2-Q3 at the V2 review, V3-Q1 at the V3 review (see "Review outcomes so far").
 
-New, for the V4 review:
+From the V4 review, still open:
 
 - **V4-Q1. Visuals with no sort.** With "Default order", a bar or pie chart or a table shows its groups in whatever order DuckDB returns them, and two runs of the same query can differ. V3 does this too: it came up while comparing pictures of your dashboards. I suggest a fixed default: the largest value first in bar and pie charts, as Power BI does, and the first column in tables. Not changed in V4, because it changes how existing dashboards look.
 
@@ -663,8 +664,8 @@ From v1, still open:
 
 ## Exact next step
 
-1. **Your review of V4:** ADR-041 and V4-Q1. Your stack runs V4 already. A demo of V4 on made-up data runs at http://localhost:24080 (Compose project `opsis-v4-demo`, reachable from this computer only); its dashboard "Slicers and pages (V4)" has every kind of slicer. To remove it after the review: `docker compose -p opsis-v4-demo down -v`.
-2. **V5 (the visual SDK),** after the review.
+1. **V5 (the visual SDK)** is being built, on ADR-034 and `docs/V2_DESIGN.md` section 5. Then your review.
+2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
 3. **Still yours from M8**, unchanged: the three steps below.
 
 Your part of M8, then the M8 review:

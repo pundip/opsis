@@ -726,7 +726,7 @@ V3 builds the Table view, transforms, SQL Lab and the agent's help with SQL (BUI
 **Left for later:** the Table view does not edit cells; SQL Lab keeps no named queries apart from its history and Save as transform.
 
 ## ADR-041: Pages, slicers and Edit interactions as built in V4
-- **Status:** proposed, for the V4 review (2027-01-01).
+- **Status:** accepted at the V4 review (2027-01-01).
 
 V4 builds section 5 of BUILD_BRIEF_V2 (slicers, Edit interactions, pages) on ADR-033 and `V2_DESIGN.md` section 4. These are the choices the design left open, and the places it differs from the plan. The rules are in `dashboards/interactions.py` and `dashboards/slicers.py`; the browser has the same ones in `lib/interactions.ts` and `lib/slicers.ts`, and only uses them to leave out of a request what cannot change its answer.
 
