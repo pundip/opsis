@@ -3,152 +3,105 @@
 Validation is two-phase (ADR-004). The JSON Schema checks structure. This
 module then checks what a schema cannot: ids are unique, visuals exist,
 bindings satisfy the manifest's roles, config matches the manifest's
-configSchema, fields exist in the semantic models, and items fit the grid.
+configSchema, fields exist in the semantic models, and items fit the grid
+(`opsis.dashboards.checks` has the checks of pages, slicers and interactions).
 Every problem carries a JSON pointer path, so a person or an agent can fix it.
 
-Items never contain queries. `item_query` derives one from the bindings plus
-the dashboard's filters, which keeps specs small and hard to get wrong.
+Items never contain queries. `item_queries` derives them from the bindings plus
+the dashboard's filters, slicers and selections (`opsis.dashboards.interactions`),
+which keeps specs small and hard to get wrong.
+
+A spec here is always specVersion 2: `opsis.dashboards.upgrade` makes it one first.
 """
 
 from __future__ import annotations
 
 import difflib
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from opsis.dashboards import checks, interactions, slicers
 from opsis.dashboards.manifests import Manifest
+from opsis.dashboards.tables import (
+    Field,
+    Tables,
+    binding_of,
+    bound_fields,
+    filter_fields,
+    item_bases,
+    resolve_field,
+    table_of,
+    tables_of,
+    usable_field,
+)
 from opsis.semantic.calendar import CalendarConfig, resolve_relative_range
-from opsis.semantic.model import (
-    Dimension,
-    Measure,
-    Model,
-    Problem,
-    schema_problems,
-    schema_validator,
-)
-from opsis.semantic.relationships import (
-    Relationship,
-    from_v1_joins,
-    grouping_steps,
-    shortest_paths,
-    within_two_steps,
-)
+from opsis.semantic.model import Dimension, Model, Problem, schema_problems, schema_validator
 
+__all__ = [
+    "SPEC_VERSION",
+    "Field",
+    "Tables",
+    "blank_spec",
+    "bounds_queries",
+    "comparison_query",
+    "item_queries",
+    "item_query",
+    "resolve_field",
+    "spec_datasets",
+    "spec_fields",
+    "tables_of",
+    "validate",
+    "values_query",
+]
+
+SPEC_VERSION = 2
 DEFAULT_LIMIT = 1000
-Field = tuple[str, Dimension | Measure]  # ("dimension" | "measure", definition)
+MAX_HIGHLIGHT_ROWS = 10_000  # the most a semantic query may ask for
+Query = dict[str, Any]
 
 
-class Tables(Mapping[str, Model]):
-    """The tables a dashboard may use, by name, and which others each one reaches.
-
-    - An item's own fields (bindings, its filters) may be dimensions of any table its
-      dataset reaches through active many-to-one relationships, by one shortest
-      path and never through a restricted table, as queries group (`grouping`).
-    - The dashboard's filters and cross-filters keep v1's reach until V4 migrates
-      dashboards (V2_DESIGN 1.4): at most two steps (`filtering`).
-
-    Given plain v1 models, their joins are the relationships (the migration's rules).
-    """
-
-    def __init__(
-        self,
-        models: Mapping[str, Model],
-        relationships: Sequence[Relationship] | None = None,
-        restricted: Collection[str] = (),
-    ) -> None:
-        self._models = dict(models)
-        self.relationships = (
-            tuple(relationships)
-            if relationships is not None
-            else tuple(from_v1_joins(self._models))
-        )
-        self.restricted = frozenset(restricted)
-        self._grouping: dict[str, set[str]] = {}
-        self._filtering: dict[str, set[str]] = {}
-
-    def __getitem__(self, name: str) -> Model:
-        return self._models[name]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._models)
-
-    def __len__(self) -> int:
-        return len(self._models)
-
-    def grouping(self, base: str) -> set[str]:
-        if base not in self._grouping:
-            steps = grouping_steps(self.relationships)
-            reach = shortest_paths(base, steps, blocked=self.restricted)
-            self._grouping[base] = {t for t in reach.paths if t in self._models and t != base}
-        return self._grouping[base]
-
-    def filtering(self, base: str) -> set[str]:
-        if base not in self._filtering:
-            found = within_two_steps(self.relationships, base, self.restricted)
-            self._filtering[base] = {t for t in found if t in self._models and t != base}
-        return self._filtering[base]
-
-
-def tables_of(models: Mapping[str, Model]) -> Tables:
-    return models if isinstance(models, Tables) else Tables(models)
+def _entries(spec: Mapping[str, Any], key: str) -> Iterator[Mapping[str, Any]]:
+    """The items or filters of a spec that may not have been checked yet."""
+    entries = spec.get(key)
+    for entry in entries if isinstance(entries, list) else []:
+        if isinstance(entry, Mapping):
+            yield entry
 
 
 def spec_datasets(spec: Mapping[str, Any]) -> set[str]:
-    """Every dataset a spec reads: item datasets, bound fields and filter fields."""
+    """Every dataset a spec reads: those of its items and of every field it names,
+    those it only filters by included (a filter on a field tells something about it)."""
     names: set[str] = set()
-    for item in spec.get("items") or []:
-        if not isinstance(item, Mapping):
-            continue
+    for item in _entries(spec, "items"):
         if isinstance(item.get("dataset"), str):
             names.add(item["dataset"])
-        for entries in (item.get("bindings") or {}).values():
-            for entry in entries if isinstance(entries, list) else []:
-                ref = (
-                    entry
-                    if isinstance(entry, str)
-                    else entry.get("field")
-                    if isinstance(entry, Mapping)
-                    else None
-                )
-                if isinstance(ref, str):
-                    names.add(ref.partition(".")[0])
-    for control in spec.get("filters") or []:
-        if isinstance(control, Mapping) and isinstance(control.get("field"), str):
-            names.add(control["field"].partition(".")[0])
+        refs = [ref for ref, _ in bound_fields(item)] + filter_fields(item.get("filters"))
+        refs += [ref for ref in item.get("segments") or [] if isinstance(ref, str)]
+        names |= {table_of(ref) for ref in refs}
+    for control in _entries(spec, "filters"):
+        if isinstance(control.get("field"), str):
+            names.add(table_of(control["field"]))
     return names
 
 
 def spec_fields(spec: Mapping[str, Any]) -> set[str]:
-    """Every field a spec names: bound fields and filter fields. A dashboard only
-    answers questions about these, so cross-filters are limited to them."""
-    fields: set[str] = set()
-    for item in spec.get("items") or []:
-        if not isinstance(item, Mapping):
-            continue
-        for entries in (item.get("bindings") or {}).values():
-            for entry in entries if isinstance(entries, list) else []:
-                ref = (
-                    entry
-                    if isinstance(entry, str)
-                    else entry.get("field")
-                    if isinstance(entry, Mapping)
-                    else None
-                )
-                if isinstance(ref, str):
-                    fields.add(ref)
-    for control in spec.get("filters") or []:
-        if isinstance(control, Mapping) and isinstance(control.get("field"), str):
+    """Every field a spec shows or filters by in view of everyone: bound fields and
+    those of the filter bar. A dashboard only answers questions about these, so
+    cross-filters are limited to them."""
+    fields = {ref for item in _entries(spec, "items") for ref, _ in bound_fields(item)}
+    for control in _entries(spec, "filters"):
+        if isinstance(control.get("field"), str):
             fields.add(control["field"])
     return fields
 
 
 def blank_spec(title: str) -> dict[str, Any]:
     return {
-        "specVersion": 1,
+        "specVersion": SPEC_VERSION,
         "title": title,
         "layout": {"columns": 12, "rowHeight": 40},
         "filters": [],
@@ -157,31 +110,10 @@ def blank_spec(title: str) -> dict[str, Any]:
     }
 
 
-def resolve_field(
-    models: Mapping[str, Model], base: str | None, ref: str, *, dashboard_filter: bool = False
-) -> Field | None:
-    """Look up "table.field". With `base`, the field must be one that table can use:
-    its own dimension or measure, or a dimension of a table it reaches (see `Tables`:
-    a dashboard filter or cross-filter reaches less far)."""
-    dataset, _, name = ref.partition(".")
-    model = models.get(dataset)
-    if model is None:
-        return None
-    if base is not None and dataset != base:
-        tables = tables_of(models)
-        reach = tables.filtering(base) if dashboard_filter else tables.grouping(base)
-        if dataset not in reach:
-            return None
-        return ("dimension", model.dimensions[name]) if name in model.dimensions else None
-    if name in model.dimensions:
-        return "dimension", model.dimensions[name]
-    if name in model.measures:
-        return "measure", model.measures[name]
-    return None
-
-
-def _binding(entry: Any) -> tuple[str, str | None]:
-    return (entry, None) if isinstance(entry, str) else (entry["field"], entry.get("grain"))
+def structure_problems(spec_dir: Path, spec: Any) -> list[Problem]:
+    """What the JSON Schema finds wrong. The checks in `validate` need none of it."""
+    found = schema_problems(schema_validator(spec_dir, "dashboard.schema.json"), spec)
+    return [checks.clearer(problem, spec) for problem in found]
 
 
 def validate(
@@ -189,10 +121,11 @@ def validate(
     spec: Any,
     manifests: Mapping[str, Manifest],
     models: Mapping[str, Model],
+    calendar: CalendarConfig,
 ) -> list[Problem]:
     """Every problem in a dashboard spec. An empty list means it can be saved."""
-    models = tables_of(models)
-    problems = schema_problems(schema_validator(spec_dir, "dashboard.schema.json"), spec)
+    tables = tables_of(models)
+    problems = structure_problems(spec_dir, spec)
     if problems:
         return problems  # the checks below assume the structure is right
 
@@ -203,16 +136,17 @@ def validate(
     seen: dict[str, str] = {}
     item_ids = {item["id"] for item in spec["items"]}
 
+    checks.check_pages(add, spec, seen)
     for index, control in enumerate(spec.get("filters") or []):
         path = f"/filters/{index}"
         if control["id"] in seen:
             add(f"{path}/id", f"The id {control['id']!r} is already used at {seen[control['id']]}.")
         seen[control["id"]] = path
-        found = resolve_field(models, None, control["field"])
-        if found is None or found[0] != "dimension":
+        definition = tables.dimension(control["field"])
+        if definition is None:
             add(f"{path}/field", f"{control['field']!r} is not a dimension of any dataset.")
         else:
-            kind = found[1].type  # type: ignore[union-attr]
+            kind = definition.type
             if control["type"] == "dateRange" and kind != "time":
                 add(f"{path}/type", "A dateRange filter needs a time dimension.")
             if control["type"] == "search" and kind != "string":
@@ -223,6 +157,7 @@ def validate(
             if target not in item_ids:
                 add(f"{path}/targets/{position}", f"There is no item with the id {target!r}.")
 
+    sound = True
     for index, item in enumerate(spec["items"]):
         path = f"/items/{index}"
         if item["id"] in seen:
@@ -235,26 +170,35 @@ def validate(
                 f"The item ends at column {position['x'] + position['w']}, "
                 f"but the grid has {columns} columns.",
             )
+        before = len(problems)
+        if slicers.is_slicer(item):
+            checks.check_slicer(add, path, item, spec, tables, calendar)
+            sound = sound and len(problems) == before
+            continue
         manifest = manifests.get(item["visual"])
         if manifest is None:
-            known = ", ".join(sorted(manifests))
+            known = ", ".join(sorted([*manifests, slicers.VISUAL]))
             add(
                 f"{path}/visual",
                 f"There is no visual called {item['visual']!r}. Use one of: {known}.",
             )
             continue
-        _check_item(add, path, item, manifest, models)
+        _check_item(add, path, item, manifest, tables)
+    if sound:
+        checks.check_sync_groups(add, spec)
+    checks.check_matrix(add, spec, manifests)
     return problems
 
 
-def _unknown_field(models: Mapping[str, Model], dataset: str, ref: str, kind: str) -> str:
+def _unknown_field(tables: Tables, bases: Sequence[str], ref: str, kind: str) -> str:
     """Why `ref` cannot be used, with the closest real names. People and agents
     both fix a wrong name fastest when they are shown the right ones."""
-    model = models[dataset]
-    measures = [f"{dataset}.{name}" for name in model.measures]
-    dimensions = [f"{dataset}.{name}" for name in model.dimensions]
-    for other in sorted(tables_of(models).grouping(dataset)):
-        dimensions += [f"{other}.{name}" for name in models[other].dimensions]
+    near = [base for base in bases if base in tables] or list(tables)
+    measures = [f"{table}.{name}" for table in near for name in tables[table].measures]
+    dimensions = [f"{table}.{name}" for table in near for name in tables[table].dimensions]
+    reached = set.intersection(*(tables.grouping(base) for base in near)) if bases else set()
+    for other in sorted(reached - set(near)):
+        dimensions += [f"{other}.{name}" for name in tables[other].dimensions]
     known = (
         measures
         if kind == "measure"
@@ -262,9 +206,12 @@ def _unknown_field(models: Mapping[str, Model], dataset: str, ref: str, kind: st
         if kind == "dimension"
         else measures + dimensions
     )
-    message = f"{ref!r} is not a field that {dataset!r} can use."
-    if "." not in ref:
-        message += f" Write fields as dataset.field, for example {dataset}.{ref}."
+    if bases:
+        message = f"{ref!r} is not a field that {' and '.join(map(repr, bases))} can use."
+    else:
+        message = f"{ref!r} is not a field of any table."
+    if "." not in ref and near:
+        message += f" Write fields as dataset.field, for example {near[0]}.{ref}."
     close = difflib.get_close_matches(ref, measures + dimensions, n=3, cutoff=0.6)
     if close:
         message += f" Did you mean {' or '.join(repr(c) for c in close)}?"
@@ -274,7 +221,7 @@ def _unknown_field(models: Mapping[str, Model], dataset: str, ref: str, kind: st
 
 
 def _check_item(
-    add: Any, path: str, item: Mapping[str, Any], manifest: Manifest, models: Mapping[str, Model]
+    add: Any, path: str, item: Mapping[str, Any], manifest: Manifest, tables: Tables
 ) -> None:
     for error in Draft202012Validator(manifest["configSchema"]).iter_errors(
         item.get("config") or {}
@@ -289,12 +236,10 @@ def _check_item(
         if bindings:
             add(f"{path}/bindings", f"The {manifest['id']} visual has no data fields.")
         return
-    if dataset is None:
-        add(path, f"The {manifest['id']} visual needs a `dataset`.")
-        return
-    if dataset not in models:
+    if dataset is not None and dataset not in tables:
         add(f"{path}/dataset", f"There is no dataset called {dataset!r} with a model and data.")
         return
+    bases = item_bases(item, tables)
 
     for role in bindings:
         if role not in roles:
@@ -305,6 +250,7 @@ def _check_item(
             )
     bound: set[str] = set()
     grains = 0
+    unknown = False
     for role, rule in roles.items():
         entries = bindings.get(role) or []
         if not rule["min"] <= len(entries) <= rule["max"]:
@@ -318,7 +264,7 @@ def _check_item(
                 f"{rule.get('label', role)} needs {wanted} field(s), but has {len(entries)}.",
             )
         for position, entry in enumerate(entries):
-            ref, grain = _binding(entry)
+            ref, grain = binding_of(entry)
             where = f"{path}/bindings/{role}/{position}"
             if isinstance(entry, dict) and "axis" in entry and not rule.get("axis"):
                 add(
@@ -327,9 +273,10 @@ def _check_item(
                     "Only the combo chart's bars and lines can use the right-hand axis. "
                     "Remove `axis`.",
                 )
-            found = resolve_field(models, dataset, ref)
+            found = usable_field(tables, bases or None, ref)
             if found is None:
-                add(where, _unknown_field(models, dataset, ref, rule["kind"]))
+                unknown = True
+                add(where, _unknown_field(tables, bases, ref, rule["kind"]))
                 continue
             kind, definition = found
             bound.add(ref)
@@ -356,16 +303,36 @@ def _check_item(
                 add(f"{where}/grain", "A measure cannot have a grain.")
     if grains > 1:
         add(f"{path}/bindings", "Only one field in an item can have a time grain.")
+    if not bases:
+        if bound and not unknown:
+            names = ", ".join(sorted({repr(table_of(ref)) for ref in bound}))
+            add(
+                path,
+                f"Its fields are in {names}, and none of these tables reaches the others through "
+                "many-to-one relationships. Add a measure, or name the table to list them from "
+                "in `dataset`.",
+            )
+        return
+
+    def check_filter(where: str, ref: str, inside_group: bool) -> None:
+        found = usable_field(tables, bases, ref)
+        if found is None:
+            names = " and ".join(map(repr, bases))
+            add(f"{where}/field", f"{ref!r} is not a field that {names} can use.")
+        elif inside_group and found[0] == "measure":
+            add(f"{where}/field", "Inside an `or` group, filter on dimensions only.")
 
     for position, condition in enumerate(item.get("filters") or []):
-        if resolve_field(models, dataset, condition["field"]) is None:
-            add(
-                f"{path}/filters/{position}/field",
-                f"{condition['field']!r} is not a field that {dataset!r} can use.",
-            )
+        where = f"{path}/filters/{position}"
+        if "or" in condition:
+            for i, alternative in enumerate(condition["or"]):
+                for j, inner in enumerate(alternative):
+                    check_filter(f"{where}/or/{i}/{j}", inner["field"], True)
+        else:
+            check_filter(where, condition["field"], False)
     for position, ref in enumerate(item.get("segments") or []):
         owner, _, name = ref.partition(".")
-        if owner not in models or name not in models[owner].segments:
+        if owner not in tables or name not in tables[owner].segments:
             add(f"{path}/segments/{position}", f"There is no segment called {ref!r}.")
     for position, order in enumerate(item.get("sort") or []):
         if order["field"] not in bound:
@@ -375,54 +342,50 @@ def _check_item(
 # ---- deriving queries ---------------------------------------------------------------
 
 
-def _reachable(models: Mapping[str, Model], dataset: str, ref: str) -> bool:
-    """True when a dashboard filter or cross-filter on `ref` applies to an item on
-    `dataset`."""
-    return resolve_field(models, dataset, ref, dashboard_filter=True) is not None
-
-
-def filter_condition(control: Mapping[str, Any], value: Any) -> dict[str, Any] | None:
-    """The semantic filter for one dashboard filter control and its current value."""
-    field, kind = control["field"], control["type"]
-    if value is None or value == "" or value == []:
-        return None
-    if kind == "dateRange":
-        if not isinstance(value, dict) or not value or value.get("relative") == "all_time":
-            return None
-        return {"field": field, "op": "in_range", "range": value}
-    if kind == "multiSelect":
-        values = value if isinstance(value, list) else [value]
-        return {"field": field, "op": "in", "values": values}
-    if kind == "select":
-        return {"field": field, "op": "eq", "values": [value]}
-    return {"field": field, "op": "contains", "values": [str(value)]}
-
-
 def item_query(
     spec: Mapping[str, Any],
     item: Mapping[str, Any],
     manifest: Manifest,
     models: Mapping[str, Model],
     state: Mapping[str, Any] | None = None,
-) -> dict[str, Any] | None:
-    """The semantic query for one item, or None for a visual with no data.
+    *,
+    calendar: CalendarConfig,
+) -> Query | None:
+    """The semantic query for what an item shows, or None for a visual with no data."""
+    return item_queries(spec, item, manifest, models, state, calendar=calendar)[0]
+
+
+def item_queries(
+    spec: Mapping[str, Any],
+    item: Mapping[str, Any],
+    manifest: Manifest,
+    models: Mapping[str, Model],
+    state: Mapping[str, Any] | None = None,
+    *,
+    calendar: CalendarConfig,
+) -> tuple[Query | None, Query | None]:
+    """The queries for one item: what it shows (None for a visual with no data), and
+    the part of it that a selection highlights (None when nothing does).
 
     `state` is what the viewer has done: {"filters": {filter id: value},
-    "cross": [{"field", "values", "source"}], "grains": {item id: grain}}.
-    A filter with no entry in the state uses its default from the spec.
+    "slicers": {slicer id or sync group: selection}, "cross": [{"field", "values",
+    "source"}], "grains": {item id: grain}}. A filter or slicer with no entry in the
+    state uses its default from the spec.
     """
-    models = tables_of(models)
+    tables = tables_of(models)
     state = state or {}
-    dataset = item.get("dataset")
-    if not manifest["roles"] or dataset is None:
-        return None
-    query: dict[str, Any] = {"dataset": dataset}
+    bases = item_bases(item, tables)
+    if not manifest["roles"]:
+        return None, None
+    # Named as the item names it: with no `dataset`, the compiler reads the same tables
+    # (or says why none of them will do).
+    query: Query = {"dataset": item["dataset"]} if item.get("dataset") is not None else {}
     dimensions: list[str] = []
     measures: list[str] = []
     for role in manifest["roles"]:
         for entry in (item.get("bindings") or {}).get(role) or []:
-            ref, grain = _binding(entry)
-            found = resolve_field(models, dataset, ref)
+            ref, grain = binding_of(entry)
+            found = usable_field(tables, bases, ref)
             if found is not None and found[0] == "measure":
                 measures.append(ref)
             elif grain is not None and "timeDimension" not in query:
@@ -431,30 +394,15 @@ def item_query(
             else:
                 dimensions.append(ref)
     if not dimensions and not measures and "timeDimension" not in query:
-        return None
+        return None, None
     if dimensions:
         query["dimensions"] = list(dict.fromkeys(dimensions))
     if measures:
         query["measures"] = list(dict.fromkeys(measures))
 
-    conditions = [dict(c) for c in item.get("filters") or []]
-    values: Mapping[str, Any] = state.get("filters") or {}
-    for control in spec.get("filters") or []:
-        targets = control.get("targets")
-        if targets is not None and item["id"] not in targets:
-            continue
-        if not _reachable(models, dataset, control["field"]):
-            continue  # this item's dataset has no path to the filter's field
-        value = values[control["id"]] if control["id"] in values else control.get("default")
-        condition = filter_condition(control, value)
-        if condition is not None:
-            conditions.append(condition)
-    if (spec.get("interactions") or {}).get("crossFilter"):
-        for cross in state.get("cross") or []:
-            if cross.get("source") == item["id"] or not cross.get("values"):
-                continue
-            if _reachable(models, dataset, cross["field"]):
-                conditions.append({"field": cross["field"], "op": "in", "values": cross["values"]})
+    can_highlight = bool((manifest.get("capabilities") or {}).get("highlight"))
+    applied = interactions.applied(spec, item, tables, state, calendar, highlights=can_highlight)
+    conditions = [*(dict(c) for c in item.get("filters") or []), *applied.filters]
     if conditions:
         query["filters"] = conditions
     if item.get("segments"):
@@ -466,41 +414,133 @@ def item_query(
     if sort:
         query["sort"] = sort
     query["limit"] = item.get("limit") or DEFAULT_LIMIT
-    return query
+    if not applied.highlights:
+        return query, None
+    # The part highlighted, whole: the ten largest of it need not be the ten shown.
+    part = {key: value for key, value in query.items() if key not in ("sort", "limit")}
+    return query, {
+        **part,
+        "filters": [*conditions, *applied.highlights],
+        "limit": MAX_HIGHLIGHT_ROWS,
+    }
+
+
+def values_query(
+    spec: Mapping[str, Any],
+    slicer: Mapping[str, Any],
+    models: Mapping[str, Model],
+    state: Mapping[str, Any] | None,
+    calendar: CalendarConfig,
+    *,
+    path: Sequence[Any] = (),
+    search: str | None = None,
+    limit: int,
+) -> Query:
+    """The values a slicer offers: of its field, or in a hierarchy of the level below
+    `path`. Narrowed by its own filters, the filter bar and the other slicers."""
+    tables = tables_of(models)
+    fields = slicers.levels(slicer)
+    level = fields[len(path)]
+    query = _offered(spec, slicer, tables, state, calendar)
+    conditions = query.pop("filters", [])
+    if path:
+        conditions += slicers.path_conditions(fields, [list(path)], tables, calendar)
+    definition = tables.dimension(level.field)
+    if search and level.grain is None and definition is not None and definition.type == "string":
+        conditions.append({"field": level.field, "op": "contains", "values": [search[:200]]})
+    if level.grain is None:
+        query["dimensions"] = [level.field]
+    else:
+        query["timeDimension"] = {"field": level.field, "grain": level.grain}
+    if conditions:
+        query["filters"] = conditions
+    direction = slicers.options(slicer).get("sort", "asc")
+    return {**query, "sort": [{"field": level.field, "dir": direction}], "limit": limit}
+
+
+def bounds_queries(
+    spec: Mapping[str, Any],
+    slicer: Mapping[str, Any],
+    models: Mapping[str, Model],
+    state: Mapping[str, Any] | None,
+    calendar: CalendarConfig,
+) -> tuple[Query, Query]:
+    """The lowest and the highest value of a between or date slicer's field, each as a
+    query with one row."""
+    tables = tables_of(models)
+    ref = slicers.levels(slicer)[0].field
+    query = {**_offered(spec, slicer, tables, state, calendar), "dimensions": [ref], "limit": 1}
+    return (
+        {**query, "sort": [{"field": ref, "dir": "asc"}]},
+        {**query, "sort": [{"field": ref, "dir": "desc"}]},
+    )
+
+
+def _offered(
+    spec: Mapping[str, Any],
+    slicer: Mapping[str, Any],
+    tables: Tables,
+    state: Mapping[str, Any] | None,
+    calendar: CalendarConfig,
+) -> Query:
+    applied = interactions.applied(spec, slicer, tables, state or {}, calendar)
+    conditions = [*(dict(c) for c in slicer.get("filters") or []), *applied.filters]
+    query: Query = {"dataset": item_bases(slicer, tables)[0]}
+    return {**query, "filters": conditions} if conditions else query
 
 
 def comparison_query(
     query: Mapping[str, Any], mode: str, calendar: CalendarConfig, today: date
-) -> tuple[dict[str, Any], dict[str, str]] | None:
+) -> tuple[Query, dict[str, str]] | None:
     """The same query over the period before, for a KPI's comparison.
 
-    Uses the first date range among the query's filters. previous_period is
-    the same number of days immediately before; previous_year is the same
-    dates a year earlier. Returns None when there is no bounded range.
+    Uses the dates of the first field with a date range among the query's filters: the
+    days in all of that field's ranges (a period from the filter bar and a date slicer,
+    say). previous_period is the same number of days immediately before; previous_year
+    is the same dates a year earlier. Returns None when there is no bounded range.
     """
     filters = list(query.get("filters") or [])
-    index = next((i for i, f in enumerate(filters) if f.get("op") == "in_range"), None)
-    if index is None or mode not in ("previous_period", "previous_year"):
+    ranged = [i for i, f in enumerate(filters) if f.get("op") == "in_range"]
+    if not ranged or mode not in ("previous_period", "previous_year"):
         return None
-    spec = filters[index]["range"]
-    if "relative" in spec:
-        start, end = resolve_relative_range(spec["relative"], today, calendar)
-    else:
-        try:
-            start = date.fromisoformat(spec["from"]) if "from" in spec else None
-            end = date.fromisoformat(spec["to"]) if "to" in spec else None
-        except ValueError:
+    first = ranged[0]
+    same_field = [i for i in ranged if filters[i]["field"] == filters[first]["field"]]
+    start: date | None = None
+    end: date | None = None
+    for index in same_field:
+        ends = _days_of(filters[index]["range"], calendar, today)
+        if ends is None:
             return None
+        start = max(filter(None, (start, ends[0])), default=None)
+        end = min(filter(None, (end, ends[1])), default=None)
     if start is None or end is None or start > end:
         return None
-    if mode == "previous_period":
-        length = (end - start).days + 1
-        before = (start - timedelta(days=length), start - timedelta(days=1))
-    else:
-        before = (_year_before(start), _year_before(end))
+    try:
+        if mode == "previous_period":
+            length = (end - start).days + 1
+            before = (start - timedelta(days=length), start - timedelta(days=1))
+        else:
+            before = (_year_before(start), _year_before(end))
+    except (ValueError, OverflowError):  # before the first day of the calendar
+        return None
     period = {"from": before[0].isoformat(), "to": before[1].isoformat()}
-    filters[index] = {**filters[index], "range": period}
-    return {**query, "filters": filters}, period
+    filters[first] = {**filters[first], "range": period}
+    kept = [f for i, f in enumerate(filters) if i == first or i not in same_field]
+    return {**query, "filters": kept}, period
+
+
+def _days_of(
+    spec: Mapping[str, Any], calendar: CalendarConfig, today: date
+) -> tuple[date | None, date | None] | None:
+    if "relative" in spec:
+        return resolve_relative_range(spec["relative"], today, calendar)
+    try:
+        return (
+            date.fromisoformat(spec["from"]) if "from" in spec else None,
+            date.fromisoformat(spec["to"]) if "to" in spec else None,
+        )
+    except ValueError:
+        return None
 
 
 def _year_before(day: date) -> date:

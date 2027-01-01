@@ -1,5 +1,6 @@
-// Filter values, cross-filters and drill levels in the URL (?s=...), so a filtered
-// view can be bookmarked, reloaded and shared. Base64url JSON keeps it compact.
+// What a viewer has chosen (filters, slicers, selections, drill levels and the page) in
+// the URL (?s=...), so a view can be bookmarked, reloaded and shared. Base64url JSON
+// keeps it compact. Links from before slicers and pages still open.
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { EMPTY_STATE, type ViewState } from "./dashboard";
@@ -24,8 +25,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** Empty when there is nothing to keep. */
 export function encodeViewState(state: ViewState): string | null {
-  const empty = Object.keys(state.filters).length === 0 && state.cross.length === 0 && Object.keys(state.grains).length === 0;
-  return empty ? null : toBase64Url(JSON.stringify(state));
+  const kept = Object.entries(state).filter(([, part]) => (typeof part === "string" ? part : Object.keys(part ?? {}).length > 0));
+  return kept.length === 0 ? null : toBase64Url(JSON.stringify(Object.fromEntries(kept)));
 }
 
 /** Anything malformed is ignored rather than breaking the page. */
@@ -36,8 +37,10 @@ export function decodeViewState(value: string | null): ViewState {
     if (!isRecord(parsed)) return EMPTY_STATE;
     return {
       filters: isRecord(parsed.filters) ? parsed.filters : {},
+      slicers: isRecord(parsed.slicers) ? parsed.slicers : {},
       cross: Array.isArray(parsed.cross) ? (parsed.cross.filter(isRecord) as unknown as ViewState["cross"]) : [],
       grains: isRecord(parsed.grains) ? (parsed.grains as ViewState["grains"]) : {},
+      ...(typeof parsed.page === "string" ? { page: parsed.page } : {}),
     };
   } catch {
     return EMPTY_STATE;

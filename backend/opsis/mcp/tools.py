@@ -636,7 +636,7 @@ def get_spec_schema(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
     result: dict[str, Any] = {"name": name, "schema": json.loads(path.read_text(encoding="utf-8"))}
     if name == "dashboard":
         result["minimalExample"] = {
-            "specVersion": 1,
+            "specVersion": 2,
             "title": "Gifts overview",
             "layout": {"columns": 12, "rowHeight": 40},
             "filters": [
@@ -1106,10 +1106,12 @@ def get_dashboard(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
     dashboard = _dashboard(ctx, db, args["id"])
     wanted = args.get("version")
     if wanted is not None:
-        spec = dashboards.get_version(db, dashboard, int(wanted), ctx.principal)["spec"]
         version: int | None = int(wanted)
+        spec = dashboards.get_version(db, ctx.settings, dashboard, int(wanted), ctx.principal)[
+            "spec"
+        ]
     else:
-        detail = dashboards.detail(db, dashboard, ctx.principal)
+        detail = dashboards.detail(db, ctx.settings, dashboard, ctx.principal)
         spec = detail["spec"]
         version = dashboard.version if detail["source"] == "draft" else dashboard.published_version
     return {
@@ -1133,14 +1135,15 @@ def get_dashboard(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
 
 
 def _saved(ctx: ToolContext, db: Session, dashboard: Dashboard, what: str) -> dict[str, Any]:
-    spec = dashboards.get_version(db, dashboard, dashboard.version, ctx.principal)["spec"]
+    detail = dashboards.detail(db, ctx.settings, dashboard, ctx.principal)
     return {
         "id": str(dashboard.id),
         "title": dashboard.title,
         "version": dashboard.version,
         "publishedVersion": dashboard.published_version,
-        "itemCount": len(spec.get("items") or []),
+        "itemCount": len(detail["spec"].get("items") or []),
         "saved": True,
+        **({"warnings": detail["warnings"]} if detail.get("warnings") else {}),
         **_urls(ctx.settings, dashboard.id),
         "note": (
             f"{what} Use base_version {dashboard.version} for the next patch_dashboard call. "
@@ -1770,7 +1773,7 @@ TOOLS: tuple[Tool, ...] = (
         "Check a complete dashboard spec without saving it. Returns `valid` and a list of "
         "problems, each with the JSON path of what to fix. create_dashboard and patch_dashboard "
         "run the same check, so this is only needed to test a draft first. "
-        'Example input: {"spec": {"specVersion": 1, "title": "Gifts", "layout": {"columns": 12, '
+        'Example input: {"spec": {"specVersion": 2, "title": "Gifts", "layout": {"columns": 12, '
         '"rowHeight": 40}, "filters": [], "items": [], "interactions": {"crossFilter": true}}}',
         _schema({"spec": {"type": "object"}}, ["spec"]),
         validate_spec,
@@ -1787,7 +1790,7 @@ TOOLS: tuple[Tool, ...] = (
         "created and each problem is listed with its path. `title` names the dashboard and "
         "replaces any title inside `spec`. Returns the new `id`, `version` and "
         "`editUrl`. Example input: "
-        '{"title": "Gifts overview", "spec": {"specVersion": 1, "title": "Gifts overview", '
+        '{"title": "Gifts overview", "spec": {"specVersion": 2, "title": "Gifts overview", '
         '"layout": {"columns": 12, "rowHeight": 40}, "filters": [], "items": [{"id": "kpi_total", '
         '"visual": "kpi", "title": "Total amount", "position": {"x": 0, "y": 0, "w": 3, "h": 3}, '
         '"dataset": "gifts", "bindings": {"value": ["gifts.total_amount"]}}], '

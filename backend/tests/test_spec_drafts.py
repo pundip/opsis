@@ -2,10 +2,10 @@
 
 Nothing in the app reads the drafts. These checks keep them honest until each one
 moves into spec/ with its milestone (the workspace model and the semantic query moved
-in V2): every draft is a valid JSON Schema whose references resolve, every example
-validates, documents made by today's code (the demo data) survive the migrations
-planned in spec/drafts/v2/README.md, and the drafts refuse what the designs say they
-refuse.
+in V2, transforms in V3, dashboards in V4): every draft is a valid JSON Schema whose
+references resolve, every example validates, documents made by today's code (the demo
+data) survive the migrations planned in spec/drafts/v2/README.md, and the drafts refuse
+what the designs say they refuse.
 """
 
 from __future__ import annotations
@@ -19,21 +19,25 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 from opsis.dashboards import spec as specs
+from opsis.dashboards import upgrade as upgrades
 from opsis.dashboards.manifests import load_manifests
 from opsis.semantic import model as semantic
+from opsis.semantic.calendar import CalendarConfig
 from opsis.services import demo
 
 SPEC_DIR = Path("/app/spec")
 DRAFTS = SPEC_DIR / "drafts" / "v2"
 EXAMPLES = DRAFTS / "examples"
 VISUALS_DIR = Path("/app/visuals")
-DRAFT_NAMES = {
+DRAFT_NAMES = {"visual-manifest.schema.json", "visual-package.schema.json"}
+# Promoted into spec/ in V2, V3 and V4; their examples stay with the drafts' examples.
+PROMOTED = {
     "dashboard.schema.json",
-    "visual-manifest.schema.json",
-    "visual-package.schema.json",
+    "semantic-query.schema.json",
+    "transform.schema.json",
+    "workspace-model.schema.json",
 }
-# Promoted into spec/ in V2 and V3; their examples stay with the drafts' examples.
-PROMOTED = {"semantic-query.schema.json", "transform.schema.json", "workspace-model.schema.json"}
+CALENDAR = CalendarConfig(fiscal_year_start_month=7)
 
 
 def _load(path: Path) -> Any:
@@ -94,7 +98,16 @@ def test_examples_cover_every_draft() -> None:
     assert covered == (DRAFT_NAMES | PROMOTED) - {"visual-manifest.schema.json"}  # via package
 
 
-def test_queries_the_v1_demo_dashboard_makes_are_valid_v2_queries() -> None:
+@pytest.mark.parametrize("path", sorted(EXAMPLES.glob("dashboard.*.json")), ids=lambda p: p.name)
+def test_example_dashboards_could_be_saved(path: Path) -> None:
+    """The structure is right (above), and so is everything else: fields, pages, slicers
+    and interactions, on the demo tables."""
+    models = {name: semantic.parse_model(name, d) for name, d in demo.MODELS.items()}
+    manifests = load_manifests(VISUALS_DIR, SPEC_DIR)
+    assert specs.validate(SPEC_DIR, _load(path), manifests, models, CALENDAR) == []
+
+
+def test_queries_the_demo_dashboard_makes_are_valid() -> None:
     models = {name: semantic.parse_model(name, d) for name, d in demo.MODELS.items()}
     manifests = load_manifests(VISUALS_DIR, SPEC_DIR)
     spec = demo.dashboard_spec()
@@ -111,7 +124,9 @@ def test_queries_the_v1_demo_dashboard_makes_are_valid_v2_queries() -> None:
     derived = 0
     for state in states:
         for item in spec["items"]:
-            query = specs.item_query(spec, item, manifests[item["visual"]], models, state)
+            query = specs.item_query(
+                spec, item, manifests[item["visual"]], models, state, calendar=CALENDAR
+            )
             if query is not None:
                 derived += 1
                 assert problems("semantic-query.schema.json", query) == [], item["id"]
@@ -119,9 +134,14 @@ def test_queries_the_v1_demo_dashboard_makes_are_valid_v2_queries() -> None:
 
 
 def test_the_demo_dashboard_migrates_by_changing_only_its_version() -> None:
-    v1 = demo.dashboard_spec()
+    v1 = {**demo.dashboard_spec(), "specVersion": 1}  # as the demo command made it in v1
     assert problems("dashboard.schema.json", v1) == ["/specVersion"]
-    assert _load(EXAMPLES / "dashboard.demo.json") == {**v1, "specVersion": 2}
+    models = {name: semantic.parse_model(name, d) for name, d in demo.MODELS.items()}
+    manifests = load_manifests(VISUALS_DIR, SPEC_DIR)
+    tables = specs.tables_of(models)
+    new, notes = upgrades.upgrade(v1, manifests, lambda: tables, lambda _: True)
+    assert new == _load(EXAMPLES / "dashboard.demo.json") == {**v1, "specVersion": 2}
+    assert notes == []
 
 
 def _planned_model_migration(models: dict[str, dict[str, Any]]) -> dict[str, Any]:

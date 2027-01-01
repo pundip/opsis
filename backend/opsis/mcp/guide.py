@@ -42,7 +42,7 @@ lists the relationships.
 ## A dashboard spec
 ```json
 {
-  "specVersion": 1,
+  "specVersion": 2,
   "title": "Gifts overview",
   "layout": {"columns": 12, "rowHeight": 40},
   "filters": [],

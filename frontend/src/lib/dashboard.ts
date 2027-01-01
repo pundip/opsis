@@ -2,8 +2,9 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { CLIENT_ID, apiDelete, apiGet, apiPost, apiPut } from "./api";
+import { isSlicer, relevantState } from "./interactions";
 import { url } from "./runtime";
-import type { Field, Grain, ModelDetail, ResultColumn, SemanticQuery } from "./semantic";
+import type { Field, Grain, ModelDetail, Problem, ResultColumn, SemanticQuery } from "./semantic";
 import type { ThemeSpec } from "./theme";
 
 export type Axis = "left" | "right";
@@ -16,10 +17,37 @@ export interface Position {
   h: number;
 }
 
+/** A tab at the bottom. Every item of a dashboard with pages is on one of them. */
+export interface Page {
+  id: string;
+  title: string;
+}
+
+export type SlicerType = "list" | "dropdown" | "tiles" | "between" | "date" | "hierarchy";
+export type DateMode = "between" | "relative" | "before" | "after";
+
+/** What a slicer has in `slicer`. Its field, or a hierarchy's levels, are bound to the role `field`. */
+export interface SlicerOptions {
+  type: SlicerType;
+  dateMode?: DateMode;
+  multi?: boolean;
+  selectAll?: boolean;
+  search?: boolean;
+  showClear?: boolean;
+  orientation?: "horizontal" | "vertical";
+  sort?: "asc" | "desc";
+  default?: unknown;
+  /** The pages it filters: its own (the default), all of them, or some. */
+  scope?: "page" | "dashboard" | { pages: string[] };
+  /** Slicers with the same name here share one selection. */
+  syncGroup?: string;
+}
+
 export interface Item {
   id: string;
   visual: string;
   title?: string;
+  page?: string;
   position: Position;
   dataset?: string;
   bindings?: Record<string, Binding[]>;
@@ -28,7 +56,11 @@ export interface Item {
   sort?: { field: string; dir?: "asc" | "desc" }[];
   limit?: number;
   config?: Record<string, unknown>;
+  slicer?: SlicerOptions;
 }
+
+/** What an item does when something is selected in another one (Edit interactions). */
+export type Reaction = "filter" | "highlight" | "none";
 
 export type FilterType = "select" | "multiSelect" | "dateRange" | "search";
 
@@ -42,14 +74,19 @@ export interface FilterControl {
 }
 
 export interface Spec {
-  specVersion: 1;
+  specVersion: 2;
   title: string;
   description?: string;
   theme?: ThemeSpec;
+  pages?: Page[];
   filters?: FilterControl[];
   layout: { columns: number; rowHeight: number };
   items: Item[];
-  interactions?: { crossFilter?: boolean };
+  interactions?: {
+    crossFilter?: boolean;
+    /** By source item, then by the item that reacts. A pair that is missing filters. */
+    matrix?: Record<string, Record<string, Reaction>>;
+  };
 }
 
 export interface Role {
@@ -72,7 +109,7 @@ export interface Manifest {
   aiHints?: string;
   defaultSize?: { w: number; h: number };
   minSize?: { w: number; h: number };
-  capabilities?: { crossFilter?: boolean; drillDown?: boolean };
+  capabilities?: { crossFilter?: boolean; highlight?: boolean; drillDown?: boolean };
 }
 
 export interface DashboardSummary {
@@ -95,6 +132,8 @@ export interface DashboardDetail extends DashboardSummary {
   canShare: boolean;
   isOwner: boolean;
   access: "admin" | "owner" | "editor" | "viewer" | null;
+  /** For people who may edit: filters and slicers that filter nothing. */
+  warnings?: Problem[];
 }
 
 export interface DashboardVersion {
@@ -114,13 +153,17 @@ export interface CrossFilter {
   label: string;
 }
 
+/** What a viewer has chosen. It lives in the URL (lib/urlState.ts). */
 export interface ViewState {
   filters: Record<string, unknown>;
+  /** What is selected in each slicer, by sync group or slicer id (lib/slicers.ts). */
+  slicers: Record<string, unknown>;
   cross: CrossFilter[];
   grains: Record<string, Grain>;
+  page?: string;
 }
 
-export const EMPTY_STATE: ViewState = { filters: {}, cross: [], grains: {} };
+export const EMPTY_STATE: ViewState = { filters: {}, slicers: {}, cross: [], grains: {} };
 
 export interface ItemData {
   itemId: string;
@@ -131,7 +174,23 @@ export interface ItemData {
   truncated: boolean;
   rlsBypassed: boolean;
   comparison?: { mode: string; range: { from: string; to: string }; rows: unknown[][] };
+  /** The selected part of the same columns, when the item highlights it (Edit interactions). */
+  highlight?: { rows: unknown[][]; truncated: boolean };
   query?: SemanticQuery;
+}
+
+/** What a slicer offers: its values (below `path` in a hierarchy), or its lowest and highest. */
+export interface SlicerOffer {
+  kind: "values" | "bounds";
+  values?: (string | number | boolean | null)[];
+  truncated?: boolean;
+  /** The server searched the values. Otherwise the browser does, by their labels. */
+  searched?: boolean;
+  min?: string | number | null;
+  max?: string | number | null;
+  label?: string | null;
+  grain?: Grain;
+  rlsBypassed?: boolean;
 }
 
 /** Who row-level security sees when an admin uses View as. */
@@ -177,13 +236,19 @@ export function defaultConfig(manifest: Manifest): Record<string, unknown> {
   return config;
 }
 
-/** The parts of a spec that change an item's data. Layout and titles do not. */
-function dataFingerprint(spec: Spec, item: Item): string {
+/** The parts of an item that change data. Layout and titles do not. */
+function dataPart(item: Item): Partial<Item> {
   const rest: Partial<Item> = { ...item };
   delete rest.position;
   delete rest.title;
+  return rest;
+}
+
+/** The parts of a spec that change an item's data, or what a slicer offers. */
+function dataFingerprint(spec: Spec, item: Item): string {
   const comparison = (item.config as { comparison?: string } | undefined)?.comparison;
-  return JSON.stringify([{ ...rest, config: comparison }, spec.filters, spec.interactions]);
+  const slicers = spec.items.filter((other) => isSlicer(other) && other.id !== item.id).map(dataPart);
+  return JSON.stringify([{ ...dataPart(item), config: comparison }, spec.filters, slicers, spec.interactions]);
 }
 
 export function useVisuals() {
@@ -234,6 +299,7 @@ function useDashboardMutation<Input>(id: string, run: (input: Input) => Promise<
       void client.invalidateQueries({ queryKey: ["dashboards"], exact: true });
       void client.invalidateQueries({ queryKey: ["dashboard-versions", id] });
       void client.invalidateQueries({ queryKey: ["item-data", id] });
+      void client.invalidateQueries({ queryKey: ["slicer-options", id] });
     },
   });
 }
@@ -313,17 +379,33 @@ export function useDashboardVersion(id: string, version: number | null) {
 export function useValidateSpec() {
   return useMutation({
     mutationFn: (spec: unknown) =>
-      apiPost<{ valid: boolean; problems: { path: string; message: string }[] }>("/api/dashboards/validate", { spec }),
+      apiPost<{
+        valid: boolean;
+        problems: Problem[];
+        warnings: Problem[];
+        /** The same dashboard in the current format: what to save. */
+        spec: Spec | null;
+      }>("/api/dashboards/validate", { spec }),
+  });
+}
+
+/** How each item reacts to a selection in another: what Edit interactions says, or
+ * "unrelated" when the model relates the source's field to nothing the item shows. */
+export type Effects = Record<string, Record<string, Reaction | "unrelated">>;
+
+export function useEffects(spec: Spec, enabled: boolean) {
+  return useQuery({
+    queryKey: ["dashboard-effects", JSON.stringify([spec.items.map(dataPart), spec.interactions])],
+    queryFn: () => apiPost<{ effects: Effects }>("/api/dashboards/interactions", { spec }),
+    enabled,
+    placeholderData: keepPreviousData,
+    retry: false,
+    staleTime: 30_000,
   });
 }
 
 export function useItemData(dashboardId: string, item: Item, spec: Spec, source: DataSource, state: ViewState) {
-  // An item is not affected by its own cross-filter, or by other items' drill level.
-  const relevant = {
-    filters: state.filters,
-    cross: state.cross.filter((c) => c.source !== item.id).map(({ field, values, source: from }) => ({ field, values, source: from })),
-    grains: state.grains[item.id] ? { [item.id]: state.grains[item.id] } : {},
-  };
+  const relevant = relevantState(spec, item, state);
   const key = source.kind === "inline" ? dataFingerprint(spec, item) : source.kind;
   const viewAs = viewAsBody(source);
   return useQuery({
@@ -364,6 +446,43 @@ export function useFilterOptions(dashboardId: string, filter: FilterControl, sou
     enabled,
     retry: false,
     staleTime: 60_000,
+  });
+}
+
+interface OfferOptions {
+  /** A value of each level above, for a hierarchy. */
+  path?: unknown[];
+  search?: string;
+  enabled?: boolean;
+}
+
+/** What a slicer offers, narrowed by the filter bar and the other slicers. */
+export function useSlicerOffer(
+  dashboardId: string,
+  item: Item,
+  spec: Spec,
+  source: DataSource,
+  state: ViewState,
+  { path = [], search = "", enabled = true }: OfferOptions = {},
+) {
+  const key = source.kind === "inline" ? dataFingerprint(spec, item) : source.kind;
+  const viewAs = viewAsBody(source);
+  const asked = { slicerId: item.id, path, search: search || undefined, state: relevantState(spec, item, state) };
+  return useQuery({
+    queryKey: ["slicer-options", dashboardId, item.id, key, JSON.stringify(asked), JSON.stringify(viewAs ?? null)],
+    queryFn: () =>
+      source.kind === "link"
+        ? apiPost<SlicerOffer>(`/api/public/links/${source.token}/slicer-options`, asked)
+        : apiPost<SlicerOffer>(`/api/dashboards/${dashboardId}/slicer-options`, {
+            ...asked,
+            source: source.kind,
+            spec: source.kind === "inline" ? source.spec : undefined,
+            viewAs,
+          }),
+    enabled,
+    placeholderData: keepPreviousData,
+    retry: false,
+    staleTime: 30_000,
   });
 }
 

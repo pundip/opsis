@@ -41,7 +41,7 @@
       "items": {
         "oneOf": [{ "$ref": "#/$defs/filter" }, { "$ref": "#/$defs/filterGroup" }]
       },
-      "maxItems": 50
+      "maxItems": 200
     },
     "sort": {
       "type": "array",

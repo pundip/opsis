@@ -259,7 +259,7 @@ class Request:
         dashboard = db.get(Dashboard, self.dashboard_id)
         if dashboard is None:
             raise ProviderError("The dashboard no longer exists.")
-        detail = dashboards.detail(db, dashboard, self.ctx.principal)
+        detail = dashboards.detail(db, self.settings, dashboard, self.ctx.principal)
         listing = tools.list_datasets(self.ctx, db, {})["datasets"]
         return prompt.context_block(
             today=self.settings.today().isoformat(),

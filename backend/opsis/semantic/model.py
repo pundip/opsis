@@ -211,7 +211,9 @@ def schema_problems(validator: Draft202012Validator, document: Any) -> list[Prob
     for error in sorted(validator.iter_errors(document), key=lambda e: list(e.absolute_path)):
         path = "/" + "/".join(str(p) for p in error.absolute_path)
         message = error.message
-        if error.validator == "oneOf" and "/dimensions/" in path:
+        if error.validator == "not" and error.validator_value == {}:  # never allowed here
+            message = f"`{path.rpartition('/')[2]}` is not allowed here."
+        elif error.validator == "oneOf" and "/dimensions/" in path:
             message = "A dimension needs exactly one of `column` or `expr`."
         elif error.validator == "oneOf" and "/measures/" in path:
             message = "A measure needs either `agg` (with `column`) or `expr`, not both."

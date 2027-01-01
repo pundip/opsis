@@ -191,7 +191,7 @@ function dashboardSpec() {
     bindings: { value: [`${g}.${measure}`] }, config: { comparison: "previous_year" },
   });
   return {
-    specVersion: 1,
+    specVersion: 2,
     title: DASHBOARD_TITLE,
     layout: { columns: 12, rowHeight: 40 },
     filters: [

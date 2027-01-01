@@ -53,7 +53,8 @@ class DataIn(BaseModel):
     itemId: str
     source: Literal["draft", "published", "inline"] = "draft"
     spec: dict[str, Any] | None = None  # with source "inline": the unsaved spec to preview
-    state: dict[str, Any] | None = None  # {"filters": {...}, "cross": [...], "grains": {...}}
+    # {"filters": {...}, "slicers": {...}, "cross": [...], "grains": {...}}
+    state: dict[str, Any] | None = None
     # Admins only: see the data as {"userId": ...} or {"role": ..., "attributes": {...}}.
     viewAs: dict[str, Any] | None = None
 
@@ -63,6 +64,16 @@ class OptionsIn(BaseModel):
     source: Literal["draft", "published", "inline"] = "draft"
     spec: dict[str, Any] | None = None
     search: str | None = Field(default=None, max_length=200)
+    viewAs: dict[str, Any] | None = None
+
+
+class SlicerOptionsIn(BaseModel):
+    slicerId: str
+    path: list[Any] = Field(default_factory=list, max_length=6)  # a hierarchy: the levels above
+    search: str | None = Field(default=None, max_length=200)
+    source: Literal["draft", "published", "inline"] = "draft"
+    spec: dict[str, Any] | None = None
+    state: dict[str, Any] | None = None  # the filters and the other slicers narrow the values
     viewAs: dict[str, Any] | None = None
 
 
@@ -89,7 +100,7 @@ def create_dashboard(
     actor: Principal = Depends(edit),
 ) -> dict[str, Any]:
     created = dashboards.create(db, settings, actor, title=body.title, spec=body.spec)
-    return dashboards.detail(db, created, actor)
+    return dashboards.detail(db, settings, created, actor)
 
 
 @router.post("/dashboards/validate")
@@ -99,15 +110,37 @@ def validate_spec(
     settings: Settings = Depends(get_settings),
     principal: Principal = Depends(edit_read),
 ) -> dict[str, Any]:
-    found = dashboards.problems(db, settings, body.spec, principal)
-    return {"valid": not found, "problems": found}
+    """What is wrong with a spec, and what to look at in it. `spec` is the one to save:
+    a specVersion 1 spec comes back as specVersion 2."""
+    checked, found, warnings = dashboards.check(db, settings, body.spec, principal)
+    return {
+        "valid": not found,
+        "problems": found,
+        "warnings": warnings,
+        "spec": None if found else checked,
+    }
+
+
+@router.post("/dashboards/interactions")
+def interactions(
+    body: ValidateIn,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    principal: Principal = Depends(edit_read),
+) -> dict[str, Any]:
+    """How each item of a spec (saved or not) reacts to each slicer and cross-filtering
+    visual: filter, highlight, none, or unrelated (the model relates them by nothing)."""
+    return {"effects": dashboards.effects(db, settings, body.spec, principal)}
 
 
 @router.get("/dashboards/{dashboard_id}")
 def get_dashboard(
-    dashboard_id: uuid.UUID, db: Session = Depends(get_db), principal: Principal = Depends(view)
+    dashboard_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    principal: Principal = Depends(view),
 ) -> dict[str, Any]:
-    return dashboards.detail(db, dashboards.get(db, dashboard_id), principal)
+    return dashboards.detail(db, settings, dashboards.get(db, dashboard_id), principal)
 
 
 @router.put("/dashboards/{dashboard_id}")
@@ -129,7 +162,7 @@ def save_dashboard(
         message=body.message,
         client_id=client_id,
     )
-    return dashboards.detail(db, saved, actor)
+    return dashboards.detail(db, settings, saved, actor)
 
 
 @router.delete("/dashboards/{dashboard_id}", status_code=204)
@@ -151,9 +184,11 @@ def get_version(
     dashboard_id: uuid.UUID,
     version: int,
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     principal: Principal = Depends(edit),
 ) -> dict[str, Any]:
-    return dashboards.get_version(db, dashboards.get(db, dashboard_id), version, principal)
+    dashboard = dashboards.get(db, dashboard_id)
+    return dashboards.get_version(db, settings, dashboard, version, principal)
 
 
 @router.post("/dashboards/{dashboard_id}/versions/{version}/restore")
@@ -168,7 +203,7 @@ def restore_version(
     restored = dashboards.restore(
         db, settings, actor, dashboards.get(db, dashboard_id), version, client_id=client_id
     )
-    return dashboards.detail(db, restored, actor)
+    return dashboards.detail(db, settings, restored, actor)
 
 
 @router.post("/dashboards/{dashboard_id}/publish")
@@ -176,23 +211,25 @@ def publish_dashboard(
     dashboard_id: uuid.UUID,
     body: PublishIn | None = None,
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     actor: Principal = Depends(publish_permission),
     client_id: str | None = ClientId,
 ) -> dict[str, Any]:
     target = dashboards.get(db, dashboard_id)
     dashboards.publish(db, actor, target, body.version if body else None, client_id=client_id)
-    return dashboards.detail(db, target, actor)
+    return dashboards.detail(db, settings, target, actor)
 
 
 @router.post("/dashboards/{dashboard_id}/unpublish")
 def unpublish_dashboard(
     dashboard_id: uuid.UUID,
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     actor: Principal = Depends(publish_permission),
 ) -> dict[str, Any]:
     target = dashboards.get(db, dashboard_id)
     dashboards.unpublish(db, actor, target)
-    return dashboards.detail(db, target, actor)
+    return dashboards.detail(db, settings, target, actor)
 
 
 @router.get("/dashboards/{dashboard_id}/events")
@@ -262,6 +299,32 @@ def filter_options(
         filter_id=body.filterId,
         source=body.source,
         inline_spec=body.spec,
+        search=body.search,
+        view_as=body.viewAs,
+    )
+
+
+@router.post("/dashboards/{dashboard_id}/slicer-options")
+def slicer_options(
+    dashboard_id: uuid.UUID,
+    body: SlicerOptionsIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    principal: Principal = Depends(view_read),
+) -> dict[str, Any]:
+    """What a slicer offers: its values, one level of its hierarchy, or its bounds."""
+    return dashboards.slicer_options(
+        db,
+        settings,
+        request.app.state.query_runtime,
+        principal,
+        dashboards.get(db, dashboard_id),
+        slicer_id=body.slicerId,
+        source=body.source,
+        inline_spec=body.spec,
+        state=body.state,
+        path=body.path,
         search=body.search,
         view_as=body.viewAs,
     )

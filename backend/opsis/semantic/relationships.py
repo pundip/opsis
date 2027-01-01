@@ -324,6 +324,15 @@ def filter_steps(relationships: Iterable[Relationship]) -> dict[str, list[Step]]
     return steps
 
 
+def turned(steps: Mapping[str, Sequence[Step]]) -> dict[str, list[Step]]:
+    """Steps turned round: from the table filtered to the table that filters it."""
+    result: dict[str, list[Step]] = {}
+    for leaving in steps.values():
+        for step in leaving:
+            result.setdefault(step.end, []).append(Step(step.rel, not step.forward))
+    return result
+
+
 def with_override(
     relationships: Sequence[Relationship], override: Relationship | None
 ) -> tuple[Relationship, ...]:
@@ -339,10 +348,11 @@ def with_override(
 def within_two_steps(
     relationships: Sequence[Relationship], base: str, restricted: Collection[str] = ()
 ) -> dict[str, str | None]:
-    """v1's reach, which dashboards keep for their filters until V4 (ADR-031): the
-    tables `base` reaches in at most two many-to-one steps, each with the table it is
-    reached through (None when it is one step away). A table two steps away by two
-    ways is left out, and no path goes through a restricted table."""
+    """v1's reach, which a dashboard saved before V4 (specVersion 1) keeps for its
+    filters when it is read (`opsis.dashboards.upgrade`): the tables `base` reaches in at
+    most two many-to-one steps, each with the table it is reached through (None when it
+    is one step away). A table two steps away by two ways is left out, and no path goes
+    through a restricted table."""
     steps = grouping_steps(relationships)
     direct: dict[str, str | None] = {s.end: None for s in steps.get(base, ()) if s.end != base}
     farther: dict[str, list[str]] = {}

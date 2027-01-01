@@ -26,7 +26,7 @@ def kpi(item_id: str, dataset: str, measure: str, y: int = 0) -> dict[str, Any]:
 
 def spec(title: str, *items: dict[str, Any]) -> dict[str, Any]:
     return {
-        "specVersion": 1,
+        "specVersion": 2,
         "title": title,
         "layout": {"columns": 12, "rowHeight": 40},
         "filters": [],

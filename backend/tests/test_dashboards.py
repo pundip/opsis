@@ -26,7 +26,7 @@ from tests.test_query_api import source as source  # noqa: F401  (fixture)
 ClientFor = Callable[..., TestClient]
 
 SPEC: dict[str, Any] = {
-    "specVersion": 1,
+    "specVersion": 2,
     "title": "Gifts overview",
     "theme": {"preset": "default"},
     "filters": [
@@ -194,7 +194,7 @@ def test_invalid_specs_are_rejected_with_precise_paths(
     assert problems_for(client, SPEC) == {}
 
     # Structure (the JSON Schema).
-    found = problems_for(client, changed(lambda s: (s.update(specVersion=2), s["items"][0].update(binding={}),
+    found = problems_for(client, changed(lambda s: (s.update(specVersion=3), s["items"][0].update(binding={}),
                                                     s["items"][1]["position"].update(w=0))))  # fmt: skip
     assert set(found) == {"/specVersion", "/items/0", "/items/1/position/w"}
     assert "binding" in found["/items/0"]
@@ -246,11 +246,14 @@ def test_invalid_specs_are_rejected_with_precise_paths(
         s["items"][2]["bindings"].update(x=[{"field": "gifts.gift_date", "grain": "month"}],
                                          series=[{"field": "gifts.gift_date", "grain": "year"}]),
         s["items"][3].update(segments=["gifts.nope"], filters=[{"field": "gifts.nope", "op": "eq", "values": [1]}]),
-        s["items"][0].pop("dataset"),
+        s["items"][0].pop("dataset"),  # its measure names the table
+        s["items"][4].update(bindings={"category": ["donors.tier"], "value": ["donors.nope"]}),
+        s["items"][4].pop("dataset"),
     )))  # fmt: skip
     assert "Only one field" in more["/items/2/bindings"]
     assert "/items/3/segments/0" in more and "/items/3/filters/0/field" in more
-    assert "needs a `dataset`" in more["/items/0"]
+    assert not [path for path in more if path.startswith("/items/0")]
+    assert "not a field that 'donors' can use" in more["/items/4/bindings/value/0"]
 
     # Saving an invalid spec is refused and adds no version.
     refused = client.put(f"/api/dashboards/{dashboard}", json={"spec": changed(break_it)})
@@ -425,14 +428,14 @@ def test_filter_options_inline_preview_and_published_access(
     # Not shared with the viewer: invisible, published or not (M6 access lists).
     assert dashboards.list_dashboards(db, viewer) == []
     with pytest.raises(ApiError) as info:
-        dashboards.detail(db, record, viewer)
+        dashboards.detail(db, settings, record, viewer)
     assert info.value.status == 404
     db.add(DashboardShare(dashboard_id=record.id, grantee="everyone", role="viewer"))
     db.commit()
     # Shared now, but viewers only see a published version and there is none yet.
     assert dashboards.list_dashboards(db, viewer) == []
     with pytest.raises(ApiError) as info:
-        dashboards.detail(db, record, viewer)
+        dashboards.detail(db, settings, record, viewer)
     assert info.value.status == 404
 
     ok(client.post(f"/api/dashboards/{dashboard}/publish"))
@@ -443,7 +446,7 @@ def test_filter_options_inline_preview_and_published_access(
         )
     )
     db.expire_all()
-    seen = dashboards.detail(db, record, viewer)
+    seen = dashboards.detail(db, settings, record, viewer)
     assert (seen["source"], seen["spec"]["title"], seen["canEdit"]) == (
         "published",
         "Gifts overview",
@@ -514,12 +517,14 @@ def test_query_derivation_rules() -> None:
         {"id": "b", "type": "select", "field": "events.kind", "default": "gala"},
         {"id": "c", "type": "dateRange", "field": "gifts.day"},
     ], "interactions": {"crossFilter": False}}  # fmt: skip
+    cal, today = CalendarConfig(fiscal_year_start_month=7), date(2026, 11, 14)
     query = specs.item_query(
         spec,
         item,
         table,
         models,
         {"cross": [{"field": "gifts.fund", "values": ["x"], "source": "o"}]},
+        calendar=cal,
     )
     assert query == {
         "dataset": "gifts",
@@ -529,9 +534,9 @@ def test_query_derivation_rules() -> None:
         "filters": [{"field": "gifts.fund", "op": "contains", "values": ["lib"]}],
         "limit": 1000,
     }  # the unreachable filter, the empty one and the disabled cross-filter are all left out
-    assert specs.item_query(spec, {"id": "n", "visual": "text"}, {"roles": {}}, models) is None
+    note = {"id": "n", "visual": "text"}
+    assert specs.item_query(spec, note, {"roles": {}}, models, calendar=cal) is None
 
-    cal, today = CalendarConfig(fiscal_year_start_month=7), date(2026, 11, 14)
     ranged = {
         "dataset": "gifts",
         "filters": [{"field": "gifts.day", "op": "in_range", "range": {"relative": "this_month"}}],

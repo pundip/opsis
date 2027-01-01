@@ -96,7 +96,7 @@ def cookies_set(response: Any) -> list[str]:
 
 def simple_spec(title: str = "Access test", **extra_items: Any) -> dict[str, Any]:
     return {
-        "specVersion": 1,
+        "specVersion": 2,
         "title": title,
         "layout": {"columns": 12, "rowHeight": 40},
         "filters": [],

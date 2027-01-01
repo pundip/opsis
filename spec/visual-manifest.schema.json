@@ -46,6 +46,11 @@
           "default": false,
           "description": "Clicking a mark can emit a cross-filter on the bound dimension."
         },
+        "highlight": {
+          "type": "boolean",
+          "default": false,
+          "description": "Can draw the part a selection picks out over the whole (Edit interactions: Highlight)."
+        },
         "drillDown": {
           "type": "boolean",
           "default": false,

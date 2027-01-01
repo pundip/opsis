@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from opsis.auth.principal import Principal
+from opsis.dashboards import slicers
 from opsis.db.models import Dashboard, DashboardVersion, ShareLink, User
 from opsis.errors import ApiError
 from opsis.semantic.compiler import UserContext
@@ -154,8 +155,9 @@ def outcome(body: Mapping[str, Any]) -> dict[str, Any]:
         return {"empty": True}
     columns = [c["name"] for c in body["columns"]]
     material: dict[str, Any] = {"columns": columns, "rows": _rows(body["rows"])}
-    if "comparison" in body:
-        material["comparison"] = _rows(body["comparison"]["rows"])
+    for extra in ("comparison", "highlight"):
+        if extra in body:
+            material[extra] = _rows(body[extra]["rows"])
     digest = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
     totals: dict[str, Any] = {}
     for index, column in enumerate(body["columns"]):
@@ -218,7 +220,7 @@ def digest(
                 f"Dashboard {boards.index(board) + 1} of {len(boards)}, {version.which}: {title}"
             )
         for item in version.spec.get("items") or []:
-            if item.get("visual") == "text":
+            if item.get("visual") in ("text", slicers.VISUAL):  # they show no numbers
                 continue
             for viewer in audience:
                 call = partial(

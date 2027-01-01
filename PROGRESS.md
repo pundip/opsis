@@ -17,6 +17,34 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V6 Mobile | Not started |
 | V7 Export | Not started |
 
+## v2, V4: pages, slicers and Edit interactions (in progress)
+
+Paused on 2026-12-15, part-way. The work since commit 7309ce1 is in the working tree: not committed, not pushed, and not on your stack, which stays on V3. ADR-041 is not written yet, so the choices it needs to record are listed here.
+
+**Built, on the server:** dashboard spec version 2 (`spec/dashboard.schema.json`), with older specs upgraded when read and never rewritten (`dashboards/upgrade.py`); slicers, pages and the interactions matrix (`dashboards/slicers.py`, `interactions.py`, `checks.py`, `tables.py`, `semantic/reach.py`); the routes `slicer-options` (also for share links) and `/dashboards/interactions`; highlight rows; warnings for filters that filter nothing; emails page by page without slicers.
+
+**Built, in the browser:** the types and data hooks (`lib/dashboard.ts`), what each item's request needs (`lib/interactions.ts`, no tests yet) and the URL state with slicers and the page. Nothing of V4 can be seen in the app yet.
+
+**Checked:** all 573 backend tests (the new ones are `test_interactions.py` and `test_slicers.py`, against SQL), backend lint, and the frontend typecheck, lint and 78 unit tests. **Not run:** any smoke test.
+
+**Left to do:**
+- Server: searching a hierarchy finds matches at lower levels, and `slicer-options` answers `searched`.
+- Viewer: page tabs, the slicer component, selection chips of the current page only, highlight in bar and pie charts, the same on share links.
+- Editor: add and set up slicers, pages, a page for each item, sharing a slicer across pages, "Applies to" for filters, Edit interactions, warnings. The JSON tab must save the `spec` the check returns, not what was typed.
+- MCP tools, the agent guide and the assistant's prompt.
+- `e2e/tests/slicers.spec.ts` and the smoke tests in all three modes; two smoke tests still use specVersion 1.
+- `spec/drafts/v2/README.md`, ADR-041, "Docs to update", commit and push.
+
+**Choices for ADR-041:**
+- Relations follow the compiler; an ambiguous path counts as not related, and a hierarchy is judged on all its fields together.
+- A value clicked in a visual filters only its own page, and never narrows a slicer. Slicers narrow each other, except those that share a selection.
+- Select all filters nothing, so rows with a blank value stay. A selection that no longer fits its slicer filters nothing.
+- A sync group needs the same fields, kind and default; filtering wins over highlighting when its members disagree.
+- Highlight is a second query, drawn over the whole; a visual that cannot highlight is filtered.
+- A KPI comparison now uses all the date ranges on its field together (v1 moved only the first), which could show in a results-digest compare.
+
+**To report at the review:** V3 read a replacement rule's roles from the wrong key, so an editor could change whom an admin's rule applies to, with no admin check or audit (fixed in 7309ce1). And an unsaved dashboard could filter on a restricted dataset its editor may not use, which gave away totals (fixed, with a test).
+
 ## v2, V3: data prep (reviewed)
 
 V3 adds the Table view, transforms (datasets made in SQL, step by step), SQL Lab, lineage and the agent's help with SQL, with row-level security and restrictions carried through transforms (R3 to R6 of ADR-032). It began with the two follow-ups agreed at the V2 review. The choices made while building it are in ADR-040, accepted at the review. Your stack was rebuilt with V3 on 2026-12-03, outside the checks (see "Your stack and V3" below).

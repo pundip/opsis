@@ -2,17 +2,25 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://opsis.invalid/spec/dashboard.schema.json",
   "title": "Opsis dashboard spec",
-  "description": "The single source of truth for a dashboard. Edited by the UI (full save) and by the agent (JSON Patch). This schema checks structure only. The backend then runs semantic checks: unique ids, the visual exists, bindings satisfy the manifest roles, config matches the manifest configSchema, fields exist in the semantic model, and positions fit the grid. Shared shapes come from semantic-query.schema.json.",
+  "description": "The single source of truth for a dashboard. Edited by the UI (full save) and by the agent (JSON Patch). specVersion 2 (ADR-033, ADR-041) added pages, slicer items and the Edit interactions matrix. Items stay in one flat list (a page is a property of the item), so JSON Patch paths such as /items/3/bindings do not depend on pages. A specVersion 1 spec is upgraded when it is read or sent (backend/opsis/dashboards/upgrade.py); stored versions are never rewritten. This schema checks structure only. The backend then checks that ids are unique, every item is on a page, the visual exists, bindings satisfy the manifest roles, config matches the manifest configSchema, fields exist in the workspace model, a slicer's fields suit its type, the interactions name items that can react that way, and positions fit the grid. Shared shapes come from semantic-query.schema.json.",
   "type": "object",
   "additionalProperties": false,
   "required": ["specVersion", "title", "layout", "items"],
   "properties": {
-    "specVersion": { "const": 1 },
+    "specVersion": { "const": 2 },
     "title": { "type": "string", "minLength": 1, "maxLength": 200 },
     "description": { "type": "string", "maxLength": 2000 },
     "theme": { "$ref": "#/$defs/theme" },
+    "pages": {
+      "type": "array",
+      "description": "Tabs at the bottom, in this order. Omit for a dashboard of one page; then items have no `page`. When present, every item names one of these pages, and each page has its own grid.",
+      "items": { "$ref": "#/$defs/page" },
+      "minItems": 1,
+      "maxItems": 30
+    },
     "filters": {
       "type": "array",
+      "description": "The filter bar: dashboard-wide filters above every page. For a control on the canvas, use a slicer item.",
       "items": { "$ref": "#/$defs/filterControl" },
       "maxItems": 30
     },
@@ -20,6 +28,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["columns", "rowHeight"],
+      "description": "The grid of every page.",
       "properties": {
         "columns": { "type": "integer", "minimum": 1, "maximum": 24, "default": 12 },
         "rowHeight": { "type": "integer", "minimum": 10, "maximum": 200, "default": 40 }
@@ -28,21 +37,39 @@
     "items": {
       "type": "array",
       "items": { "$ref": "#/$defs/item" },
-      "maxItems": 100
+      "maxItems": 200
     },
     "interactions": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "crossFilter": { "type": "boolean", "default": false }
+        "crossFilter": {
+          "type": "boolean",
+          "default": false,
+          "description": "Clicking a value in a visual filters the other items of its page that the model relates to it. Slicers do not need this."
+        },
+        "matrix": {
+          "type": "object",
+          "description": "Edit interactions. For a source item (a slicer, or a visual that cross-filters), how each other item reacts to it: filter (the default, so a missing pair filters), highlight (keeps everything and draws the selected part over it; only where the target visual has the highlight capability) or none. Example: {\"s_state\": {\"kpi_total\": \"none\"}} keeps the total of all states.",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": { "$ref": "#/$defs/id" },
+            "additionalProperties": { "enum": ["filter", "highlight", "none"] }
+          }
+        }
       }
     }
   },
   "$defs": {
+    "notHere": {
+      "description": "Not allowed here: leave it out. Slicers keep all their options in `slicer`, and other visuals have no `slicer`.",
+      "not": {}
+    },
     "id": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
-      "description": "Unique within the dashboard across filters and items."
+      "description": "Unique within the dashboard across pages, filters and items."
     },
     "theme": {
       "type": "object",
@@ -63,6 +90,15 @@
         }
       }
     },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 }
+      }
+    },
     "filterControl": {
       "type": "object",
       "additionalProperties": false,
@@ -75,7 +111,7 @@
         "default": {},
         "targets": {
           "type": "array",
-          "description": "Item ids this filter applies to. When omitted it applies to every item whose dataset can reach the field.",
+          "description": "Item ids this filter applies to. When omitted it applies to every item the model relates to the field. The upgrade from specVersion 1 writes this list where the v1 rule (at most two joins) and the v2 rule would reach different items.",
           "items": { "$ref": "#/$defs/id" },
           "uniqueItems": true
         }
@@ -127,6 +163,98 @@
         }
       ]
     },
+    "slicerValue": {
+      "type": ["string", "number", "boolean", "null"],
+      "maxLength": 1000,
+      "description": "A value of the slicer's field. null is the blank value (rows with nothing in the field). For a field with a grain: the first day of the period, for example 2024-07-01 for the financial year from July 2024."
+    },
+    "slicer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "description": "A slicer's options. Its field is bound to the role `field`: one field, or for a hierarchy 1 to 6 levels, top level first. A date field has a grain in list, dropdown, tiles and hierarchy slicers (one choice for each period), and none in a date slicer.",
+      "properties": {
+        "type": {
+          "enum": ["list", "dropdown", "tiles", "between", "date", "hierarchy"],
+          "description": "list: checkboxes. dropdown: the same, folded away. tiles: buttons. between: a number range. date: a date range (see dateMode). hierarchy: levels that open, for example financial year, quarter, month, or region, city."
+        },
+        "dateMode": {
+          "enum": ["between", "relative", "before", "after"],
+          "default": "between",
+          "description": "Date slicers only. between: from one day to another. relative: the last N days, weeks, months, quarters or (financial) years, or a period such as this financial year. before: up to and including a day. after: from a day on."
+        },
+        "multi": { "type": "boolean", "default": true, "description": "list, dropdown, tiles and hierarchy: whether more than one value can be selected." },
+        "selectAll": { "type": "boolean", "default": true, "description": "list, dropdown and hierarchy, with multi: offer Select all." },
+        "search": { "type": "boolean", "default": false, "description": "list, dropdown and hierarchy: a box to search the values. Turn it on for more than about 20 values." },
+        "showClear": { "type": "boolean", "default": true, "description": "Whether the slicer shows Clear while something is selected." },
+        "orientation": { "enum": ["horizontal", "vertical"], "default": "horizontal", "description": "tiles only: in rows, or one under another." },
+        "sort": { "enum": ["asc", "desc"], "default": "asc", "description": "The order of the values. desc puts the latest period first." },
+        "default": { "description": "The selection when the dashboard opens. list, dropdown, tiles: [\"VIC\", \"NSW\"]. between: {\"min\": 0, \"max\": 500}. date: {\"from\": \"2025-07-01\", \"to\": \"2026-06-30\"}, {\"relative\": \"this_fiscal_year\"} in relative mode, only `to` in before mode, only `from` in after mode. hierarchy: paths from the top level." },
+        "scope": {
+          "description": "Which items it may filter: \"page\" (those on its own page, the default), \"dashboard\" (every page), or {\"pages\": [ids]}. Among them, an item is filtered when the model relates it to the slicer's field and the interactions matrix does not say none.",
+          "oneOf": [
+            { "enum": ["page", "dashboard"] },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["pages"],
+              "properties": {
+                "pages": { "type": "array", "items": { "$ref": "#/$defs/id" }, "minItems": 1, "uniqueItems": true }
+              }
+            }
+          ]
+        },
+        "syncGroup": {
+          "$ref": "#/$defs/id",
+          "description": "Slicers with the same name here share one selection, so one slicer can be shown on several pages. They need the same fields, the same kind of selection and the same default."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "enum": ["list", "dropdown", "tiles"] } } },
+          "then": {
+            "properties": {
+              "default": { "type": "array", "items": { "$ref": "#/$defs/slicerValue" }, "maxItems": 1000 }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "between" } } },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": { "min": { "type": "number" }, "max": { "type": "number" } }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "date" } } },
+          "then": { "properties": { "default": { "$ref": "semantic-query.schema.json#/$defs/range" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "hierarchy" } } },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "array",
+                "description": "Paths from the top level: [[\"VIC\", \"Melbourne\"], [\"NSW\"]] is Melbourne and all of NSW.",
+                "items": {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/slicerValue" },
+                  "minItems": 1,
+                  "maxItems": 6
+                },
+                "maxItems": 1000
+              }
+            }
+          }
+        }
+      ]
+    },
     "item": {
       "type": "object",
       "additionalProperties": false,
@@ -136,9 +264,10 @@
         "visual": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,31}$",
-          "description": "A visual manifest id, for example bar or kpi."
+          "description": "A visual manifest id, for example bar or kpi, or slicer."
         },
         "title": { "type": "string", "maxLength": 200 },
+        "page": { "$ref": "#/$defs/id", "description": "The page the item is on. Required when the dashboard has pages." },
         "position": {
           "type": "object",
           "additionalProperties": false,
@@ -152,11 +281,11 @@
         },
         "dataset": {
           "$ref": "semantic-query.schema.json#/$defs/identifier",
-          "description": "Required when the visual has data roles."
+          "description": "The table the item reads. When omitted, it is the table of the bound measures, or for an item with no measures the one that reaches the tables of all its fields. Slicers have none (their field names the table)."
         },
         "bindings": {
           "type": "object",
-          "description": "Role name to bound fields. The backend derives the semantic query from these plus the filters.",
+          "description": "Role name to bound fields. The backend derives the semantic query from these plus the filters and slicers.",
           "propertyNames": { "pattern": "^[a-z][a-zA-Z0-9]{0,31}$" },
           "additionalProperties": {
             "type": "array",
@@ -166,8 +295,13 @@
         },
         "filters": {
           "type": "array",
-          "description": "Fixed filters for this item only.",
-          "items": { "$ref": "semantic-query.schema.json#/$defs/filter" },
+          "description": "Fixed filters for this item only. On a slicer, they limit the values it offers.",
+          "items": {
+            "oneOf": [
+              { "$ref": "semantic-query.schema.json#/$defs/filter" },
+              { "$ref": "semantic-query.schema.json#/$defs/filterGroup" }
+            ]
+          },
           "maxItems": 20
         },
         "segments": {
@@ -183,9 +317,22 @@
         "limit": { "type": "integer", "minimum": 1, "maximum": 10000 },
         "config": {
           "type": "object",
-          "description": "Validated against the configSchema of the visual manifest."
+          "description": "Validated against the configSchema of the visual's manifest. Slicers keep their options in `slicer` instead."
+        },
+        "slicer": { "$ref": "#/$defs/slicer" }
+      },
+      "if": { "properties": { "visual": { "const": "slicer" } } },
+      "then": {
+        "required": ["slicer", "bindings"],
+        "properties": {
+          "config": { "$ref": "#/$defs/notHere" },
+          "dataset": { "$ref": "#/$defs/notHere" },
+          "segments": { "$ref": "#/$defs/notHere" },
+          "sort": { "$ref": "#/$defs/notHere" },
+          "limit": { "$ref": "#/$defs/notHere" }
         }
-      }
+      },
+      "else": { "properties": { "slicer": { "$ref": "#/$defs/notHere" } } }
     }
   }
 }

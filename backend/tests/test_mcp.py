@@ -99,7 +99,7 @@ def token_for(db: Session, principal: Principal, *scopes: str, days: int = 30) -
 
 def spec_with(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {
-        "specVersion": 1,
+        "specVersion": 2,
         "title": "Built by a test",
         "layout": {"columns": 12, "rowHeight": 40},
         "filters": [],

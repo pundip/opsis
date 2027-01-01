@@ -171,7 +171,7 @@ export function FiltersBar({ dashboardId, spec, source, state, onState }: Props)
         </button>
       ))}
       {(Object.keys(state.filters).length > 0 || state.cross.length > 0) && (
-        <button type="button" className="py-1 text-xs text-brand underline" onClick={() => onState({ filters: {}, cross: [], grains: state.grains })}>
+        <button type="button" className="py-1 text-xs text-brand underline" onClick={() => onState({ ...state, filters: {}, slicers: {}, cross: [] })}>
           Reset filters
         </button>
       )}

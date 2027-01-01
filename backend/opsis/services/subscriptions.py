@@ -8,7 +8,7 @@ If they can no longer open the dashboard when an email is due, the
 subscription is removed and nothing is sent.
 
 The email shows each visual's numbers (a KPI's value, a short table for the
-others) and links to the dashboard. Charts are not drawn as pictures: mail
+others), page by page, and links to the dashboard. Charts are not drawn as pictures: mail
 clients show tables reliably, and the link is one click away.
 """
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from html import escape
 from typing import Any
@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from opsis.auth.principal import Principal
+from opsis.dashboards import slicers
 from opsis.db.models import Dashboard, Job, Schedule, User
 from opsis.errors import ApiError, JobError
 from opsis.semantic.calendar import CalendarConfig
@@ -184,15 +185,15 @@ def run_snapshot(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
 
     try:
         acl.require_dashboard(db, dashboard, principal, "view")
-        spec = dashboards.spec_for(db, dashboard, principal, "draft")
+        spec = dashboards.spec_for(db, settings, dashboard, principal, "draft")
     except ApiError:
         return _stop(db, row, user, "the person can no longer open the dashboard")
 
     viewer = dashboards.viewer_context(db, principal, None)
     runtime = _runtime(settings)
     results: dict[str, dict[str, Any] | str] = {}
-    for item in _reading_order(spec.get("items") or []):
-        if item["visual"] == "text":
+    for item in _reading_order(spec):
+        if item["visual"] in ("text", slicers.VISUAL):
             continue
         try:
             results[item["id"]] = dashboards.data_for_spec(
@@ -211,8 +212,13 @@ def run_snapshot(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
 # ---- rendering ----------------------------------------------------------------------
 
 
-def _reading_order(items: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    return sorted(items, key=lambda i: (i["position"]["y"], i["position"]["x"]))
+def _reading_order(spec: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The items page by page, each page from the top left."""
+    pages = {page["id"]: index for index, page in enumerate(spec.get("pages") or [])}
+    return sorted(
+        spec.get("items") or [],
+        key=lambda i: (pages.get(i.get("page"), 0), i["position"]["y"], i["position"]["x"]),
+    )
 
 
 def _fiscal_year(year: int, month: int, calendar: CalendarConfig) -> str:
@@ -422,13 +428,27 @@ def render(
     title = str(spec.get("title") or "Dashboard")
     link = f"{settings.public_base_url}/dashboards/{dashboard_id}"
     when = f"{at.day} {MONTHS[at.month - 1]} {at.year}, {at:%H:%M}"
-    intro = f"{title}, as {name} sees it on {when}, with the filters at their defaults."
+    items = _reading_order(spec)
+    controls = "filters and slicers" if any(map(slicers.is_slicer, items)) else "filters"
+    intro = f"{title}, as {name} sees it on {when}, with the {controls} at their defaults."
+    pages = {page["id"]: str(page["title"]) for page in spec.get("pages") or []}
+    page: str | None = None
     html = [
         f'<p style="margin:0 0 4px;font-size:20px;font-weight:600">{escape(title)}</p>',
         f'<p style="margin:0 0 16px;color:{MUTED};font-size:13px">{escape(intro)}</p>',
     ]
     text = [intro, ""]
-    for item in _reading_order(spec.get("items") or []):
+    for item in items:
+        if slicers.is_slicer(item):
+            continue
+        if len(pages) > 1 and item.get("page") != page:
+            page = item.get("page")
+            page_title = pages.get(str(page), "")
+            html.append(
+                f'<p style="margin:28px 0 0;padding:0 0 4px;border-bottom:1px solid {LINE};'
+                f'font-size:17px;font-weight:600">{escape(page_title)}</p>'
+            )
+            text += [page_title.upper(), ""]
         heading = str(item.get("title") or "")
         if item["visual"] == "text":
             markdown = str((item.get("config") or {}).get("markdown") or "")
@@ -470,9 +490,8 @@ def render(
     )
     html.append(f'<p style="margin:0;color:{MUTED};font-size:12px">{escape(footer)}</p>')
     text += [link, "", footer]
-    page = mail.page(settings, html)
     return mail.Message(
         subject=f"{title} ({at.day} {MONTHS[at.month - 1]} {at.year})",
         text="\n".join(text).strip() + "\n",
-        html=page,
+        html=mail.page(settings, html),
     )

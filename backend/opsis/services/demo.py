@@ -215,7 +215,7 @@ def dashboard_spec() -> dict[str, Any]:
     g = GIFTS
     total = f"{g}.total_given"
     return {
-        "specVersion": 1,
+        "specVersion": 2,
         "title": TITLE,
         "description": "Made-up gifts over the last three years, from the demo data. "
         "Delete it, and the three demo datasets, any time.",

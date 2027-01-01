@@ -267,7 +267,7 @@ def test_admins_are_exempt_and_say_so_and_share_links_never_are(world: World) ->
 
     kpi = {"id": "k", "visual": "kpi", "position": {"x": 0, "y": 0, "w": 3, "h": 3},
            "dataset": "gifts", "bindings": {"value": ["gifts.row_count"]}}  # fmt: skip
-    spec = {"specVersion": 1, "title": "Gifts", "layout": {"columns": 12, "rowHeight": 40},
+    spec = {"specVersion": 2, "title": "Gifts", "layout": {"columns": 12, "rowHeight": 40},
             "filters": [], "items": [kpi]}  # fmt: skip
     made = world.admin.post("/api/dashboards", json={"title": "Gifts", "spec": spec})
     dashboard = ok(made, 201)["id"]
@@ -326,7 +326,7 @@ def test_previews_profiles_filter_options_and_samples_follow_it(world: World) ->
     # Filter options list only values of rows one may see.
     item = {"id": "t", "visual": "table", "position": {"x": 0, "y": 0, "w": 12, "h": 6},
             "dataset": "gifts", "bindings": {"columns": ["gifts.gift_code", "gifts.row_count"]}}  # fmt: skip
-    spec = {"specVersion": 1, "title": "Codes", "layout": {"columns": 12, "rowHeight": 40},
+    spec = {"specVersion": 2, "title": "Codes", "layout": {"columns": 12, "rowHeight": 40},
             "filters": [{"id": "f_code", "type": "multiSelect", "field": "gifts.gift_code"}],
             "items": [item]}  # fmt: skip
     dashboard = ok(world.admin.post("/api/dashboards", json={"title": "Codes", "spec": spec}), 201)[

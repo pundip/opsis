@@ -67,6 +67,7 @@ from opsis.semantic.relationships import (
     filter_steps,
     grouping_steps,
     shortest_paths,
+    turned,
     with_override,
 )
 from opsis.semantic.security import (
@@ -193,15 +194,6 @@ def grain_expression(value: exp.Expr, grain: str, calendar: CalendarConfig) -> e
     else:  # the schema lists the grains, so this is a programming error
         raise ValueError(f"Unknown grain: {grain}")
     return exp.Cast(this=result, to=exp.DataType.build("DATE"))
-
-
-def _turned(steps: Mapping[str, Sequence[Step]]) -> dict[str, list[Step]]:
-    """Steps turned round: from the table filtered to the table that filters it."""
-    result: dict[str, list[Step]] = {}
-    for leaving in steps.values():
-        for step in leaving:
-            result.setdefault(step.end, []).append(Step(step.rel, not step.forward))
-    return result
 
 
 def _towards_base(path: Path) -> str:
@@ -569,7 +561,7 @@ class _Compiler:
         conditions: list[exp.Expr] = []
         if start is not None:
             conditions.append(exp.GTE(this=target.copy(), expression=_date(start)))
-        if end is not None:  # inclusive end, and correct for timestamps too
+        if end is not None and end < date.max:  # inclusive, and correct for timestamps too
             conditions.append(exp.LT(this=target.copy(), expression=_date(end + timedelta(days=1))))
         return conditions
 
@@ -756,8 +748,8 @@ class _Compiler:
         """The tables whose filters reach the block's base, each with its path from
         the base."""
         if block.filtered_by is None:
-            turned = _turned(filter_steps(block.relationships))
-            block.filtered_by = shortest_paths(block.base, turned, blocked=self.restricted)
+            steps = turned(filter_steps(block.relationships))
+            block.filtered_by = shortest_paths(block.base, steps, blocked=self.restricted)
         return block.filtered_by
 
     def _place(self, block: _Block, conditions: Sequence[_Condition]) -> list[bool]:
@@ -834,7 +826,7 @@ class _Compiler:
         table, ref = condition.tables[0], condition.refs[0]
         restricted = ""
         for block in blocks:
-            free_filters = shortest_paths(block.base, _turned(filter_steps(block.relationships)))
+            free_filters = shortest_paths(block.base, turned(filter_steps(block.relationships)))
             free_groups = shortest_paths(block.base, grouping_steps(block.relationships))
             if table in free_filters.paths or table in free_groups.paths:
                 restricted = " (a path never goes through a restricted dataset)"

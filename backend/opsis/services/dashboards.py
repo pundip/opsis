@@ -8,7 +8,7 @@ follow the same rules.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import date
 from typing import Any
 
@@ -16,20 +16,23 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from opsis.auth.principal import Principal
+from opsis.dashboards import checks, interactions, slicers
 from opsis.dashboards import patch as patches
 from opsis.dashboards import spec as specs
+from opsis.dashboards import upgrade as upgrades
 from opsis.dashboards.manifests import Manifest, load_manifests
+from opsis.dashboards.tables import bound_fields, item_bases, table_of
 from opsis.db.models import Dashboard, DashboardVersion, User
 from opsis.errors import ApiError
 from opsis.semantic.compiler import Scan, UserContext, Workspace
-from opsis.semantic.model import Problem, schema_problems, schema_validator
+from opsis.semantic.model import Problem
 from opsis.services import access as acl
 from opsis.services import audit, events, schedules
 from opsis.services import query as queries
 from opsis.services.query import QueryRuntime
 from opsis.settings import Settings
 
-MAX_FILTER_OPTIONS = 500
+MAX_FILTER_OPTIONS = 500  # values a filter or a slicer lists (a search finds the rest)
 
 
 def manifests(settings: Settings) -> dict[str, Manifest]:
@@ -52,14 +55,72 @@ def all_models(db: Session, settings: Settings, principal: Principal | None = No
     return tables_of(queries.load_workspace(db, settings), blocked)
 
 
+def read(db: Session, settings: Settings, spec: Mapping[str, Any]) -> dict[str, Any]:
+    """A stored spec as it is used now: one saved before pages and slicers is upgraded
+    each time it is read (`opsis.dashboards.upgrade`), and never rewritten."""
+    return _read(db, settings, spec)[0]
+
+
+def _read(
+    db: Session,
+    settings: Settings,
+    spec: Mapping[str, Any],
+    tables: Callable[[], specs.Tables] | None = None,
+) -> tuple[dict[str, Any], list[Problem]]:
+    found: tuple[dict[str, Any], list[Problem]] = upgrades.upgrade(
+        spec,
+        manifests(settings),
+        tables or (lambda: all_models(db, settings)),
+        lambda _: True,  # it was checked when it was saved
+    )
+    return found
+
+
+def check(
+    db: Session, settings: Settings, spec: Any, principal: Principal | None = None
+) -> tuple[Any, list[Problem], list[Problem]]:
+    """A spec someone wrote: as specVersion 2, everything wrong with it, and (when
+    nothing is) what to look at. With a principal, a dataset they may not use counts as
+    missing, so nobody can build on data they cannot query."""
+    known = manifests(settings)
+    new, notes = upgrades.upgrade(
+        spec,
+        known,
+        lambda: all_models(db, settings),
+        lambda changed: not specs.structure_problems(settings.spec_dir, changed),
+    )
+    tables = all_models(db, settings, principal)
+    found = specs.validate(settings.spec_dir, new, known, tables, settings.calendar)
+    if found:
+        return new, found, []
+    return new, [], [*notes, *checks.warnings(new, known, tables)]
+
+
 def problems(
     db: Session, settings: Settings, spec: Any, principal: Principal | None = None
 ) -> list[Problem]:
-    """Everything wrong with a spec. With a principal, a dataset they may not
-    use counts as missing, so nobody can build on data they cannot query."""
-    return specs.validate(
-        settings.spec_dir, spec, manifests(settings), all_models(db, settings, principal)
-    )
+    """Everything wrong with a spec someone wrote."""
+    return check(db, settings, spec, principal)[1]
+
+
+def effects(
+    db: Session, settings: Settings, spec: Any, principal: Principal
+) -> dict[str, dict[str, str]]:
+    """How each item reacts to each slicer and cross-filtering visual, for the editor's
+    Edit interactions: the spec may be unsaved and unfinished, but not malformed."""
+    current = _well_formed(settings, spec)
+    return interactions.effects(current, manifests(settings), all_models(db, settings, principal))
+
+
+def _well_formed(settings: Settings, spec: Any) -> dict[str, Any]:
+    """An unsaved spec under the current version number, or 422 when its structure is
+    wrong."""
+    if upgrades.needs_upgrade(spec):
+        spec = {**spec, "specVersion": specs.SPEC_VERSION}
+    found = specs.structure_problems(settings.spec_dir, spec)
+    if found or not isinstance(spec, dict):
+        raise ApiError(422, "invalid_spec", "The dashboard is not valid.", found)
+    return spec
 
 
 spec_datasets = specs.spec_datasets  # kept here for callers of this module
@@ -84,19 +145,27 @@ def _version_row(db: Session, dashboard: Dashboard, number: int) -> DashboardVer
 
 
 def published_spec(db: Session, dashboard: Dashboard) -> dict[str, Any]:
+    """The published version as it is stored: `read` it before showing it."""
     if dashboard.published_version is None:
         raise ApiError(404, "not_published", "This dashboard has not been published yet.")
     return _version_row(db, dashboard, dashboard.published_version).spec
 
 
-def spec_for(
+def _stored_spec(
     db: Session, dashboard: Dashboard, principal: Principal, source: str
 ) -> dict[str, Any]:
-    """The spec a caller may see. Only those who may edit can read the draft."""
+    """The version a caller may see, as stored. Only those who may edit read the draft."""
     access = acl.require_dashboard(db, dashboard, principal, "view")
     if source == "draft" and access.edit:
         return _version_row(db, dashboard, dashboard.version).spec
     return published_spec(db, dashboard)
+
+
+def spec_for(
+    db: Session, settings: Settings, dashboard: Dashboard, principal: Principal, source: str
+) -> dict[str, Any]:
+    """The spec a caller may see. Only those who may edit can read the draft."""
+    return read(db, settings, _stored_spec(db, dashboard, principal, source))
 
 
 def summary(
@@ -160,13 +229,18 @@ def list_dashboards(db: Session, principal: Principal) -> list[dict[str, Any]]:
     return sorted(result, key=lambda d: str(d["title"]).lower())
 
 
-def detail(db: Session, dashboard: Dashboard, principal: Principal) -> dict[str, Any]:
-    """The dashboard as this caller sees it: editors get the draft, others the published version."""
+def detail(
+    db: Session, settings: Settings, dashboard: Dashboard, principal: Principal
+) -> dict[str, Any]:
+    """The dashboard as this caller sees it: editors get the draft (with what to look at
+    in it), others the published version."""
     access = acl.require_dashboard(db, dashboard, principal, "view")
     source = "draft" if access.edit else "published"
     owner = db.scalar(select(User.display_name).where(User.id == dashboard.owner_id))
-    spec = spec_for(db, dashboard, principal, source)
-    return {
+    stored = _stored_spec(db, dashboard, principal, source)
+    tables = all_models(db, settings) if access.edit else None
+    spec, notes = _read(db, settings, stored, None if tables is None else lambda: tables)
+    result = {
         **summary(dashboard, owner, access, spec.get("title")),
         "source": source,
         "spec": spec,
@@ -174,6 +248,9 @@ def detail(db: Session, dashboard: Dashboard, principal: Principal) -> dict[str,
         "canShare": access.share,
         "isOwner": access.via == "owner",
     }
+    if tables is not None:
+        result["warnings"] = [*notes, *checks.warnings(spec, manifests(settings), tables)]
+    return result
 
 
 def _write_version(
@@ -225,11 +302,12 @@ def _announce(
 
 
 def _checked(db: Session, settings: Settings, spec: Any, actor: Principal) -> dict[str, Any]:
-    found = problems(db, settings, spec, actor)
+    """The spec to store, as specVersion 2."""
+    checked, found, _ = check(db, settings, spec, actor)
     if found:
         raise ApiError(422, "invalid_spec", "The dashboard is not valid.", found)
-    checked: dict[str, Any] = spec
-    return checked
+    result: dict[str, Any] = checked
+    return result
 
 
 def create(
@@ -327,7 +405,7 @@ def patch(
     acl.require_dashboard(db, dashboard, actor, "edit")
     if base_version != dashboard.version:
         raise _conflict(base_version, dashboard.version)
-    current = _version_row(db, dashboard, dashboard.version).spec
+    current = read(db, settings, _version_row(db, dashboard, dashboard.version).spec)
     patched = patches.apply(current, ops)
     if transform is not None:
         patched = transform(patched)
@@ -368,10 +446,11 @@ def list_versions(db: Session, dashboard: Dashboard, principal: Principal) -> li
 
 
 def get_version(
-    db: Session, dashboard: Dashboard, number: int, principal: Principal
+    db: Session, settings: Settings, dashboard: Dashboard, number: int, principal: Principal
 ) -> dict[str, Any]:
     acl.require_dashboard(db, dashboard, principal, "edit")
-    return {"version": number, "spec": _version_row(db, dashboard, number).spec}
+    spec = read(db, settings, _version_row(db, dashboard, number).spec)
+    return {"version": number, "spec": spec}
 
 
 def restore(
@@ -469,7 +548,8 @@ def _resolve_spec(
     source: str,
     inline: Any | None,
 ) -> tuple[dict[str, Any], acl.DashboardAccess]:
-    """Which spec a data request runs against, and the caller's access.
+    """Which spec a data request runs against (as stored: `data_for_spec` and the
+    others here read it as specVersion 2), and the caller's access.
 
     "inline" lets the editor preview unsaved changes: only those who may edit
     can send one, it is checked for structure (the compiler reports anything
@@ -477,13 +557,11 @@ def _resolve_spec(
     """
     access = acl.require_dashboard(db, dashboard, principal, "view")
     if source != "inline":
-        return spec_for(db, dashboard, principal, source), access
+        return _stored_spec(db, dashboard, principal, source), access
     if not access.edit:
         raise ApiError(403, "forbidden", "Only editors can preview unsaved changes.")
-    found = schema_problems(schema_validator(settings.spec_dir, "dashboard.schema.json"), inline)
-    if found or not isinstance(inline, dict):
-        raise ApiError(422, "invalid_spec", "The dashboard is not valid.", found)
-    acl.require_datasets(db, principal, spec_datasets(inline))
+    acl.require_datasets(db, principal, spec_datasets(_well_formed(settings, inline)))
+    assert inline is not None  # well formed
     return inline, access
 
 
@@ -531,37 +609,42 @@ def data_for_spec(
     """Rows for one item of an already authorised spec, as `user` may see them.
 
     `today` fixes the day relative dates count from, and `scan` how each dataset is
-    read for the user; the upgrade check (services.results_digest) sets both."""
-    if state and state.get("cross"):
+    read for the user; the upgrade check (services.results_digest) sets both. With a
+    selection the item highlights, `highlight` has the rows of the selected part."""
+    state = interactions.view_state(state)
+    if state["cross"]:
         # A dashboard answers its own questions only: a cross-filter must be on a
         # field the dashboard uses, not any field its datasets can reach.
         allowed = specs.spec_fields(spec)
-        state = {
-            **state,
-            "cross": [
-                c for c in state["cross"] if isinstance(c, Mapping) and c.get("field") in allowed
-            ],
-        }
+        state["cross"] = [c for c in state["cross"] if c["field"] in allowed]
     item = next((i for i in spec["items"] if i["id"] == item_id), None)
     if item is None:
         raise ApiError(404, "not_found", f"The dashboard has no item with the id {item_id!r}.")
+    if slicers.is_slicer(item):
+        raise ApiError(422, "invalid_request", f"{item_id!r} is a slicer. Ask for its values.")
     manifest = manifests(settings).get(item["visual"])
     if manifest is None:
         raise ApiError(422, "invalid_spec", f"There is no visual called {item['visual']!r}.")
 
-    workspace = queries.load_workspace(db, settings)
-    db.rollback()
-
-    query = specs.item_query(spec, item, manifest, tables_of(workspace), state)
+    bound = [table_of(ref) for ref, _ in bound_fields(item)]
+    if not manifest["roles"] or not bound:
+        return {"itemId": item_id, "empty": True}
+    workspace, tables, spec = _open(db, settings, spec)
+    _require_tables(workspace, [item["dataset"]] if "dataset" in item else bound)
+    query, part = specs.item_queries(
+        spec, item, manifest, tables, state, calendar=settings.calendar
+    )
     if query is None:
         return {"itemId": item_id, "empty": True}
-    if query["dataset"] not in workspace.sources:
-        raise ApiError(
-            409, "no_data", f"Dataset {query['dataset']!r} has no data yet. Refresh it first."
-        )
     queries.check_query(settings, query)
     _, body = queries.execute(settings, runtime, workspace, user, query, today=today, scan=scan)
     body["itemId"] = item_id
+    if part is not None:
+        queries.check_query(settings, part)
+        _, picked = queries.execute(
+            settings, runtime, workspace, user, part, today=today, scan=scan
+        )
+        body["highlight"] = {"rows": picked["rows"], "truncated": picked["truncated"]}
 
     mode = (item.get("config") or {}).get("comparison")
     if mode and mode != "none":
@@ -577,6 +660,24 @@ def data_for_spec(
         # Which snapshot answered is internal; viewers and share links do not need it.
         body.pop("snapshots", None)
     return body
+
+
+def _open(
+    db: Session, settings: Settings, spec: Mapping[str, Any]
+) -> tuple[Workspace, specs.Tables, Mapping[str, Any]]:
+    """The workspace, its tables, and a spec (as stored or as sent) as specVersion 2."""
+    workspace = queries.load_workspace(db, settings)
+    db.rollback()
+    tables = tables_of(workspace)
+    new, _ = upgrades.upgrade(spec, manifests(settings), lambda: tables, lambda _: True)
+    return workspace, tables, new
+
+
+def _require_tables(workspace: Workspace, names: Sequence[str]) -> None:
+    """409 for a table with no data yet."""
+    for name in names:
+        if name not in workspace.sources:
+            raise ApiError(409, "no_data", f"Dataset {name!r} has no data yet. Refresh it first.")
 
 
 def filter_options(
@@ -629,3 +730,88 @@ def options_for_spec(
     _, body = queries.execute(settings, runtime, workspace, user, query)
     values = [row[0] for row in body["rows"] if row[0] is not None]
     return {"values": values, "truncated": body["truncated"]}
+
+
+def slicer_options(
+    db: Session,
+    settings: Settings,
+    runtime: QueryRuntime,
+    principal: Principal,
+    dashboard: Dashboard,
+    *,
+    slicer_id: str,
+    source: str,
+    inline_spec: Any | None,
+    state: Mapping[str, Any] | None,
+    path: Sequence[Any] = (),
+    search: str | None = None,
+    view_as: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """What a slicer offers the caller, with row-level security applied."""
+    spec, _ = _resolve_spec(db, settings, principal, dashboard, source, inline_spec)
+    user = viewer_context(db, principal, view_as)
+    return slicer_options_for_spec(
+        db, settings, runtime, spec, slicer_id, state, path=path, search=search, user=user
+    )
+
+
+def slicer_options_for_spec(
+    db: Session,
+    settings: Settings,
+    runtime: QueryRuntime,
+    spec: Mapping[str, Any],
+    slicer_id: str,
+    state: Mapping[str, Any] | None,
+    *,
+    path: Sequence[Any] = (),
+    search: str | None = None,
+    user: UserContext,
+) -> dict[str, Any]:
+    """What a slicer of an already authorised spec offers, narrowed by the filter bar and
+    the other slicers that filter it: the values of its field (in a hierarchy, those
+    below `path`), or for a between or date slicer the lowest and the highest."""
+    slicer = next((i for i in slicers.slicers(spec) if i["id"] == slicer_id), None)
+    if slicer is None:
+        raise ApiError(404, "not_found", f"The dashboard has no slicer with the id {slicer_id!r}.")
+    fields = slicers.levels(slicer)
+    if not fields:
+        return {"kind": "values", "values": [], "truncated": False, "empty": True}
+    if len(path) >= len(fields):
+        raise ApiError(422, "invalid_request", f"{slicer_id!r} has no level below this one.")
+    state = interactions.view_state(state)
+    workspace, tables, spec = _open(db, settings, spec)
+    _require_tables(workspace, [table_of(level.field) for level in fields])
+    if not item_bases(slicer, tables) or any(tables.dimension(f.field) is None for f in fields):
+        names = ", ".join(dict.fromkeys(level.field for level in fields))
+        raise ApiError(422, "invalid_spec", f"The model has no values of {names} to choose from.")
+
+    def run(query: dict[str, Any]) -> dict[str, Any]:
+        queries.check_query(settings, query)
+        return queries.execute(settings, runtime, workspace, user, query)[1]
+
+    if slicers.options(slicer)["type"] in ("between", "date"):
+        ends = [
+            run(query)
+            for query in specs.bounds_queries(spec, slicer, tables, state, settings.calendar)
+        ]
+        low, high = (_bound(body["rows"]) for body in ends)
+        return {"kind": "bounds", "min": low, "max": high, **_about(ends[0])}
+    body = run(
+        specs.values_query(
+            spec, slicer, tables, state, settings.calendar,
+            path=path, search=search, limit=MAX_FILTER_OPTIONS,
+        )
+    )  # fmt: skip
+    values = list(dict.fromkeys(row[0] for row in body["rows"]))  # blank and NaN are one
+    return {"kind": "values", "values": values, "truncated": body["truncated"], **_about(body)}
+
+
+def _bound(rows: Sequence[Sequence[Any]]) -> Any:
+    value = rows[0][0] if rows else None
+    return value[:10] if isinstance(value, str) else value  # a day, without its time
+
+
+def _about(body: Mapping[str, Any]) -> dict[str, Any]:
+    column = body["columns"][0]
+    about = {"label": column.get("label"), "rlsBypassed": body["rlsBypassed"]}
+    return {**about, "grain": column["grain"]} if column.get("grain") else about

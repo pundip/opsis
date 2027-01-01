@@ -63,6 +63,13 @@ class PublicOptionsIn(BaseModel):
     search: str | None = Field(default=None, max_length=200)
 
 
+class PublicSlicerOptionsIn(BaseModel):
+    slicerId: str = Field(max_length=64)
+    path: list[Any] = Field(default_factory=list, max_length=6)
+    search: str | None = Field(default=None, max_length=200)
+    state: dict[str, Any] | None = None
+
+
 @router.get("/directory")
 def directory(db: Session = Depends(get_db), _: Principal = Depends(edit)) -> dict[str, Any]:
     """People and groups, to share with."""
@@ -178,7 +185,7 @@ def open_link(
     link, dashboard = links.resolve(db, settings, token)
     if not links.unlocked(settings, link, cookies.cookie_values(request, links.cookie_name(link))):
         return {"needsPassword": True}
-    spec = dashboards.published_spec(db, dashboard)
+    spec = dashboards.read(db, settings, dashboards.published_spec(db, dashboard))
     links.count_view(db, link)
     return {"needsPassword": False, "title": spec.get("title"), "spec": spec}
 
@@ -240,4 +247,28 @@ def link_filter_options(
     user = dashboards.viewer_context(db, links.principal_for(link), None)
     return dashboards.options_for_spec(
         db, settings, request.app.state.query_runtime, spec, body.filterId, body.search, user=user
+    )
+
+
+@public_router.post("/links/{token}/slicer-options")
+def link_slicer_options(
+    token: str,
+    body: PublicSlicerOptionsIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    link, dashboard = _open(db, settings, request, token)
+    spec = dashboards.published_spec(db, dashboard)
+    user = dashboards.viewer_context(db, links.principal_for(link), None)
+    return dashboards.slicer_options_for_spec(
+        db,
+        settings,
+        request.app.state.query_runtime,
+        spec,
+        body.slicerId,
+        body.state,
+        path=body.path,
+        search=body.search,
+        user=user,
     )

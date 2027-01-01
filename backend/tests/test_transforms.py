@@ -231,7 +231,7 @@ def proposes(sql: str, why: str) -> Callable[[dict[str, Any]], Any]:
 def kpi_dashboard(client: TestClient, table: str, title: str) -> str:
     item = {"id": "k", "visual": "kpi", "position": {"x": 0, "y": 0, "w": 3, "h": 3},
             "dataset": table, "bindings": {"value": [f"{table}.row_count"]}}  # fmt: skip
-    spec = {"specVersion": 1, "title": title, "layout": {"columns": 12, "rowHeight": 40},
+    spec = {"specVersion": 2, "title": title, "layout": {"columns": 12, "rowHeight": 40},
             "filters": [], "items": [item]}  # fmt: skip
     made = ok(client.post("/api/dashboards", json={"title": title, "spec": spec}), 201)
     return str(made["id"])
