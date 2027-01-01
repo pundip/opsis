@@ -529,7 +529,7 @@ ADR-030 to ADR-035 were written in milestone V0, the plan, and accepted at the V
 - **Consequence:** R2 changes results: people a joined table's rule applies to see fewer rows than in v1 (the trap ADR-028 warns about, now closed). Question Q1 asks whether that is wanted on migrated models.
 
 ## ADR-033: Pages, slicers and Edit interactions
-- **Status:** accepted, V0 review (built in V4; phone layout in V6)
+- **Status:** accepted, V0 review (built in V4; phone layout in V6, see ADR-043)
 - **Pages: yes, in V4.** They are cheap now: items stay in one flat list and gain a `page`, so JSON Patch paths, the agent's instructions, the data endpoint (one item at a time) and validation per item are unchanged; a position is already per item, so each page has its own grid. A dashboard without `pages` is one page, which is what migrated dashboards are. Tabs sit at the bottom; the page is in the URL.
 - **Slicers are items** with `visual: "slicer"`, a `field` binding (several fields, top level first, for a hierarchy; a date hierarchy is one field at several grains) and a `slicer` object: type (list, dropdown, tiles, between, date, hierarchy), date mode (between, relative, before, after), single or multiple, select all, search, clear, default, sort, `scope` (its page, the dashboard, or listed pages) and `syncGroup` (slicers that share one selection, so one slicer can appear on several pages). The filter bar stays for dashboard-wide filters.
 - **One slicer filters many visuals:** within its scope, every item whose query the model relates to the slicer's field, through relationships in their filter direction (ADR-031), including items on other tables. The server decides which slicers apply to an item; the browser only sends their values. Slicers narrow each other's options the same way.
@@ -831,3 +831,51 @@ V5 builds section 6 of BUILD_BRIEF_V2 on ADR-034 and `V2_DESIGN.md` section 5. T
 **The kit** (`sdk/visuals/`): the specification, the TypeScript types, a template, the command (`validate` and `pack`, in plain Node, nothing to install), `AUTHORING_PROMPT.md` and the candlestick chart. The prompt has the template's files in it, and a test keeps the two the same. The candlestick chart takes daily rows and puts days together itself where there is no room, because a model's measures have no "first" and "last" value of a week.
 
 **Risks that stay,** with admins as the gate: a visual sees the rows of its own tile; the freeze in Firefox and Safari above, once in each browser; and in a Chrome or Edge from before version 152, a visual that sends its own frame to another server is stopped before anything is asked for, but the browser has connected by then, so that the host's name can carry data. Real Safari on a Mac or an iPhone has not been tried: WebKit here is Playwright's build for Windows, which does not act on hints.
+
+## ADR-043: Opsis on a phone, as built in V6
+- **Status:** proposed in V6 (2027-01-02), for the V6 review.
+
+V6 builds section 7 of BUILD_BRIEF_V2 on the phone layout of ADR-033 and `V2_DESIGN.md` section 4.4. These are the choices those left open, and the places it differs from them.
+
+**What counts as a phone**
+- A screen narrower than 768 px, or a touched one less than 500 px high: a phone on its side. Tablets keep the grid and the editor. Below 1,024 px the menu is behind a button in a compact header. On every touched screen, what can be pressed is at least 38 px high, and mostly 44. With a mouse nothing has changed size. The queries are in two places, for the code (`lib/screen.ts`) and for the styles (`index.css`).
+
+**A page of a dashboard**
+- **One column, drawn by a component of its own** (`PhonePage.tsx`), not by the grid with one column. Viewers, share links and the editor's preview all use it, and the export of V7 can.
+- **Filters and slicers are one row of buttons at the top, which stays in sight.** Each says what is selected, and opens its choices in a sheet from below. The design had them open as sheets too, but did not say from where. As tiles in the column they would be out of sight by the time the numbers they change are in sight. So on a phone a slicer has an order, and can be hidden, but has no height. What it offers loads when it is opened.
+- **Nothing filters in silence.** A selection that no button in the row shows (a hidden slicer with a default, a slicer on another page, a tap in a chart) comes first in the row, with a cross to remove it where that is possible.
+- **Heights.** A number or a text is as high as what is in it. Everything else has its height in the grid, but at most 560 px and never more than the screen, so that it can be seen whole. `phone.h` is taken as it is.
+- **A hidden item** is not there and does not load. If it is a slicer, it still filters.
+
+**Fingers**
+- **The first tap on a chart shows its tooltip, and a second one on the same value selects it.** The tooltip says so ("Tap again to filter by it"). A finger cannot point without touching: with one tap for both, nobody could read a value without filtering by it. Sliding along the chart moves the tooltip, and up and down scrolls the page. The chart library takes a finger for a mouse (a tooltip for every scroll that starts on a chart, a click with the first touch), so its touch events are kept from it, and `lib/fingers.ts` tells taps and slides apart. A table selects with the first tap, as it has nothing more to show.
+- **A tooltip survives new numbers.** The chart library drops it when a chart is drawn anew. On a slow connection the numbers often arrive just after a tap, so it is brought back at the same place, with what is there now.
+- **Full screen** opens from a tile's title, or with two fingers that move apart; on a tablet from the button in the tile's corner. It has what the tile has on a computer, such as the table view and the periods to drill to. Its cross, Escape and Android's Back close it.
+- **Imported visuals follow the same rule without knowing of it.** They are written for a mouse, and after a tap a browser tells them that the pointer has gone. The script in their frame (`frame.js`, ADR-042) leaves the pointer where the tap was, and a tap that brings up a tooltip reaches the visual as a press that came to nothing. Tried in Chromium, Firefox and WebKit with visuals that listen to the pointer, to a mouse only, and to the press itself, as the candlestick chart does. Not covered: a visual that handles fingers itself (one drawn with ECharts selects with the first tap), and two fingers inside a frame, which the page cannot hear, so that an imported visual opens from its title only.
+
+**Loading**
+- **What is on the screen, or within half a screen of it, loads first,** and the rest as soon as that is there, without waiting to be scrolled to. This starts anew with every page and selection, on computers too. The design had tiles load only when they come near; the brief also asks for the rest, and scrolling down then finds the numbers there.
+- **On a phone a chart is drawn once its tile comes near.** Twenty at once are too much for a small one. The export of V7 has to ask for all of them.
+- **The grid is measured before it is drawn,** on every screen. Until now it was drawn 1,280 px wide first, and its tiles then slid into place each time a dashboard was opened.
+
+**Arranging it in the editor**
+- **Phone layout** shows the page in a frame as wide as a phone, with its real tiles and numbers. A bar over each tile moves it and its lower edge changes its height. Buttons do the same a step at a time, and hide it. What is hidden is in a list beside the phone, to show again. Undo works as everywhere, and **Back to automatic** forgets all of it.
+- It changes nothing but `phone`. The first move gives every item of that page an `order`, so that the phone stays as it was arranged when somebody later changes the grid.
+- **Dashboards are not edited on a phone** (a non-goal). The address of an editor says so there, with a link to the dashboard. An editor that is open stays open behind that, so a window made narrow, or a tablet that is turned, loses nothing.
+
+**The rest of Opsis**
+- On a phone a dashboard's page has one button, **More**, for what stands beside its title elsewhere: which version this is, View as, emails, sharing and public links. The list of dashboards has a row to tap for each, and no form. Every other page fits the screen; wide tables scroll inside their card.
+- **The agent:** no new tools. The schema, the guide, `list_visuals` and the assistant know `phone`, so "hide the table on phones" works.
+
+**Additions nobody asked for,** because they decide how Opsis feels on a phone
+- **The app's files are compressed and kept.** Until now a browser got them as they are, and asked for them again at each visit, unless a proxy in front did better: the first visit to a dashboard took 1.8 MB. The build now writes a Brotli and a gzip copy beside each file, and the api serves these as they are (`opsis/frontend.py`): 0.5 MB on the first visit, and 17 kB on the next. Their names change with their content, so a browser may keep them for good. They come without the cookie that guards against requests from other sites, which a cache in between could otherwise give to several people.
+- **The demo dashboard has three slicers,** a dropdown, tiles and a range, because "slicers included" is how V6 is judged. A demo that was loaded before stays as it is.
+
+**On the home screen** (the optional part, which was cheap)
+- A manifest and four icons, and no service worker: nothing is kept for when there is no network. The api makes the manifest, because it knows the name from `APP_NAME`, and its addresses work under any base path. A page opened through a share link has none, so that its icon opens that dashboard and not the start page, which asks to sign in. Phones offer this for an `https://` address only.
+
+**How it is tested:** `npm run smoke` now also runs on a phone in two browsers (390 x 844, Chromium as on Android and WebKit as on an iPhone) and on a tablet (820 x 1,180), in all three places, with fingers only. It leaves pictures in `e2e/screenshots/`. In Chromium the fingers slide and pinch as well; in WebKit a test can only tap.
+
+**Limits**
+- **No real phone has been used.** These are the browsers' own phone modes, on Windows. In Safari on an iPhone a tap that changes the page may send no click, so taps are read from the pointer; that is from its documentation and not tried.
+- Chromium's phone mode draws only a part of a frame that has a process of its own, as imported visuals have in Chrome on a computer. The tests switch that off, which is how Chrome on Android runs them.

@@ -23,7 +23,7 @@ export function Button({ variant = "secondary", busy, children, className, ...re
       type="button"
       {...rest}
       disabled={rest.disabled || busy}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${BUTTON[variant]} ${className ?? ""}`}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium touch:min-h-11 disabled:cursor-not-allowed disabled:opacity-50 ${BUTTON[variant]} ${className ?? ""}`}
     >
       {busy && (
         <span
@@ -37,7 +37,7 @@ export function Button({ variant = "secondary", busy, children, className, ...re
 }
 
 const CONTROL =
-  "w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-950";
+  "w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-sm touch:min-h-11 dark:border-zinc-700 dark:bg-zinc-950";
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={`${CONTROL} ${props.className ?? ""}`} />;
@@ -77,7 +77,7 @@ export function Field({ label, htmlFor, hint, error, required, children }: Field
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <section
-      className={`rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 ${className ?? ""}`}
+      className={`rounded-lg border border-zinc-200 bg-white phone:relative phone:overflow-x-auto dark:border-zinc-800 dark:bg-zinc-900 ${className ?? ""}`}
     >
       {children}
     </section>

@@ -83,8 +83,8 @@ function People({ dashboardId }: { dashboardId: string }) {
       <ul className="mb-3 divide-y divide-zinc-200 rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
         {shares.length === 0 && <li className="px-3 py-2 text-sm text-zinc-500">Not shared with anyone yet.</li>}
         {shares.map((share) => (
-          <li key={share.grantee} className="flex items-center gap-2 px-3 py-2 text-sm">
-            <span className="mr-auto">
+          <li key={share.grantee} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+            <span className="mr-auto min-w-0 wrap-anywhere phone:basis-full">
               {share.name}
               {share.email && <span className="ml-1 text-xs text-zinc-500">{share.email}</span>}
             </span>
@@ -238,8 +238,8 @@ function Links({ dashboardId, me, published }: { dashboardId: string; me: Me; pu
       <ErrorNote error={links.error ?? create.error ?? revoke.error} />
       {links.data && links.data.length > 0 && (
         <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
+          <table className="w-full phone:block">
+            <thead className="phone:hidden">
               <tr>
                 <th className={TH}>Link</th>
                 <th className={TH}>Status</th>
@@ -250,22 +250,29 @@ function Links({ dashboardId, me, published }: { dashboardId: string; me: Me; pu
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="phone:block">
               {links.data.map((link) => (
-                <tr key={link.id} className={ROW}>
-                  <td className={TD}>
+                <tr key={link.id} className={`${ROW} phone:flex phone:flex-wrap phone:items-center phone:gap-x-3 phone:py-3`}>
+                  <td className={`${TD} phone:w-full phone:p-0`}>
                     {link.name ?? <span className="font-mono text-xs">{link.prefix}...</span>}
                     {link.hasPassword && <span className="ml-1 text-xs text-zinc-500">(password)</span>}
                     <span className="block text-xs text-zinc-500">
                       by {link.createdBy ?? "someone"}, {timeAgo(link.createdAt)}
                     </span>
                   </td>
-                  <td className={TD}>
+                  <td className={`${TD} phone:p-0`}>
                     <Badge tone={link.status === "active" ? "good" : "bad"}>{link.status}</Badge>
                   </td>
-                  <td className={TD}>{link.viewCount}</td>
-                  <td className={TD}>{link.expiresAt ? new Date(link.expiresAt).toLocaleDateString() : "Never"}</td>
-                  <td className={`${TD} text-right`}>
+                  <td className={`${TD} phone:p-0`}>
+                    {link.viewCount}
+                    <span className="hidden phone:inline">{link.viewCount === 1 ? " view" : " views"}</span>
+                  </td>
+                  <td className={`${TD} phone:p-0`}>
+                    {link.expiresAt && <span className="hidden phone:inline">until </span>}
+                    {link.expiresAt ? new Date(link.expiresAt).toLocaleDateString() : "Never"}
+                    {!link.expiresAt && <span className="hidden phone:inline"> expires</span>}
+                  </td>
+                  <td className={`${TD} text-right phone:ml-auto phone:p-0`}>
                     {link.status === "active" && (
                       <Button variant="danger" aria-label={`Revoke link ${link.name ?? link.prefix}`} busy={revoke.isPending && revoke.variables === link.id} onClick={() => revoke.mutate(link.id)}>
                         Revoke

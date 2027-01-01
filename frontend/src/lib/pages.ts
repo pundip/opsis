@@ -121,13 +121,14 @@ export function removeItems(spec: Spec, ids: string[], visualOf: VisualOf): Spec
   return tidy({ ...spec, items, filters }, visualOf);
 }
 
+/** On another page, an item's place among others on a phone is still to be chosen. */
+const placeless = ({ phone }: Item): Pick<Item, "phone"> => (phone ? { phone: { ...phone, order: undefined } } : {});
+
 /** On another page, below what is there. */
 export function moveToPage(spec: Spec, id: string, page: string): Spec {
   const y = bottomOf(itemsOn(spec, page));
-  return {
-    ...spec,
-    items: spec.items.map((item) => (item.id === id && item.page !== page ? { ...item, page, position: { ...item.position, x: 0, y } } : item)),
-  };
+  const moved = (item: Item): Item => ({ ...item, ...placeless(item), page, position: { ...item.position, x: 0, y } });
+  return { ...spec, items: spec.items.map((item) => (item.id === id && item.page !== page ? moved(item) : item)) };
 }
 
 /** What a slicer's selection looks like: a list, a dropdown and tiles are one kind. */
@@ -164,6 +165,7 @@ export function shareOn(spec: Spec, id: string, page: string): Spec {
   const syncGroup = slicer.slicer.syncGroup ?? id;
   const copy: Item = {
     ...slicer,
+    ...placeless(slicer),
     id: newId("s", usedIds(spec)),
     page,
     position: { ...slicer.position, y: bottomOf(itemsOn(spec, page)) },

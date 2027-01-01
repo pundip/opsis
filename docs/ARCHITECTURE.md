@@ -62,6 +62,7 @@ Rules that keep this simple:
 - **Postgres holds metadata only** (and the packages of imported visuals, at most 5 MB each). Analytical data lives as Parquet on the `opsisdata` volume and is queried by DuckDB in-process.
 - **Plugins are folders.** Connectors in `backend/opsis/connectors/<id>/` (or `plugins/connectors/<id>/`, or an entry point), visuals in `frontend/src/visuals/<id>/`. The Docker build copies visual manifests into the backend image so the API and MCP server can list and validate them. Imported visuals are packages, not folders (section 8).
 - **Flags are parsed once** by the settings module. Disabled features are not mounted (routes 404, MCP tools not registered); `GET /api/config` tells the frontend what to show.
+- **The app's files** are compressed once, when the image is built, and served as they are with a cache lifetime of a year, because their names change with their content (`opsis/frontend.py`). The page itself is made for the base path and asked for anew each time.
 - **The user guide has one source,** `docs/guide`, copied into the image. The api renders a page when asked (`/api/guide`, signed-in people) and the app shows it at `/docs/guide` (ADR-029).
 
 ## 2. Data flow: refresh
@@ -286,7 +287,17 @@ sequenceDiagram
 - **The page's side** (`frontend/src/visuals/sandbox/`): `session.ts` checks every message from the frame, keeps the time limits, and passes on only selections of values the visual was given.
 - **Which visuals there are** (`services/visuals.py`): the built-in manifests and the installed packages in one catalogue, which the editor, the spec's validation, MCP and the assistant all read. A dashboard names the version it uses.
 
-## 9. Contracts to review
+## 9. On a phone (V6)
+
+A phone shows the same dashboards through the same routes: nothing on the server is special to it. What differs is in the frontend (ADR-043).
+
+- **Which screen it is** (`lib/screen.ts`, and the variants `phone:`, `compact:` and `touch:` in `index.css`): narrow or low enough for one column, too narrow for the menu beside the page, and touched. These are three separate questions: a tablet is touched, but has the grid.
+- **A page in one column** (`lib/phone.ts`, `components/dashboard/PhonePage.tsx`, `PhoneFilters.tsx`): the slicers and filters as a row of buttons, and the other items under it in the order and at the heights that `phone` on each item says, or else as the page is read. `DashboardView` chooses between this and the grid, for viewers, share links and the editor alike. The editor's **Phone layout** (`PhoneLayout.tsx`) is the same page with tools on its tiles.
+- **Fingers** (`lib/fingers.ts`, and the section "fingers" in `frame.js` for imported visuals): what is a tap, a slide, a scroll or two fingers moving apart. The first tap shows a tooltip, and a second one on the same value selects it.
+- **What loads first** (`lib/loadOrder.ts`): what is on the screen or near it, and then the rest, for every page and selection.
+- **Dialogs** (`components/Sheet.tsx`): the browser's own `<dialog>`, from the bottom or over the whole screen.
+
+## 10. Contracts to review
 
 | File | What it defines |
 |---|---|

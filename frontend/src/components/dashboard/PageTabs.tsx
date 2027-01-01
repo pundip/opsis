@@ -39,7 +39,7 @@ export function PageTabs({ pages, current, panel, onChange, editing }: Props) {
   };
 
   return (
-    <div className="sticky bottom-0 z-10 mt-3 flex flex-wrap items-center gap-2 border-t border-zinc-200 bg-zinc-50 py-1.5 dark:border-zinc-800 dark:bg-zinc-950">
+    <div className="sticky bottom-0 z-10 mt-3 flex flex-wrap items-center gap-2 border-t border-zinc-200 bg-zinc-50 py-1.5 phone:-mx-3 phone:px-3 dark:border-zinc-800 dark:bg-zinc-950">
       {pages.length > 0 && (
         <div ref={list} role="tablist" aria-label="Pages" className="flex min-w-0 gap-1 overflow-x-auto p-0.5" onKeyDown={byKey}>
           {pages.map((page) =>
@@ -72,7 +72,7 @@ export function PageTabs({ pages, current, panel, onChange, editing }: Props) {
                 title={editing ? "Double-click to rename" : undefined}
                 onClick={() => onChange(page.id)}
                 onDoubleClick={editing ? () => setName(page.title) : undefined}
-                className={`shrink-0 rounded-md px-3 py-1 text-sm ${
+                className={`shrink-0 rounded-md px-3 py-1 text-sm touch:min-h-11 touch:px-4 ${
                   page.id === current
                     ? "bg-white font-medium shadow-sm ring-1 ring-zinc-300 dark:bg-zinc-800 dark:ring-zinc-700"
                     : "text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-800/60"

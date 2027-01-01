@@ -9,19 +9,17 @@ unchanged, so the app owns the prefix and anything outside it is a 404.
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from starlette.routing import Route
 
-from opsis import __version__
+from opsis import __version__, frontend
 from opsis.api import (
     admin,
     assistant,
@@ -41,7 +39,7 @@ from opsis.api import (
     visuals,
     workspace_model,
 )
-from opsis.api.errors import ApiError, install_error_handlers
+from opsis.api.errors import install_error_handlers
 from opsis.assistant.runs import Runs
 from opsis.auth import cookies
 from opsis.jobs.worker import InlineRunner
@@ -60,7 +58,8 @@ CSP = (
     "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
     "frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 )
-BACKEND_PREFIXES = ("api/", "mcp/", "healthz", "visual-frames/")
+# Served the same to everyone: a cache in between may keep them.
+WITHOUT_COOKIE = ("visual-frames/", "assets/")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -160,8 +159,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not path.startswith(f"{base}/api/docs"):
             headers.setdefault("Content-Security-Policy", CSP)
         # No HSTS: it applies to the whole domain, so it is the proxy's decision.
-        # Nor a cookie with the page of an imported visual: it is the same for everyone.
-        if inside and not path.startswith(f"{base}/visual-frames/"):
+        if inside and not path.removeprefix(f"{base}/").startswith(WITHOUT_COOKIE):
             cookies.ensure_csrf_cookie(request, response, settings)
         return response
 
@@ -173,7 +171,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The MCP endpoint is an ASGI app of its own (Streamable HTTP), mounted as one
     # exact path so that no redirect is ever needed behind the proxy.
     app.router.routes.append(Route(f"{base}/mcp", endpoint=mcp))
-    _mount_frontend(app, settings)
+    frontend.mount(app, settings)
     return app
 
 
@@ -214,61 +212,3 @@ def register_feature_routers(api: APIRouter, settings: Settings) -> None:
     if settings.feature_public_share_links:
         api.include_router(sharing.links_router)
         api.include_router(sharing.public_router)
-
-
-def render_index(settings: Settings) -> str | None:
-    """index.html with the base href and runtime config injected.
-
-    The same image runs at "/" and at "/opsis", so the frontend is built with
-    relative URLs and learns its base path here, at request time.
-    """
-    index = settings.static_dir / "index.html"
-    if not index.is_file():
-        return None
-    config = {
-        "basePath": settings.base_path,
-        "appName": settings.app_name,
-        "version": __version__,
-    }
-    payload = json.dumps(config).replace("<", "\\u003c")
-    inject = (
-        f'<base href="{settings.base_path}/" />\n'
-        f'    <script id="opsis-config" type="application/json">{payload}</script>'
-    )
-    return index.read_text(encoding="utf-8").replace("<head>", f"<head>\n    {inject}", 1)
-
-
-def _mount_frontend(app: FastAPI, settings: Settings) -> None:
-    """Serve the built single-page app. The fallback is active only inside base_path."""
-    base = settings.base_path
-    static_dir = settings.static_dir.resolve()
-    index_html = render_index(settings)
-    if (static_dir / "assets").is_dir():
-        app.mount(f"{base}/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
-
-    if base:
-
-        @app.get(base, include_in_schema=False)
-        def to_slash() -> Response:
-            return RedirectResponse(f"{base}/", status_code=308)
-
-    # Anything else under /api that no router took is not there: 404 for every
-    # method, as for GET (routes of a flag that is off are never registered).
-    @app.api_route(
-        base + "/api/{path:path}",
-        methods=["POST", "PUT", "PATCH", "DELETE"],
-        include_in_schema=False,
-    )
-    def no_route(path: str) -> Response:
-        raise ApiError(404, "not_found", "Not found.")
-
-    @app.get(base + "/{path:path}", include_in_schema=False)
-    def spa(path: str) -> Response:
-        if path.startswith(BACKEND_PREFIXES) or path in ("api", "mcp"):
-            raise ApiError(404, "not_found", "Not found.")
-        candidate = (static_dir / path).resolve()
-        if path and candidate.is_file() and candidate.is_relative_to(static_dir):
-            return FileResponse(candidate)
-        if index_html is not None:
-            return HTMLResponse(index_html, headers={"Cache-Control": "no-cache"})
-        raise ApiError(404, "not_found", "The frontend is not built in this image.")

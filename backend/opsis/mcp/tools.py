@@ -733,7 +733,8 @@ def list_visuals(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
             "x + w at most 12, y counts rows downward. Items must not overlap. Put KPI cards in a "
             "row at y 0, charts below them, and slicers in a row above or a column at the left. "
             "In a dashboard with `pages` each page has a grid of its own, and every item names "
-            "its page in `page`."
+            "its page in `page`. A phone stacks the items in one column by itself, by y and then "
+            "x: `phone` on an item changes its place or height there, or hides it."
         ),
         "bindings": (
             "bindings maps each role to a list of field refs from describe_dataset. Every role "

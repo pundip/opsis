@@ -131,6 +131,7 @@ def static_dir(tmp_path: Path) -> Path:
     (static / "assets").mkdir(parents=True)
     (static / "index.html").write_text(
         '<!doctype html><html><head>\n<link rel="icon" href="favicon.svg" />'
+        '<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials" />'
         '<script type="module" src="./assets/app.js"></script></head>'
         '<body><div id="root"></div></body></html>'
     )
@@ -178,6 +179,61 @@ def test_index_gets_base_href_and_config_block(client_for: ClientFor, tmp_path: 
         # API and unknown API paths never fall back to the SPA.
         assert client.get("/api/nope").status_code == 404
         assert client.get("/mcp/anything").status_code == 404
+
+
+def test_the_manifest_of_the_home_screen_app(client_for: ClientFor, tmp_path: Path) -> None:
+    static = static_dir(tmp_path)
+    for url in ("http://localhost:8088/opsis", "http://localhost:8080"):
+        client = client_for(public_base_url=url, static_dir=static, app_name="A<b>&C")
+        response = client.get("/manifest.webmanifest")
+        assert response.headers["content-type"] == "application/manifest+json"
+        manifest = response.json()
+        assert manifest["name"] == "A<b>&C" and manifest["display"] == "standalone"
+        # Relative to the manifest itself, so the base path is never written in it.
+        assert manifest["start_url"] == manifest["scope"] == "./"
+        assert not any(icon["src"].startswith("/") for icon in manifest["icons"])
+        # A share link on a home screen has to open that dashboard, not the start page.
+        assert '<link rel="manifest"' in client.get("/dashboards/42").text
+        shared = client.get("/s/some-token").text
+        assert "manifest" not in shared and '<link rel="icon"' in shared
+
+
+def test_scripts_are_served_compressed_and_kept(client_for: ClientFor, tmp_path: Path) -> None:
+    static = static_dir(tmp_path)
+    (static / "assets" / "app.js.br").write_bytes(b"as Brotli")
+    (static / "assets" / "app.js.gz").write_bytes(b"as gzip")
+    (static / "assets" / "small.css").write_text("a{}")
+    client = client_for(public_base_url="http://localhost:8088/opsis", static_dir=static)
+
+    def asset(name: str, accept: str) -> tuple[bytes, Any]:
+        # Raw: the client would decode what these made-up files only claim to be.
+        with client.stream("GET", f"/assets/{name}", headers={"Accept-Encoding": accept}) as got:
+            assert got.status_code == 200
+            return b"".join(got.iter_raw()), got.headers
+
+    for accept, body, encoding in (
+        ("gzip, deflate, br, zstd", b"as Brotli", "br"),
+        ("gzip, deflate", b"as gzip", "gzip"),
+        ("br;q=0, GZIP;q=0.5", b"as gzip", "gzip"),
+        ("identity", b"console.log('app')", None),
+    ):
+        content, headers = asset("app.js", accept)
+        assert (content, headers.get("content-encoding")) == (body, encoding), accept
+        # A browser runs no script of another type, and a cache must not mix the copies up.
+        assert headers["content-type"].split(";")[0] in (
+            "text/javascript",
+            "application/javascript",
+        )
+        assert headers["vary"] == "Accept-Encoding"
+        assert headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert asset("small.css", "br")[0] == b"a{}"  # has no copies
+    missing = client.get("/assets/gone.js")
+    assert missing.status_code == 404 and "cache-control" not in missing.headers
+
+    # What a cache in between may keep for everyone has no cookie in it.
+    fresh = client_for(csrf=False, static_dir=static)
+    assert "set-cookie" not in fresh.get("/assets/small.css").headers
+    assert "set-cookie" in fresh.get("/").headers
 
 
 def test_csrf_cookie_is_prefixed_and_scoped_to_the_base_path(client_for: ClientFor) -> None:

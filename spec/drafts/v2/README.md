@@ -1,6 +1,6 @@
 # Draft schemas for v2
 
-Written in milestone V0 of `BUILD_BRIEF_V2.md`, as proposals. Each one moved up into `spec/`, over the v1 file of the same name, in the milestone that built it: the workspace model and the semantic query in V2, transforms in V3, dashboards in V4, and the two for visuals in V5. All of them are contracts now, which the app reads (it loads `spec/*.schema.json`, without subfolders). What stays here is what they changed, and examples. Designs: `docs/V2_DESIGN.md`. Decisions: ADR-030 to ADR-035 in `docs/DECISIONS.md`, and ADR-038 to ADR-042 for how each one was built.
+Written in milestone V0 of `BUILD_BRIEF_V2.md`, as proposals. Each one moved up into `spec/`, over the v1 file of the same name, in the milestone that built it: the workspace model and the semantic query in V2, transforms in V3, dashboards in V4, and the two for visuals in V5. V6 added the last property of the dashboard draft. All of them are contracts now, which the app reads (it loads `spec/*.schema.json`, without subfolders). What stays here is what they changed, and examples. Designs: `docs/V2_DESIGN.md`. Decisions: ADR-030 to ADR-035 in `docs/DECISIONS.md`, and ADR-038 to ADR-043 for how each one was built.
 
 `backend/tests/test_spec_drafts.py` checks that every schema is a valid JSON Schema (2020-12), that every example validates (and that the example dashboards could be saved on the demo data), that v1 documents from the demo data survive the migrations, and a few things the schemas must refuse.
 
@@ -10,7 +10,7 @@ Written in milestone V0 of `BUILD_BRIEF_V2.md`, as proposals. Each one moved up 
 |---|---|---|---|
 | `workspace-model.schema.json` | `semantic-model.schema.json` (kept, to import v1 files) | V2 (done, now in `spec/`) | New document: `tables` (each one v1 model without `joins`, plus `source`, `hidden`, `dateTable`, field `hidden`, `format`, `dataCategory`), `relationships` (from, to, cardinality, crossFilter, securityFilter, active, joinType), `layout`. Measures gain `relationship` (Power BI's USERELATIONSHIP) and may use `{table.measure}` and `table.column` of related tables. Transform tables' rules gain `replaces`. |
 | `semantic-query.schema.json` | same name | V2 (done, now in `spec/`) | `dataset` becomes optional (the base table comes from the measures). A filter may be a group of alternatives, `{"or": [[...], [...]]}`. Measures may come from several tables. Additive: every v1 query is still valid. |
-| `dashboard.schema.json` | same name | V4 (done, now in `spec/`) | `specVersion: 2`. `pages`, and `page` on items. Slicer items (`visual: "slicer"` with `slicer` options and a `field` binding). `interactions.matrix` (Edit interactions: filter, highlight or none). `dataset` optional on items. At most 200 items (was 100). What V4 changed in the draft, and the part left for V6, are below. |
+| `dashboard.schema.json` | same name | V4 (done, now in `spec/`) | `specVersion: 2`. `pages`, and `page` on items. Slicer items (`visual: "slicer"` with `slicer` options and a `field` binding). `interactions.matrix` (Edit interactions: filter, highlight or none). `dataset` optional on items. At most 200 items (was 100). What V4 changed in the draft, and what V6 added, are below. |
 | `visual-manifest.schema.json` | same name | V5 (done, now in `spec/`) | `capabilities` is a list (`crossFilter`, `highlight`, `drill`, `resize`) instead of an object of two flags. `author`. The package fields: `sdkVersion`, `entry`, `style`, `icon`, `licence`, `sampleData`, `libraries`. |
 | `visual-package.schema.json` | (new) | V5 (done, now in `spec/`) | A manifest that must also have `sdkVersion`, `entry` and `author`. What V5 changed in the draft is below. |
 | `transform.schema.json` | (new) | V3 (done, now in `spec/`) | A transform: `steps` (id, name, sql, enabled, the quick `action` that wrote it) or one `query`, and build limits. |
@@ -25,9 +25,10 @@ Written in milestone V0 of `BUILD_BRIEF_V2.md`, as proposals. Each one moved up 
 
 `visualVersion`, the version of an imported visual that an item uses, came with V5 as the draft had it.
 
-**Left out until its milestone builds it,** so that nobody sets what does nothing yet. It is an optional property of an item, and adding it changes no stored dashboard:
+## What V6 added to it
 
-- **`phone` (V6),** the phone layout: an object of `hidden` (true or false, false by default), `order` (a whole number, 0 to 1000) and `h` (the height in grid rows, 1 to 100), and nothing else. Without it, tiles stack at full width in reading order (by y, then x) at their own height. Tiles with an `order` come first, in that order.
+- **`phone` on an item,** as the draft had it: an object of `hidden` (true or false, false by default), `order` (a whole number, 0 to 1000) and `h` (the height in grid rows, 1 to 100), and nothing else. Without it, tiles stack at full width in reading order (by y, then x) at their own height. Tiles with an `order` come first, in that order. It is optional, `specVersion` stays 2, and no stored dashboard changes.
+- A slicer is a button at the top of the page on a phone, so its `h` does nothing. Its `order` is its place among these buttons.
 
 ## What V5 changed in the package draft
 

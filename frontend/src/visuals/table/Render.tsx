@@ -69,12 +69,12 @@ export default function Render({ data, config, theme, calendar, onSelect }: Rend
                     key={column.name}
                     scope="col"
                     aria-sort={active ? (sort.desc ? "descending" : "ascending") : "none"}
-                    className={`sticky top-0 border-b px-2 py-1.5 text-xs font-medium whitespace-nowrap ${column.role === "measure" ? "text-right" : "text-left"}`}
+                    className={`sticky top-0 border-b px-2 py-1.5 text-xs font-medium whitespace-nowrap touch:py-0 ${column.role === "measure" ? "text-right" : "text-left"}`}
                     style={{ background: theme.surface, borderColor: theme.grid, color: theme.inkSecondary }}
                   >
                     <button
                       type="button"
-                      className="hover:underline"
+                      className="hover:underline touch:min-h-11"
                       title="Sort by this column"
                       onClick={() => {
                         setPage(0);
@@ -99,13 +99,13 @@ export default function Render({ data, config, theme, calendar, onSelect }: Rend
                   return (
                     <td
                       key={index}
-                      className={`border-b px-2 py-1 whitespace-nowrap ${column.role === "measure" ? "text-right tabular-nums" : ""} ${format?.className ?? ""}`}
+                      className={`border-b px-2 py-1 whitespace-nowrap touch:py-0 touch:h-9 ${column.role === "measure" ? "text-right tabular-nums" : ""} ${format?.className ?? ""}`}
                       style={{ borderColor: theme.grid }}
                     >
                       {clickable ? (
                         <button
                           type="button"
-                          className="text-left hover:underline"
+                          className="text-left hover:underline touch:min-h-11 touch:w-full"
                           title="Filter the dashboard to this value"
                           onClick={() => onSelect(column.name, cell, text(cell, column))}
                         >
@@ -131,10 +131,10 @@ export default function Render({ data, config, theme, calendar, onSelect }: Rend
             Rows {current * pageSize + 1} to {Math.min(rows.length, (current + 1) * pageSize)} of {rows.length}
             {data.truncated && " (more exist)"}
           </span>
-          <button type="button" className="rounded border px-2 py-0.5 disabled:opacity-40" style={{ borderColor: theme.axis }} disabled={current === 0} onClick={() => setPage(current - 1)}>
+          <button type="button" className="rounded border px-2 py-0.5 touch:min-h-11 touch:px-4 disabled:opacity-40" style={{ borderColor: theme.axis }} disabled={current === 0} onClick={() => setPage(current - 1)}>
             Previous
           </button>
-          <button type="button" className="rounded border px-2 py-0.5 disabled:opacity-40" style={{ borderColor: theme.axis }} disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
+          <button type="button" className="rounded border px-2 py-0.5 touch:min-h-11 touch:px-4 disabled:opacity-40" style={{ borderColor: theme.axis }} disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
             Next
           </button>
         </div>

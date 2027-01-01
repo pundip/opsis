@@ -15,7 +15,7 @@ export interface SlicerProps extends TileProps {
 }
 
 /** A control in the dashboard's colours. They can differ from the app's. */
-export const CONTROL = "min-w-0 rounded-md border px-2 py-1 text-sm";
+export const CONTROL = "min-w-0 rounded-md border px-2 py-1 text-sm touch:min-h-11";
 export const controlStyle = (theme: ChartTheme): CSSProperties => ({
   background: theme.surface,
   color: theme.ink,

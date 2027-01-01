@@ -1,18 +1,24 @@
-// A slicer on the canvas (ADR-041): what its field offers, and what is selected in it.
-// Like the charts, it is drawn in the dashboard's colours and not in the app's.
+// A slicer on the canvas (ADR-041), and in a sheet on a phone (ADR-043): what its field
+// offers, and what is selected in it. Like the charts, it is drawn in the dashboard's
+// colours and not in the app's.
 import type { ReactNode } from "react";
+import { useContext, useRef } from "react";
 import { useSlicerOffer } from "../../lib/dashboard";
+import { RestMayLoad, useNear } from "../../lib/loadOrder";
 import { levelsOf, selectedIn, selectionLabel, slicerName, withSelection } from "../../lib/slicers";
+import { Sheet } from "../Sheet";
+import { Button } from "../ui";
 import type { TileProps } from "./ItemFrame";
 import { Dropdown, Tiles, ValueList } from "./slicer/choices";
 import { BetweenNumbers, DateRange } from "./slicer/ranges";
 import type { SlicerProps } from "./slicer/shared";
 import { RlsBadge, TileError, TileMessage } from "./Tile";
 
-function Body({ slicer }: { slicer: SlicerProps }) {
+function Body({ slicer, inSheet }: { slicer: SlicerProps; inSheet?: boolean }) {
   switch (slicer.item.slicer?.type) {
     case "dropdown":
-      return <Dropdown slicer={slicer} />;
+      // A sheet has the room for the list that a dropdown folds away.
+      return inSheet ? <ValueList slicer={slicer} /> : <Dropdown slicer={slicer} />;
     case "tiles":
       return <Tiles slicer={slicer} />;
     case "between":
@@ -24,11 +30,11 @@ function Body({ slicer }: { slicer: SlicerProps }) {
   }
 }
 
-export function SlicerFrame(props: TileProps) {
-  const { dashboardId, item, spec, source, state, onState, theme, calendar, editing } = props;
+function useSlicer(props: TileProps, { load, inSheet }: { load: boolean; inSheet?: boolean }) {
+  const { dashboardId, item, spec, source, state, onState, calendar, editing } = props;
   const type = item.slicer?.type;
   const bound = levelsOf(item).length > 0;
-  const offer = useSlicerOffer(dashboardId, item, spec, source, state, { enabled: bound });
+  const offer = useSlicerOffer(dashboardId, item, spec, source, state, { enabled: bound && load });
   const selected = selectedIn(spec, state, item);
   const name = slicerName(item, offer.data?.label);
   const select = (next: unknown) => onState((now) => withSelection(spec, now, item, next));
@@ -43,24 +49,39 @@ export function SlicerFrame(props: TileProps) {
   } else {
     // A field or a type chosen in the editor starts afresh: nothing half typed stays.
     const key = JSON.stringify([type, item.slicer?.dateMode, item.bindings]);
-    body = <Body key={key} slicer={{ ...props, name, offer: offer.data, selected, select }} />;
+    body = <Body key={key} slicer={{ ...props, name, offer: offer.data, selected, select }} inSheet={inSheet} />;
   }
+  return {
+    name,
+    body,
+    bypassed: offer.data?.rlsBypassed === true,
+    chosen: selectionLabel(item, selected, calendar) !== null,
+    /** Absent where the slicer has no Clear. */
+    clear: item.slicer?.showClear === false ? undefined : () => select(null),
+  };
+}
 
+export function SlicerFrame(props: TileProps) {
+  const { theme } = props;
+  const box = useRef<HTMLDivElement>(null);
+  const near = useNear(box);
+  const rest = useContext(RestMayLoad);
+  const { name, body, bypassed, chosen, clear } = useSlicer(props, { load: near || rest });
   return (
-    <div className="flex h-full flex-col p-3" style={{ background: theme.surface, color: theme.ink }}>
+    <div ref={box} className="flex h-full flex-col p-3" style={{ background: theme.surface, color: theme.ink }}>
       <div className="mb-1.5 flex min-h-5 items-center gap-2">
-        <h3 className="mr-auto truncate text-sm font-medium" style={{ color: theme.inkSecondary }} title={name}>
+        <h3 className="mr-auto truncate text-sm font-medium touch:line-clamp-2 touch:whitespace-normal" style={{ color: theme.inkSecondary }} title={name}>
           {name}
         </h3>
-        {offer.data?.rlsBypassed && <RlsBadge />}
-        {item.slicer?.showClear !== false && (
+        {bypassed && <RlsBadge />}
+        {clear && (
           <button
             type="button"
             aria-label={`Clear ${name}`}
-            className="rgl-no-drag rounded border px-1.5 py-0.5 text-xs"
+            className="rgl-no-drag rounded border px-1.5 py-0.5 text-xs touch:-my-2.5 touch:min-h-10 touch:px-3"
             // Its place is kept, so nothing moves when something is selected.
-            style={{ borderColor: theme.axis, color: theme.inkSecondary, visibility: selectionLabel(item, selected, calendar) === null ? "hidden" : "visible" }}
-            onClick={() => select(null)}
+            style={{ borderColor: theme.axis, color: theme.inkSecondary, visibility: chosen ? "visible" : "hidden" }}
+            onClick={clear}
           >
             Clear
           </button>
@@ -68,5 +89,31 @@ export function SlicerFrame(props: TileProps) {
       </div>
       <div className="rgl-no-drag min-h-0 flex-1 overflow-auto">{body}</div>
     </div>
+  );
+}
+
+/** What a tap on a slicer opens on a phone. */
+export function SlicerSheet({ onClose, ...props }: TileProps & { onClose: () => void }) {
+  const { name, body, bypassed, chosen, clear } = useSlicer(props, { load: true, inSheet: true });
+  return (
+    <Sheet
+      title={name}
+      theme={props.theme}
+      onClose={onClose}
+      action={
+        clear && (
+          <Button className="min-h-11" disabled={!chosen} onClick={clear}>
+            Clear
+          </Button>
+        )
+      }
+    >
+      {bypassed && (
+        <p className="pb-2">
+          <RlsBadge />
+        </p>
+      )}
+      {body}
+    </Sheet>
   );
 }

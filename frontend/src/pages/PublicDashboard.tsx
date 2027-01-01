@@ -69,10 +69,10 @@ export function PublicDashboard({ config }: { config: AppConfig }) {
 
   const source: DataSource = { kind: "link", token };
   return (
-    <div className="min-h-screen bg-zinc-50 p-6 dark:bg-zinc-950">
-      <header className="mb-4">
+    <div className="min-h-screen bg-zinc-50 p-6 phone:p-3 dark:bg-zinc-950">
+      <header className="mb-4 phone:mb-2">
         <p className="text-xs text-zinc-500">{config.appName} · shared dashboard</p>
-        <h1 className="text-2xl font-semibold">{spec.title}</h1>
+        <h1 className="text-2xl font-semibold phone:text-xl">{spec.title}</h1>
         {spec.description && <p className="text-sm text-zinc-600 dark:text-zinc-400">{spec.description}</p>}
       </header>
       <CatalogContext value={catalog}>

@@ -27,7 +27,8 @@ interface Props extends Omit<TileProps, "item" | "editing" | "inPanel"> {
 export function Canvas({ items, editing, ...shared }: Props) {
   const { spec } = shared;
   const catalog = useCatalog();
-  const { width, containerRef, mounted } = useContainerWidth();
+  // Measured first. Otherwise the grid is drawn 1,280 px wide, and then slides into place.
+  const { width, containerRef, mounted } = useContainerWidth({ measureBeforeMount: true });
   const movable = Boolean(editing && !editing.above);
   const layout: Layout = items.map((item) => {
     const min = isSlicer(item) ? SLICER_MIN : catalog.of(item)?.minSize;

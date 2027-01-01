@@ -1,5 +1,6 @@
-// One dashboard tile: fetches the item's data and renders its visual.
-import { Suspense, lazy, useMemo, useState } from "react";
+// One dashboard tile: fetches the item's data and renders its visual. On a phone, and on
+// any screen that is touched, it can also be opened full screen (ADR-043).
+import { Suspense, lazy, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AppConfig } from "../../lib/config";
 import {
   type DataSource,
@@ -11,12 +12,17 @@ import {
   can,
   useItemData,
 } from "../../lib/dashboard";
+import { onSpread } from "../../lib/fingers";
 import { withSelected } from "../../lib/highlight";
+import { RestMayLoad, useNear } from "../../lib/loadOrder";
+import { useTouch } from "../../lib/screen";
 import { GRAIN_LABELS, type Grain } from "../../lib/semantic";
 import type { ChartTheme } from "../../lib/theme";
 import { useCatalog } from "../../visuals/catalog";
 import { renderers } from "../../visuals/registry";
 import type { Selection } from "../../visuals/sandbox/messages";
+import { Modal } from "../Sheet";
+import { CloseIcon, ExpandIcon } from "../icons";
 import { RlsBadge, TileError, TileMessage } from "./Tile";
 
 const ImportedVisual = lazy(() => import("./ImportedVisual"));
@@ -46,11 +52,28 @@ export const missingVisual = ({ visual, visualVersion }: Item): string =>
     ? `Version ${visualVersion} of the visual "${visual}" is not installed. An admin can import it again.`
     : `There is no visual called "${visual}".`;
 
-export function ItemFrame({ dashboardId, item, spec, source, state, onState, theme, calendar, editing, inPanel }: TileProps) {
+interface FrameProps extends TileProps {
+  /** On a phone the title opens the tile full screen, and what else it has is there. */
+  view?: "phone" | "full";
+  /** Full screen: the id its title gets, and what closes it. */
+  heading?: string;
+  onClose?: () => void;
+}
+
+export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
+  const { dashboardId, item, spec, source, state, onState, theme, calendar, editing, inPanel } = props;
   const manifest = useCatalog().of(item);
   const needsData = Object.keys(manifest?.roles ?? {}).length > 0;
   const [asTable, setAsTable] = useState(false);
-  const data = useItemData(dashboardId, item, spec, source, state);
+  const [open, setOpen] = useState(false);
+  const touch = useTouch();
+  const box = useRef<HTMLDivElement>(null);
+  const near = useNear(box);
+  const rest = useContext(RestMayLoad);
+  const data = useItemData(dashboardId, item, spec, source, state, { enabled: near || rest || view === "full" });
+  // A phone has little memory for pictures, so what it draws one of, it draws once it is near.
+  const [seen, setSeen] = useState(view !== "phone");
+  if (near && !seen) setSeen(true);
   const shown = useMemo(() => (asTable && data.data ? withSelected(data.data) : data.data), [asTable, data.data]);
   const Renderer = renderers[asTable ? "table" : item.visual];
   const config = item.config ?? {};
@@ -85,6 +108,13 @@ export function ItemFrame({ dashboardId, item, spec, source, state, onState, the
   const name = manifest?.package ? manifest.name : measureTitle || manifest?.name || item.visual;
   const title = item.title ?? (item.visual === "text" ? "" : name);
 
+  const hasPicture = CHARTS.has(item.visual) || Boolean(manifest?.package?.enabled);
+  const hasRows = Boolean(shown && !shown.empty && shown.rows.length > 0 && !data.isError);
+  const canOpen = (view === "phone" || (touch && view !== "full")) && !editing && hasRows && (hasPicture || item.visual === "table");
+  useEffect(() => {
+    if (canOpen) return onSpread(box.current!, () => setOpen(true));
+  }, [canOpen]);
+
   let body: React.ReactNode;
   if (!manifest || !(Renderer || manifest.package)) {
     body = <TileMessage tone="error">{missingVisual(item)}</TileMessage>;
@@ -92,7 +122,7 @@ export function ItemFrame({ dashboardId, item, spec, source, state, onState, the
     body = <TileMessage>An admin has switched this visual off ({manifest.name} {manifest.version}).</TileMessage>;
   } else if (data.isError) {
     body = <TileError error={data.error} />;
-  } else if (!shown) {
+  } else if (!shown || (hasPicture && !seen)) {
     body = <TileMessage>Loading...</TileMessage>;
   } else if (shown.empty && needsData) {
     body = <TileMessage>{editing ? "Choose fields for this visual in the panel on the right." : "This visual has no fields yet."}</TileMessage>;
@@ -134,44 +164,127 @@ export function ItemFrame({ dashboardId, item, spec, source, state, onState, the
     );
   }
 
-  return (
-    <div className="flex h-full flex-col p-3" style={{ background: theme.surface, color: theme.ink }}>
-      {(title || canDrill || data.data?.rlsBypassed) && (
-        <div className="mb-1.5 flex min-h-5 items-center gap-2">
-          <h3 className="mr-auto truncate text-sm font-medium" style={{ color: theme.inkSecondary }} title={title}>
-            {title}
-          </h3>
-          {data.data?.rlsBypassed && <RlsBadge />}
-          {data.isFetching && data.data && <span className="text-xs text-zinc-500">Updating</span>}
-          {canDrill && grain && (
-            <select
-              aria-label="Group dates by"
-              value={grain}
-              onChange={(event) => drill(event.target.value as Grain)}
-              className="rgl-no-drag rounded border bg-transparent px-1 py-0.5 text-xs"
-              style={{ borderColor: theme.axis, color: theme.inkSecondary }}
-            >
-              {ladder.map((option) => (
-                <option key={option} value={option}>
-                  {GRAIN_LABELS[option]}
-                </option>
-              ))}
-            </select>
-          )}
-          {(CHARTS.has(item.visual) || manifest?.package?.enabled) && data.data && !data.data.empty && (
-            <button
-              type="button"
-              onClick={() => setAsTable(!asTable)}
-              className="rgl-no-drag rounded border px-1.5 py-0.5 text-xs"
-              style={{ borderColor: theme.axis, color: theme.inkSecondary }}
-              title="Switch between the chart and a table of the same data"
-            >
-              {asTable ? "Chart" : "Table"}
+  const colours = { borderColor: theme.axis, color: theme.inkSecondary };
+  const control = (sides: string) =>
+    `rgl-no-drag rounded border text-xs ${view === "full" ? "min-h-11 px-3" : `${sides} py-0.5 touch:min-h-10 touch:px-2.5`}`;
+  const updating = data.isFetching && data.data && <span className="text-xs text-zinc-500">Updating</span>;
+  const controls = (
+    <>
+      {canDrill && grain && (
+        <select
+          aria-label="Group dates by"
+          value={grain}
+          onChange={(event) => drill(event.target.value as Grain)}
+          className={`${control("px-1")} bg-transparent`}
+          style={{ ...colours, colorScheme: theme.mode }}
+        >
+          {ladder.map((option) => (
+            <option key={option} value={option}>
+              {GRAIN_LABELS[option]}
+            </option>
+          ))}
+        </select>
+      )}
+      {hasPicture && data.data && !data.data.empty && (
+        <button
+          type="button"
+          onClick={() => setAsTable(!asTable)}
+          className={control("px-1.5")}
+          style={colours}
+          title="Switch between the chart and a table of the same data"
+        >
+          {asTable ? "Chart" : "Table"}
+        </button>
+      )}
+    </>
+  );
+
+  let header: React.ReactNode;
+  if (view === "full") {
+    header = (
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 id={heading} className="min-w-0 flex-1 basis-40 text-base font-medium break-words" style={{ color: theme.inkSecondary }}>
+          {title}
+        </h2>
+        <div className="order-3 flex w-full flex-wrap items-center gap-2 sm:order-none sm:w-auto">
+          {controls}
+          {own && (
+            <button type="button" className={control("px-1.5")} style={colours} onClick={() => selectAll(null, "")}>
+              Filtering by {own.label} <span aria-hidden>×</span>
             </button>
           )}
+          {data.data?.rlsBypassed && <RlsBadge />}
+          {updating}
         </div>
-      )}
-      <div className="rgl-no-drag min-h-0 flex-1">{body}</div>
+        <button type="button" aria-label="Close full screen" className="-mr-2 grid size-11 shrink-0 place-items-center self-start" onClick={onClose}>
+          <CloseIcon />
+        </button>
+      </div>
+    );
+  } else if (view === "phone") {
+    header = (title || data.data?.rlsBypassed) && (
+      <div className="mb-1 flex min-h-5 items-center gap-2">
+        <h3 className="mr-auto min-w-0 flex-1 text-sm font-medium" style={{ color: theme.inkSecondary }}>
+          {canOpen ? (
+            <button
+              type="button"
+              aria-label={`${title}: full screen`}
+              aria-haspopup="dialog"
+              className="-mt-3 flex min-h-11 w-full items-center gap-2 text-left"
+              onClick={() => setOpen(true)}
+            >
+              <span className="mr-auto line-clamp-3">{title}</span>
+              {updating}
+              <ExpandIcon />
+            </button>
+          ) : (
+            <span className="line-clamp-3">{title}</span>
+          )}
+        </h3>
+        {data.data?.rlsBypassed && <RlsBadge />}
+      </div>
+    );
+  } else {
+    header = (title || canDrill || data.data?.rlsBypassed) && (
+      <div className="mb-1.5 flex min-h-5 items-center gap-2">
+        <h3 className="mr-auto truncate text-sm font-medium touch:line-clamp-2 touch:whitespace-normal" style={{ color: theme.inkSecondary }} title={title}>
+          {title}
+        </h3>
+        {data.data?.rlsBypassed && <RlsBadge />}
+        {updating}
+        {controls}
+        {canOpen && (
+          <button
+            type="button"
+            aria-label={`${title}: full screen`}
+            aria-haspopup="dialog"
+            className="rgl-no-drag -my-1 -mr-2 grid size-10 shrink-0 place-items-center"
+            style={{ color: theme.inkSecondary }}
+            onClick={() => setOpen(true)}
+          >
+            <ExpandIcon />
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={box} className="flex h-full flex-col p-3" style={{ background: theme.surface, color: theme.ink }}>
+      {header}
+      {/* Two fingers open it, and do not zoom the page. */}
+      <div className={`rgl-no-drag min-h-0 flex-1 ${canOpen ? "[touch-action:pan-x_pan-y]" : ""}`}>{body}</div>
+      {open && <FullScreen {...props} onClose={() => setOpen(false)} />}
     </div>
+  );
+}
+
+/** The same tile over the whole screen. It starts as the chart, whatever the tile shows. */
+function FullScreen(props: TileProps & { onClose: () => void }) {
+  const heading = useId();
+  return (
+    <Modal labelledBy={heading} onClose={props.onClose} className="opsis-full">
+      <ItemFrame {...props} view="full" heading={heading} />
+    </Modal>
   );
 }

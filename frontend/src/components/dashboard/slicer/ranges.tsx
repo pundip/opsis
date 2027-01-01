@@ -1,6 +1,6 @@
 // Slicers that select a range: two numbers, or dates. What is dragged or typed shows at
 // once, and is selected when it rests, so a drag is one query and not a hundred.
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type PointerEvent, useEffect, useRef, useState } from "react";
 import { periodLabel } from "../../../lib/calendar";
 import {
   type Between,
@@ -69,16 +69,67 @@ interface SliderProps<T> {
   onSettle: () => void;
 }
 
-/** Two handles on one line, each a slider of its own for the keyboard and screen readers. */
+/** As near as a finger can aim, in pixels. */
+const REACH = 22;
+
+/** Two handles on one line, each a slider of its own for the keyboard and screen readers.
+ * A mouse takes the handles themselves. A press on the line, and any finger, takes the
+ * nearest one, and where both are in reach, the one that is on the way it goes. */
 function Slider<T>({ scale, low, high, labels, text, theme, onSlide, onSettle }: SliderProps<T>) {
   const { stops } = scale;
   const from = low === undefined ? 0 : scale.stopOf(low);
   const to = high === undefined ? stops : scale.stopOf(high);
+  const line = useRef<HTMLDivElement>(null);
+  const press = useRef<{ x: number; end: "low" | "high" | null; moved: boolean } | null>(null);
   const colors = { "--range-handle": theme.palette[0], "--range-surface": theme.surface } as CSSProperties;
   const shared = { type: "range", className: "opsis-range", min: 0, max: stops, step: 1, onBlur: onSettle } as const;
+
+  const slide = (end: "low" | "high", stop: number) => {
+    if (end === "low") {
+      const at = Math.min(stop, to);
+      onSlide("low", at === 0 ? undefined : scale.valueAt(at));
+    } else {
+      const at = Math.max(stop, from);
+      onSlide("high", at === stops ? undefined : scale.valueAt(at));
+    }
+  };
+  const down = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.target instanceof HTMLInputElement || !event.isPrimary || event.button !== 0) return;
+    const { left, width } = line.current!.getBoundingClientRect();
+    const [toLow, toHigh] = [from, to].map((stop) => Math.abs(event.clientX - left - (stop / stops) * width)) as [number, number];
+    press.current = { x: event.clientX, end: toLow < REACH && toHigh < REACH ? null : toLow < toHigh ? "low" : "high", moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const move = (event: PointerEvent<HTMLDivElement>) => {
+    const pressed = press.current;
+    if (!pressed || (!pressed.moved && Math.abs(event.clientX - pressed.x) < 3)) return;
+    pressed.moved = true;
+    pressed.end ??= event.clientX < pressed.x ? "low" : "high";
+    const { left, width } = line.current!.getBoundingClientRect();
+    slide(pressed.end, Math.round((Math.min(Math.max(event.clientX - left, 0), width) / width) * stops));
+  };
+  const up = (event: PointerEvent<HTMLDivElement>) => {
+    const pressed = press.current;
+    if (!pressed) return;
+    press.current = null;
+    if (pressed.moved) return onSettle();
+    if (!pressed.end) return;
+    // A tap on the line brings the handle there. It is selected like a drag, once it rests.
+    const { left, width } = line.current!.getBoundingClientRect();
+    slide(pressed.end, Math.round((Math.min(Math.max(event.clientX - left, 0), width) / width) * stops));
+  };
+
   return (
-    <div className="relative mx-0.5 h-5 shrink-0" style={colors}>
-      <div className="absolute inset-x-2 top-2 h-1 rounded-full" style={{ background: theme.grid }}>
+    <div
+      className="relative mx-0.5 h-5 shrink-0 touch-pan-y touch:h-11"
+      style={colors}
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      // The browser scrolls with this finger after all.
+      onPointerCancel={() => (press.current = null)}
+    >
+      <div ref={line} className="absolute inset-x-2 top-2 h-1 rounded-full touch:inset-x-3.5 touch:top-5" style={{ background: theme.grid }}>
         <div
           className="absolute h-full rounded-full"
           style={{ background: theme.palette[0], left: `${(100 * from) / stops}%`, right: `${(100 * (stops - to)) / stops}%` }}
@@ -91,10 +142,7 @@ function Slider<T>({ scale, low, high, labels, text, theme, onSlide, onSettle }:
         // Where the two meet at the far end, this one has to be the one on top.
         style={{ zIndex: from > stops / 2 ? 2 : 1 }}
         value={from}
-        onChange={(event) => {
-          const stop = Math.min(Number(event.target.value), to);
-          onSlide("low", stop === 0 ? undefined : scale.valueAt(stop));
-        }}
+        onChange={(event) => slide("low", Number(event.target.value))}
       />
       <input
         {...shared}
@@ -102,10 +150,7 @@ function Slider<T>({ scale, low, high, labels, text, theme, onSlide, onSettle }:
         aria-valuetext={text(scale.valueAt(to))}
         style={{ zIndex: 1 }}
         value={to}
-        onChange={(event) => {
-          const stop = Math.max(Number(event.target.value), from);
-          onSlide("high", stop === stops ? undefined : scale.valueAt(stop));
-        }}
+        onChange={(event) => slide("high", Number(event.target.value))}
       />
     </div>
   );
@@ -158,7 +203,7 @@ export function BetweenNumbers({ slicer }: { slicer: SlicerProps }) {
     />
   );
   return (
-    <div className="flex flex-col gap-2 text-sm">
+    <div className="flex flex-col gap-2 text-sm touch:gap-1">
       <div className="flex items-center gap-1.5">
         {box("min", "Lowest")}
         <span style={{ color: theme.inkSecondary }}>to</span>

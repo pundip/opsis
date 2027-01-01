@@ -215,9 +215,9 @@ On read, never rewriting stored versions:
 
 The demo dashboard needs only step 1 (`examples/dashboard.demo.json`).
 
-### 4.4 Phone layout (V6)
+### 4.4 Phone layout (built in V6, ADR-043)
 
-Below 768 px the dashboard shows the current page as one column: tiles in `phone.order`, then the rest in reading order, `phone.hidden` left out, at `phone.h` or their own height. The editor's "Phone layout" mode edits those three values on a phone-shaped canvas. Slicers and filters open as bottom sheets. Tiles below the fold load when they come near the screen.
+Below 768 px, and on a touched screen less than 500 px high, the dashboard shows the current page as one column: tiles in `phone.order`, then the rest in reading order, `phone.hidden` left out, at `phone.h` or their own height (no higher than the screen). The editor's "Phone layout" mode edits those three values on a phone-shaped canvas. Slicers and filters are buttons in a row that stays at the top, and open as bottom sheets. What is on or near the screen loads first, and then the rest.
 
 ## 5. Visual packages (ADR-034, built in V5)
 
@@ -337,7 +337,7 @@ The `renderer` service (Compose profile `render`, flag `FEATURE_STATIC_EXPORT`):
 ## 7. The other milestones, briefly
 
 - **V1, bring your own agent:** keys in a `user_api_keys` table (provider, label, last four characters, encrypted with `ENCRYPTION_KEY`, default model), deleted with their person; the OpenAI provider uses the official `openai` SDK (Apache-2.0) and its Responses API with tool calling and streaming, behind the existing tool loop, budgets and undo; model lists from each provider's models endpoint. `ASSISTANT_PROVIDER=anthropic` no longer needs `ANTHROPIC_API_KEY` at start, since people may bring their own. Usage per person, key and provider in the audit log and on the Account page. A test searches every API response, log line and audit row for the keys used in the tests.
-- **V6, mobile:** react-grid-layout is not used below 768 px; a one-column layout (section 4.4) renders the same tiles. Playwright runs at 390 x 844 (phone) and 820 x 1180 (tablet), at the root and under `/opsis`. A web app manifest (home-screen icon, no offline data) costs a manifest and an icon, so it is in.
+- **V6, mobile (built, ADR-043):** react-grid-layout is not used below 768 px; a one-column layout (section 4.4) renders the same tiles. Playwright runs at 390 x 844 (phone) and 820 x 1180 (tablet), at the root and under `/opsis`. A web app manifest (home-screen icon, no offline data) costs a manifest and an icon, so it is in.
 
 ## 8. MCP tools, by milestone
 

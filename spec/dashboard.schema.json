@@ -306,6 +306,16 @@
             "h": { "type": "integer", "minimum": 1 }
           }
         },
+        "phone": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How a phone shows the item. Without it: slicers are buttons in a bar at the top, and everything else is stacked at full width, by y and then x, at its own height.",
+          "properties": {
+            "hidden": { "type": "boolean", "default": false, "description": "Left out on phones. A hidden slicer still filters, by its default or by what a link says." },
+            "order": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Its place on the page, the lowest first. Items without one come after those that have one." },
+            "h": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Its height in grid rows. Slicers have none." }
+          }
+        },
         "dataset": {
           "$ref": "semantic-query.schema.json#/$defs/identifier",
           "description": "The table the item reads. When omitted, it is the table of the bound measures, or for an item with no measures the one that reaches the tables of all its fields. Slicers have none (their field names the table)."

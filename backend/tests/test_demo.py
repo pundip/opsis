@@ -38,6 +38,15 @@ def test_demo_data(client_for: ClientFor, db: Session) -> None:
     seen = ok(client.get(f"/api/dashboards/{dashboard_id}"))
     assert seen["publishedVersion"] is not None and seen["spec"]["title"] == demo.TITLE
     for item in seen["spec"]["items"]:
+        if item["visual"] == "slicer":
+            offer = ok(
+                client.post(
+                    f"/api/dashboards/{dashboard_id}/slicer-options",
+                    json={"slicerId": item["id"], "source": "published"},
+                )
+            )
+            assert offer.get("values") or offer["min"] < offer["max"], item["id"]
+            continue
         data = ok(
             client.post(
                 f"/api/dashboards/{dashboard_id}/data",

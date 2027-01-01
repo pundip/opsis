@@ -20,9 +20,15 @@ export interface Fixture {
 }
 
 /** Problems the page reported: script errors and Content Security Policy violations. */
+/** What WebKit says of a request that was under way when its page was left. Opsis asks
+ * nobody but itself, so it cannot be about anybody else's rules. */
+const CUT_OFF = / due to access control checks\.$/;
+
 export function watchPage(page: Page): string[] {
   const problems: string[] = [];
-  page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
+  page.on("pageerror", (error) => {
+    if (!CUT_OFF.test(error.message)) problems.push(`page error: ${error.message}`);
+  });
   page.on("console", (message) => {
     if (message.type() === "error" && /content security policy/i.test(message.text())) {
       problems.push(`csp: ${message.text()}`);
@@ -216,12 +222,12 @@ export async function invitePerson(
       await mailbox.dispose();
     }
   }
-  const context = await browser.newContext({ storageState: NOBODY, viewport: { width: 1500, height: 950 } });
+  const context = await browser.newContext({ storageState: NOBODY }); // on the same screen
   const person = await context.newPage();
   await person.goto(link!);
   await person.getByLabel("New password").fill(PERSON_PASSWORD);
   await person.getByLabel("Repeat the password").fill(PERSON_PASSWORD);
   await person.getByRole("button", { name: "Set password and sign in" }).click();
-  await expect(person.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(person.getByRole("banner")).toBeVisible();
   return { page: person, id: made.user.id, email };
 }

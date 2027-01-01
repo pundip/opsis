@@ -30,6 +30,15 @@ import type { ChartTheme } from "../../../lib/theme";
 import { CONTROL, type SlicerProps, controlStyle, useRested } from "./shared";
 
 const NOT_OFFERED = "Selected, but not among the values the other filters leave here";
+/** The same under a list, for a finger: it gets to see no title. */
+function NotOffered({ values, theme }: { values: Value[]; theme: ChartTheme }) {
+  if (values.length === 0) return null;
+  return (
+    <p className="hidden py-1 text-xs touch:block" style={{ color: theme.muted }}>
+      The paler {values.length === 1 ? "one is" : "ones are"} selected, but the other filters leave nothing of {values.length === 1 ? "it" : "them"} here.
+    </p>
+  );
+}
 /** How few matches a search has to leave for each to show what is below it. */
 const FEW = 5;
 
@@ -99,13 +108,16 @@ interface ChoiceProps {
   onChoose: () => void;
 }
 
-function Choice({ label, tick, radio, missing, theme, onChoose }: ChoiceProps) {
+export function Choice({ label, tick, radio, missing, theme, onChoose }: ChoiceProps) {
   return (
-    <label className="flex min-w-0 cursor-pointer items-center gap-2 py-0.5" title={missing ? NOT_OFFERED : label}>
+    <label
+      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-0.5 touch:min-h-11 touch:gap-3"
+      title={missing ? NOT_OFFERED : label}
+    >
       <input
         type={radio ? "radio" : "checkbox"}
         name={radio}
-        className="size-3.5 shrink-0"
+        className="size-3.5 shrink-0 touch:size-5"
         style={{ accentColor: theme.palette[0] }}
         checked={tick === "on"}
         ref={(input) => {
@@ -115,7 +127,7 @@ function Choice({ label, tick, radio, missing, theme, onChoose }: ChoiceProps) {
         // A radio button says nothing when the one chosen is clicked again. That clears it.
         onClick={radio && tick === "on" ? onChoose : undefined}
       />
-      <span className="truncate" style={missing ? { color: theme.muted } : undefined}>
+      <span className="truncate touch:whitespace-normal" style={missing ? { color: theme.muted } : undefined}>
         {label}
       </span>
     </label>
@@ -158,7 +170,7 @@ function Branch({ first, ...branch }: BranchProps) {
                     type="button"
                     aria-expanded={open}
                     aria-label={`${open ? "Close" : "Open"} ${name}`}
-                    className="grid size-4 shrink-0 place-items-center text-[10px]"
+                    className="grid size-4 shrink-0 place-items-center text-[10px] touch:size-11"
                     onClick={() => onOpen(place, !open)}
                   >
                     <span aria-hidden className={open ? "rotate-90" : undefined}>
@@ -190,6 +202,7 @@ function Branch({ first, ...branch }: BranchProps) {
           {note}
         </p>
       )}
+      {values.length > 0 && <NotOffered values={missing} theme={slicer.theme} />}
     </>
   );
 }
@@ -214,7 +227,8 @@ export function ValueList({ slicer, inDropdown, onPicked }: { slicer: SlicerProp
           type="search"
           aria-label={`Search ${name}`}
           placeholder="Search"
-          className={`${CONTROL} w-full shrink-0`}
+          // In a sheet it stays in sight while the values under it scroll.
+          className={`${CONTROL} sticky top-0 z-10 w-full shrink-0`}
           style={controlStyle(theme)}
           value={text}
           // Opening a dropdown is asking for its values, so typing looks for one.
@@ -327,7 +341,7 @@ export function Tiles({ slicer }: { slicer: SlicerProps }) {
       <div
         role="group"
         aria-label={name}
-        className="grid gap-1.5 text-sm"
+        className="grid gap-1.5 text-sm touch:gap-1"
         style={{ gridTemplateColumns: upright ? "minmax(0, 1fr)" : "repeat(auto-fit, minmax(min(100%, 5.5rem), 1fr))" }}
       >
         {[...values, ...missing].map((value, index) => {
@@ -339,7 +353,7 @@ export function Tiles({ slicer }: { slicer: SlicerProps }) {
               type="button"
               aria-pressed={on}
               title={gone ? NOT_OFFERED : label(value)}
-              className="truncate rounded-md border px-2 py-1.5"
+              className="truncate rounded-md border px-2 py-1.5 touch:min-h-11 touch:whitespace-normal"
               style={on ? { background: theme.ink, color: theme.surface, borderColor: theme.ink, opacity: gone ? 0.6 : 1 } : { borderColor: theme.axis }}
               onClick={() => void choose([value])}
             >
@@ -353,6 +367,7 @@ export function Tiles({ slicer }: { slicer: SlicerProps }) {
           {refused ?? note}
         </p>
       )}
+      <NotOffered values={missing} theme={theme} />
     </div>
   );
 }

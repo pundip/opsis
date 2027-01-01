@@ -1,5 +1,5 @@
-// What a visual and a slicer have in common on the canvas.
-import type { ReactNode } from "react";
+// What a visual and a slicer have in common, on the canvas and on a phone.
+import { type ReactNode, useId } from "react";
 import { ApiError } from "../../lib/api";
 import { Badge } from "../ui";
 
@@ -28,10 +28,24 @@ export function TileError({ error }: { error: Error }) {
   );
 }
 
+const BYPASSED = "Row-level security rules exist on this data but do not apply to your role, so you are seeing every row.";
+
+/** It explains itself under a mouse, and to a tap. */
 export function RlsBadge() {
+  const id = useId();
   return (
-    <span title="Row-level security rules exist on this data but do not apply to your role, so you are seeing every row.">
-      <Badge tone="bad">RLS bypassed</Badge>
-    </span>
+    <>
+      <button type="button" popoverTarget={id} title={BYPASSED} className="rgl-no-drag shrink-0 cursor-help">
+        <Badge tone="bad">RLS bypassed</Badge>
+      </button>
+      <span
+        id={id}
+        popover="auto"
+        role="note"
+        className="m-auto max-w-xs rounded-lg border border-zinc-300 bg-white p-4 text-sm font-normal text-zinc-900 shadow-xl dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+      >
+        {BYPASSED}
+      </span>
+    </>
   );
 }

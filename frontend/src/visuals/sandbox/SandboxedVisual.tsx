@@ -7,7 +7,9 @@ import { createPortal } from "react-dom";
 import type { AppConfig } from "../../lib/config";
 import type { Manifest } from "../../lib/dashboard";
 import { url } from "../../lib/runtime";
+import { useTouch } from "../../lib/screen";
 import type { ChartTheme } from "../../lib/theme";
+import { TAP_AGAIN } from "../choices";
 import { themeFor } from "./data";
 import { forget, frozeBefore, noteOf } from "./frozen";
 import type { LogEntry, Selection, Tip, VisualData } from "./messages";
@@ -102,11 +104,13 @@ function Frame(props: FrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const session = useRef<Session | null>(null);
   const loads = useRef(0);
+  const touch = useTouch();
   const latest = useRef(props);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [asked, setAsked] = useState(0);
   const [drawn, setDrawn] = useState(false);
   const [tip, setTip] = useState<Tip | null>(null);
+  const tipped = tip !== null;
   useLayoutEffect(() => {
     latest.current = props;
   });
@@ -171,6 +175,16 @@ function Frame(props: FrameProps) {
     return () => watcher.disconnect();
   }, []);
 
+  // The visual does not hear when its tile scrolls away, or when something else is tapped.
+  useEffect(() => {
+    if (!tipped) return;
+    const stopping = new AbortController();
+    const options = { capture: true, passive: true, signal: stopping.signal };
+    window.addEventListener("pointerdown", () => setTip(null), options);
+    window.addEventListener("scroll", (event) => (event.target as Node).contains(box.current) && setTip(null), options);
+    return () => stopping.abort();
+  }, [tipped]);
+
   const height = Math.max(size?.height ?? 0, asked);
   // After every render: the session sends only what has changed.
   useEffect(() => {
@@ -191,7 +205,6 @@ function Frame(props: FrameProps) {
       ref={box}
       className={`relative h-full overflow-x-hidden ${asked > (size?.height ?? 0) ? "overflow-y-auto" : "overflow-y-hidden"}`}
       onPointerLeave={() => setTip(null)}
-      onScroll={() => setTip(null)}
     >
       <iframe
         ref={frame}
@@ -209,16 +222,31 @@ function Frame(props: FrameProps) {
       />
       {!drawn && <div className="absolute inset-0 grid place-items-center text-xs text-zinc-500">Loading...</div>}
       {covered && <div data-cover className="absolute inset-0" style={{ height }} />}
-      {tip && tip.items.length > 0 && <Tooltip tip={tip} frame={frame.current} theme={theme} />}
+      {tip && tip.items.length > 0 && (
+        <Tooltip
+          tip={tip}
+          frame={frame.current}
+          theme={theme}
+          hint={touch && !selection && typeof allowed.select !== "string" ? TAP_AGAIN : null}
+        />
+      )}
     </div>
   );
 }
 
+interface TooltipProps {
+  tip: Tip;
+  frame: HTMLIFrameElement | null;
+  theme: ChartTheme;
+  /** What a second tap does (backend/opsis/visuals/frame.js). */
+  hint: string | null;
+}
+
 /** What the visual says of the mark under the pointer. Drawn here, so that the edge of
  * its frame does not cut it off, and as text only. */
-function Tooltip({ tip, frame, theme }: { tip: Tip; frame: HTMLIFrameElement | null; theme: ChartTheme }) {
-  const at = frame?.getBoundingClientRect();
-  if (!at) return null;
+function Tooltip({ tip, frame, theme, hint }: TooltipProps) {
+  if (!frame) return null;
+  const at = frame.getBoundingClientRect();
   const x = at.left + Math.min(Math.max(tip.x, 0), at.width);
   const y = at.top + Math.min(Math.max(tip.y, 0), at.height);
   const style = {
@@ -238,7 +266,8 @@ function Tooltip({ tip, frame, theme }: { tip: Tip; frame: HTMLIFrameElement | n
           <strong className="truncate font-medium tabular-nums">{value}</strong>
         </div>
       ))}
+      {hint && <p className="mt-1.5 font-semibold">{hint}</p>}
     </div>,
-    document.body,
+    frame.closest("dialog") ?? document.body, // a dialog lies over the page
   );
 }

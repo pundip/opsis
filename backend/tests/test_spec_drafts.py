@@ -118,20 +118,22 @@ def test_queries_the_demo_dashboard_makes_are_valid() -> None:
             "grains": {"by_month": "fiscal_quarter"},
         },
     ]
+    visuals = [item for item in spec["items"] if item["visual"] != "slicer"]
     derived = 0
     for state in states:
-        for item in spec["items"]:
+        for item in visuals:
             query = specs.item_query(
                 spec, item, manifests[item["visual"]], models, state, calendar=CALENDAR
             )
             if query is not None:
                 derived += 1
                 assert problems("semantic-query.schema.json", query) == [], item["id"]
-    assert derived == 2 * len(spec["items"])
+    assert derived == 2 * len(visuals)
 
 
 def test_the_demo_dashboard_migrates_by_changing_only_its_version() -> None:
-    v1 = {**demo.dashboard_spec(), "specVersion": 1}  # as the demo command made it in v1
+    # As the demo command made it in v1. It has slicers since V6, which v1 did not know.
+    v1 = {**_load(EXAMPLES / "dashboard.demo.json"), "specVersion": 1}
     assert problems("dashboard.schema.json", v1) == ["/specVersion"]
     models = {name: semantic.parse_model(name, d) for name, d in demo.MODELS.items()}
     manifests = load_manifests(VISUALS_DIR, SPEC_DIR)

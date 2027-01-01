@@ -8,11 +8,11 @@ and a published dashboard:
   demo_regions   the eight states and territories
 
 gifts join to donors and donors to regions, so the dashboard's table by state
-uses a field two joins away. The data is generated, not real: the names are
-first and last names put together at random, and the same day always gives the
-same rows. Run it with `python -m opsis seed-demo` or from Settings (admins).
-Running it again finishes a half-made demo and otherwise changes nothing;
-delete the dashboard and the three datasets to remove it.
+uses a field two joins away, and so does its slicer of states. The data is
+generated, not real: the names are first and last names put together at random,
+and the same day always gives the same rows. Run it with `python -m opsis seed-demo`
+or from Settings (admins). Running it again finishes a half-made demo and otherwise
+changes nothing; delete the dashboard and the three datasets to remove it.
 """
 
 from __future__ import annotations
@@ -199,12 +199,23 @@ MODELS: dict[str, dict[str, Any]] = {
 LABELS = {GIFTS: "Demo gifts", DONORS: "Demo donors", REGIONS: "Demo regions"}
 
 
+def _slicer(item_id: str, x: int, field: str, title: str, kind: str) -> dict[str, Any]:
+    return {
+        "id": item_id,
+        "visual": "slicer",
+        "title": title,
+        "position": {"x": x, "y": 0, "w": 4, "h": 3},
+        "bindings": {"field": [field]},
+        "slicer": {"type": kind},
+    }
+
+
 def _kpi(item_id: str, x: int, measure: str, title: str, compare: bool) -> dict[str, Any]:
     return {
         "id": item_id,
         "visual": "kpi",
         "title": title,
-        "position": {"x": x, "y": 0, "w": 3, "h": 3},
+        "position": {"x": x, "y": 3, "w": 3, "h": 3},
         "dataset": GIFTS,
         "bindings": {"value": [f"{GIFTS}.{measure}"]},
         "config": {"comparison": "previous_year" if compare else "none"},
@@ -231,6 +242,9 @@ def dashboard_spec() -> dict[str, Any]:
             {"id": "fund", "type": "multiSelect", "field": f"{g}.fund", "label": "Fund"},
         ],  # fmt: skip
         "items": [
+            _slicer("state", 0, f"{REGIONS}.state", "State", "dropdown"),
+            _slicer("tier", 4, f"{DONORS}.tier", "Donor tier", "tiles"),
+            _slicer("amount", 8, f"{g}.amount", "Gift amount", "between"),
             _kpi("total", 0, "total_given", "Total given", True),
             _kpi("gift_count", 3, "gifts", "Gifts", True),
             _kpi("donor_count", 6, "donors", "Donors", False),
@@ -239,7 +253,7 @@ def dashboard_spec() -> dict[str, Any]:
                 "id": "by_month",
                 "visual": "line",
                 "title": "Given each month",
-                "position": {"x": 0, "y": 3, "w": 8, "h": 7},
+                "position": {"x": 0, "y": 6, "w": 8, "h": 7},
                 "dataset": g,
                 "bindings": {"x": [{"field": f"{g}.gift_date", "grain": "month"}], "y": [total]},
             },
@@ -247,7 +261,7 @@ def dashboard_spec() -> dict[str, Any]:
                 "id": "by_channel",
                 "visual": "pie",
                 "title": "By channel",
-                "position": {"x": 8, "y": 3, "w": 4, "h": 7},
+                "position": {"x": 8, "y": 6, "w": 4, "h": 7},
                 "dataset": g,
                 "bindings": {"category": [f"{g}.channel"], "value": [total]},
                 "config": {"donut": True},
@@ -256,7 +270,7 @@ def dashboard_spec() -> dict[str, Any]:
                 "id": "by_fund",
                 "visual": "bar",
                 "title": "By fund",
-                "position": {"x": 0, "y": 10, "w": 6, "h": 7},
+                "position": {"x": 0, "y": 13, "w": 6, "h": 7},
                 "dataset": g,
                 "bindings": {"category": [f"{g}.fund"], "value": [total]},
                 "sort": [{"field": total, "dir": "desc"}],
@@ -266,7 +280,7 @@ def dashboard_spec() -> dict[str, Any]:
                 "id": "by_state",
                 "visual": "table",
                 "title": "By state",
-                "position": {"x": 6, "y": 10, "w": 6, "h": 7},
+                "position": {"x": 6, "y": 13, "w": 6, "h": 7},
                 "dataset": g,
                 "bindings": {"columns": [f"{REGIONS}.state", total, f"{g}.gifts", f"{g}.donors"]},
                 "sort": [{"field": total, "dir": "desc"}],

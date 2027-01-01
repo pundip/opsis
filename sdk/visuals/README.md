@@ -219,6 +219,21 @@ The options, one value for each in `configSchema`.
 | `log(level, ...values)` | Say something in the playground: `info`, `warn` or `error`. |
 | `lib(name)` | `echarts` or `d3`, when the manifest asks for it in `libraries`. |
 
+### On a phone
+
+A visual that is written for a mouse works with fingers too:
+
+- **A tap** brings the pointer to its place, and it stays there until the next one: the visual
+  gets a `pointermove`, and a `pointerleave` only when something else is tapped.
+- **The first tap shows, the second selects**, as in the charts of Opsis itself. When a tap brings
+  up a tooltip through `host.tooltip`, that is all it does: the visual gets a `pointercancel`
+  and no click. The next tap on the same mark is a click.
+- **Sliding** a finger scrolls the page. A visual that should follow it sets `touch-action: pan-y`
+  on its element, and then gets each `pointermove`.
+
+A tile on a phone is about 340 pixels wide. Fingers need more room than a mouse: about 40 pixels
+for something to tap. `matchMedia("(pointer: coarse)").matches` is true when they are used.
+
 ### Selections
 
 - `select` changes nothing by itself. What is selected comes back in `context.selection` with

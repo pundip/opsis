@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import type { Me } from "../lib/config";
 import { useCreateDashboard, useDashboards, useDeleteDashboard } from "../lib/dashboard";
 import { timeAgo } from "../lib/format";
+import { usePhone } from "../lib/screen";
 import { Badge, Button, Card, Empty, ErrorNote, Input, PageHeader, ROW, TD, TH } from "../components/ui";
 
 export function Dashboards({ me }: { me: Me }) {
@@ -12,11 +13,16 @@ export function Dashboards({ me }: { me: Me }) {
   const navigate = useNavigate();
   const [title, setTitle] = useState("");
   const canEdit = me.permissions.includes("dashboards:edit");
+  // A phone opens dashboards. They are made on a wider screen.
+  const phone = usePhone();
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Dashboards" description="Build a dashboard by hand, or ask the assistant to build one. Both edit the same versioned definition." />
-      {canEdit && (
+      <PageHeader
+        title="Dashboards"
+        description={phone ? undefined : "Build a dashboard by hand, or ask the assistant to build one. Both edit the same versioned definition."}
+      />
+      {canEdit && !phone && (
         <form
           className="mb-5 flex max-w-xl gap-2"
           onSubmit={(event) => {
@@ -40,10 +46,16 @@ export function Dashboards({ me }: { me: Me }) {
       <ErrorNote error={dashboards.error ?? create.error ?? remove.error} />
       <Card>
         {dashboards.data?.length === 0 ? (
-          <Empty>{canEdit ? "No dashboards yet. Name one above to start." : "No dashboards have been published yet."}</Empty>
+          <Empty>
+            {!canEdit
+              ? "No dashboards have been published yet."
+              : phone
+                ? "No dashboards yet. Make one on a computer or a tablet."
+                : "No dashboards yet. Name one above to start."}
+          </Empty>
         ) : (
-          <table className="w-full">
-            <thead>
+          <table className="w-full phone:block">
+            <thead className="phone:hidden">
               <tr>
                 <th className={TH}>Dashboard</th>
                 <th className={TH}>Status</th>
@@ -54,15 +66,19 @@ export function Dashboards({ me }: { me: Me }) {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="phone:block">
               {dashboards.data?.map((dashboard) => (
-                <tr key={dashboard.id} className={ROW}>
-                  <td className={TD}>
-                    <Link to={`/dashboards/${dashboard.id}`} className="font-medium text-brand underline">
+                <tr key={dashboard.id} className={`${ROW} phone:relative phone:flex phone:flex-wrap phone:items-center phone:gap-x-2 phone:gap-y-1 phone:p-3`}>
+                  <td className={`${TD} phone:w-full phone:p-0`}>
+                    {/* On a phone the whole row opens it. */}
+                    <Link
+                      to={`/dashboards/${dashboard.id}`}
+                      className="font-medium text-brand underline phone:text-base phone:after:absolute phone:after:inset-0"
+                    >
                       {dashboard.title}
                     </Link>
                   </td>
-                  <td className={TD}>
+                  <td className={`${TD} phone:p-0`}>
                     {dashboard.publishedVersion === null ? (
                       <Badge>Draft</Badge>
                     ) : dashboard.hasUnpublishedChanges ? (
@@ -73,9 +89,9 @@ export function Dashboards({ me }: { me: Me }) {
                       <Badge tone="good">Published</Badge>
                     )}
                   </td>
-                  <td className={TD}>{dashboard.ownerName}</td>
-                  <td className={TD}>{timeAgo(dashboard.updatedAt)}</td>
-                  <td className={`${TD} text-right whitespace-nowrap`}>
+                  <td className={`${TD} phone:p-0 phone:text-xs phone:text-zinc-500`}>{dashboard.ownerName}</td>
+                  <td className={`${TD} phone:p-0 phone:text-xs phone:text-zinc-500`}>{timeAgo(dashboard.updatedAt)}</td>
+                  <td className={`${TD} text-right whitespace-nowrap phone:hidden`}>
                     {(dashboard.access === "admin" || dashboard.access === "owner") && (
                       <>
                         <Link to={`/dashboards/${dashboard.id}/edit`} className="mr-3 text-sm text-brand underline">

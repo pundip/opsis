@@ -2,7 +2,7 @@
 
 A self-hosted, AI-native business intelligence platform. Open source, Docker-based, and built so that a person and an AI agent edit the same dashboards.
 
-**Status:** version 1 is feature-complete and in its final install checks. You can connect to CSV or Excel files, PostgreSQL, MySQL, Google Sheets and Salesforce, pull tables into local storage on demand or on a schedule, define one model of your datasets (tables, measures, relationships, and row-level security that follows them), build dashboards of one or more pages with slicers in a drag-and-drop editor, import visuals that you or an AI have written, let an AI agent build dashboards too through the built-in MCP server or the assistant in the editor, and, on a server, sign in (local accounts and Google), share dashboards, publish read-only share links, have dashboards emailed, and take nightly backups. See [PROGRESS.md](PROGRESS.md).
+**Status:** version 1 is feature-complete and in its final install checks. You can connect to CSV or Excel files, PostgreSQL, MySQL, Google Sheets and Salesforce, pull tables into local storage on demand or on a schedule, define one model of your datasets (tables, measures, relationships, and row-level security that follows them), build dashboards of one or more pages with slicers in a drag-and-drop editor, read them on a phone, import visuals that you or an AI have written, let an AI agent build dashboards too through the built-in MCP server or the assistant in the editor, and, on a server, sign in (local accounts and Google), share dashboards, publish read-only share links, have dashboards emailed, and take nightly backups. See [PROGRESS.md](PROGRESS.md).
 
 **How to use it:** the [user guide](docs/guide/README.md) walks through connections, datasets, joins, semantic models, dashboards, sharing, AI agents and running an install, with screenshots. A running Opsis shows it too: **Help** in the menu, at `<your address>/docs/guide` (for example http://localhost:8080/docs/guide). It works offline, and with sign-in on only signed-in people can read it.
 
@@ -27,7 +27,7 @@ To have something to look at straight away, open **Settings** and choose **Load 
 docker compose exec api python -m opsis seed-demo
 ```
 
-It makes three datasets of made-up giving data (`demo_gifts`, `demo_donors`, `demo_regions`, related to each other in the model), and a published dashboard, **Giving overview (demo)**. To remove it, delete the dashboard and the three datasets.
+It makes three datasets of made-up giving data (`demo_gifts`, `demo_donors`, `demo_regions`, related to each other in the model), and a published dashboard with slicers, **Giving overview (demo)**. To remove it, delete the dashboard and the three datasets.
 
 ### Your own data
 
@@ -151,6 +151,18 @@ Open **Dashboards**, name a new one, and you are in the editor:
 When viewing, click a bar, slice, point or table value to filter the other visuals by it, change the time grain on a time chart (year to day), and switch any chart to a table of the same data. The address keeps the page, filters and selections, so a reload or a copied link shows the same view. A tile shows "RLS bypassed" when row-level security rules exist on its data but do not apply to your role. With email on, **Email me** sends you the dashboard on a schedule (see Email below).
 
 The format is [spec/dashboard.schema.json](spec/dashboard.schema.json), now `specVersion` 2. Dashboards saved with version 1 open as they were: they are upgraded as they are read, and stored versions are never rewritten. Each built-in visual declares its roles and options in `frontend/src/visuals/<id>/manifest.json`.
+
+### On a phone
+
+Dashboards and share links fit a phone by themselves: one column, with every tile at full width.
+
+- **Filters and slicers** are buttons in a row at the top, which stays in sight. Each says what is selected, and opens its choices in a sheet with large controls. What you tapped in a chart is in the row as well, with a cross to remove it.
+- **Tap a chart** to read its values, or slide along it. Tap the same value again to filter the other visuals by it.
+- **Tap a tile's title,** or spread two fingers on the tile, to see it on the whole screen, where a chart can also be switched to its table or to another time grain.
+- **Phone layout**, in the toolbar of the editor, sets what a phone shows of a page: drag a tile by its bar to move it and by its lower edge to make it higher, and hide what a phone does not need. **Back to automatic** forgets all of that. Dashboards are edited on a computer or a tablet, not on a phone.
+- **On the home screen:** where Opsis has an `https://` address, **Add to Home screen** in the phone's browser gives it an icon and a window of its own. It needs the network: nothing is kept for when there is none.
+
+An install on a laptop can be opened on that laptop only, so a phone needs Opsis on a [server](#server), with sign-in.
 
 ### Imported visuals
 
@@ -379,11 +391,11 @@ The only tools needed on the host are Docker and Node.js (for the frontend tests
 | `npm run test:scripts` | The guard that keeps tests off your stack (see below) |
 | `npm run test:sdk` | The [visual SDK](sdk/visuals/README.md): its command, the template, the examples and their types |
 | `npx opsis-viz validate <folder or package>` | Check a visual before importing it, as Opsis will. `npx opsis-viz pack <folder>` makes the package |
-| `npm run smoke` | Playwright browser tests at http://localhost:18080, then behind nginx at http://localhost:18088/opsis/, then in server mode at http://localhost:18089/opsis/ with sign-in, a fake Google, share links and access tokens. Add `-- --no-build` to skip the image rebuild, `-- --root`, `-- --subpath` or `-- --server` for one stage, or `-- --dry-run` to check the test stacks' settings and start nothing |
+| `npm run smoke` | Playwright browser tests at http://localhost:18080, then behind nginx at http://localhost:18088/opsis/, then in server mode at http://localhost:18089/opsis/ with sign-in, a fake Google, share links and access tokens. In each place on a computer's screen, on a phone's (in Chromium and WebKit) and on a tablet's, the last two with fingers only. Pictures of the phone and the tablet are left in `e2e/screenshots/`. Add `-- --no-build` to skip the image rebuild, `-- --root`, `-- --subpath` or `-- --server` for one stage, or `-- --dry-run` to check the test stacks' settings and start nothing |
 | `npm run lock:backend` | Regenerate `backend/uv.lock` after editing `pyproject.toml` |
 | `node scripts/benchmark.mjs --rows 10000000` | Start a test stack of its own (http://localhost:18083), load a synthetic dataset, time ingestion, queries and a typical dashboard, then remove the stack. `--rule` times them again with a row-level security rule on the donors that reaches the gifts through their relationship; `--keep` leaves it running; `--remove` removes it later |
 
-Run `npm install` inside `frontend/` once before the frontend commands. The smoke tests install their own dependencies the first time (in `e2e/`), and the browsers that are missing: Chromium for every test, and Firefox and WebKit (the engine of Safari) for the sandbox of imported visuals.
+Run `npm install` inside `frontend/` once before the frontend commands. The smoke tests install their own dependencies the first time (in `e2e/`), and the browsers that are missing: Chromium for every test, WebKit (the engine of Safari) for the tests on a phone and the sandbox of imported visuals, and Firefox for that sandbox.
 
 **The tests never touch your own stack** (Compose project `opsis` on port 8080) **and never read your `.env`.** Each command above that needs containers starts a test stack of its own (`scripts/test-stack.mjs`): its own Compose project (`opsis-test`, `opsis-test-server`, `opsis-test-backend`, `opsis-test-bench`), an env file written for it from `.env.local.example` or `.env.server.example` with fresh random secrets, its own ports (the usual ones plus 10000) and its own image tag. It starts from nothing and is removed afterwards, data and all. A test stack that would use the project `opsis`, port 8080 or your `.env`, or that Compose would set up so it could reach your stack, is refused before anything starts, with the reason. Two settings change the defaults, for example in a second checkout whose tests must keep off this one's:
 

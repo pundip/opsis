@@ -504,6 +504,17 @@ def test_an_agent_adds_slicers_interactions_and_pages(
     assert all("notRelated" not in item for item in got["items"])
     assert got["spec"]["interactions"]["matrix"] == {"s_region": {"given": "none"}}
 
+    # The phone layout, also as the guide says it.
+    first = '{"op": "add", "path": "/items/2/phone", "value": {"order": 0}}'
+    assert first in guide
+    ops = [json.loads(first), {"op": "add", "path": "/items/3/phone", "value": {"hidden": True}}]
+    assert mcp.call("patch_dashboard", id=made["id"], base_version=2, ops=ops)["version"] == 3
+    items = mcp.call("get_dashboard", id=made["id"])["spec"]["items"]
+    assert [item.get("phone") for item in items] == [None, None, {"order": 0}, {"hidden": True}]
+    ops = [{"op": "add", "path": "/items/0/phone", "value": {"height": 5}}]
+    wrong = mcp.fail("patch_dashboard", id=made["id"], base_version=3, ops=ops)
+    assert "/items/0/phone" in wrong and "height" in wrong
+
     # A slicer that filters nothing can be saved, and the agent is told.
     alone = spec_with([at(0, people), at(3, fund)])
     checked = mcp.call("validate_spec", spec=alone)

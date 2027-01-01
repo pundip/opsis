@@ -2,7 +2,7 @@
 // takes its colours from the theme, fits any size, shows values as the model formats them,
 // selects on a click or a key, and shows what is selected elsewhere.
 
-const ROW = 26; // the height of a line, in pixels
+const ROW = matchMedia("(pointer: coarse)").matches ? 40 : 26; // the height of a line, in pixels
 const NO_VALUE = "(blank)";
 
 /** A number as its field says: money, a percentage, or plain. */

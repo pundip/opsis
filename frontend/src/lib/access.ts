@@ -18,8 +18,11 @@ export function useSignOut(everywhere = false) {
   return useMutation({
     mutationFn: () => apiPost(everywhere ? "/api/auth/logout-everywhere" : "/api/auth/logout"),
     onSuccess: () => {
-      client.clear();
-      void client.invalidateQueries({ queryKey: ["me"] });
+      // Nothing that this person saw is kept for the next one. `me` stays, and says that
+      // nobody is signed in: removed like the rest, the page would not hear of it.
+      client.getMutationCache().clear();
+      client.removeQueries({ predicate: ({ queryKey: [name] }) => name !== "me" && name !== "config" });
+      client.setQueryData(["me"], null);
     },
   });
 }

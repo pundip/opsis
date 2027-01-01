@@ -267,7 +267,9 @@
 
   const libraries = {};
   let tip; // the tooltip to show, at most once for each frame drawn
+  let last = null; // what the visual said last of its tooltip
   let asked = 0; // the height asked for last
+  const linesOf = (shown) => Array.from(shown?.items ?? [], (item) => ({ label: textOf(item.label ?? ""), value: textOf(item.value ?? "") }));
   const host = Object.freeze({
     select(selection) {
       send("select", selection ? { field: selection.field, values: Array.from(selection.values ?? []) } : null);
@@ -277,12 +279,12 @@
     },
     tooltip(next) {
       const waiting = tip !== undefined;
-      tip = next ?? null;
+      last = tip = next ?? null;
       if (waiting) return;
       requestAnimationFrame(() => {
         const shown = tip;
         tip = undefined;
-        send("tooltip", shown && { x: shown.x, y: shown.y, items: Array.from(shown.items ?? [], (item) => ({ label: textOf(item.label ?? ""), value: textOf(item.value ?? "") })) });
+        send("tooltip", shown && { x: shown.x, y: shown.y, items: linesOf(shown) });
       });
     },
     requestResize(height) {
@@ -302,6 +304,70 @@
       return libraries[name];
     },
   });
+
+  // ---- fingers -------------------------------------------------------------------------
+  //
+  // Visuals are written for a mouse: they show a tooltip for the mark that it is over, and hide
+  // it when it leaves. A finger is over nothing until it touches, and leaves when it lifts. So
+  // here a tap brings the pointer to its place, where it stays until the next one. A tap that
+  // brings up a tooltip does no more than that, as in the charts of Opsis itself
+  // (frontend/src/lib/fingers.ts): to the visual it is a press that came to nothing, like one
+  // that turns into scrolling. The next tap on the same mark is a click.
+  let down = false; // a finger is on the visual
+  let lifted = false; // it was, and nothing has pointed at anything since
+  let looked = false; // and that brought up a tooltip
+  let resting = null; // the element that was tapped last
+  let before = ""; // what the tooltip said as the finger came down
+  const words = () => {
+    const lines = linesOf(last);
+    return lines.length > 0 ? JSON.stringify(lines) : "";
+  };
+  const isNews = () => words() !== "" && words() !== before;
+  const isFinger = (event) => event.isTrusted && event.pointerType === "touch" && event.isPrimary;
+  const tell = (element, type, { clientX, clientY, pointerId }, more) =>
+    element.dispatchEvent(new PointerEvent(type, { bubbles: true, composed: true, clientX, clientY, pointerId, pointerType: "touch", isPrimary: true, ...more }));
+  const stop = (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  // In the browser's order. It starts with this one, for a mouse as well.
+  addEventListener("pointerover", (event) => {
+    if (!event.isTrusted || down) return;
+    lifted = false;
+    if (resting && resting !== event.target) {
+      const left = resting;
+      tell(left, "pointerout", event, { relatedTarget: event.target });
+      for (let each = left; each && !each.contains(event.target); each = each.parentElement) tell(each, "pointerleave", event, { bubbles: false });
+    }
+    resting = null;
+    down = isFinger(event);
+    before = words();
+  }, true);
+  addEventListener("pointerdown", (event) => {
+    if (!isFinger(event)) lifted = false; // a mouse where the finger was
+  }, true);
+  addEventListener("pointercancel", (event) => {
+    if (isFinger(event)) down = false; // it scrolls
+  }, true);
+  addEventListener("pointerup", (event) => {
+    if (!isFinger(event) || !down) return;
+    [down, lifted, resting] = [false, true, event.target];
+    tell(resting, "pointermove", event);
+    looked = isNews();
+    if (!looked) return;
+    stop(event);
+    tell(event.target, "pointercancel", event);
+  }, true);
+  for (const type of ["pointerout", "pointerleave"]) {
+    addEventListener(type, (event) => {
+      if (lifted && isFinger(event)) stop(event);
+    }, true);
+  }
+  // Also for a visual that hears only of a mouse: the browser moves one there after a tap. A
+  // click with a key has no count.
+  addEventListener("click", (event) => {
+    if (event.isTrusted && event.detail > 0 && lifted && (looked || isNews())) stop(event);
+  }, true);
 
   // ---- the visual ----------------------------------------------------------------------
 

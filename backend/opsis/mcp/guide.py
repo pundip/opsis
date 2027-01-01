@@ -119,6 +119,13 @@ first pages, add `/pages` and the `page` of every item in one patch_dashboard ca
 slicer on two pages, put one on each with the same field and the same `syncGroup`: they share one \
 selection.
 
+## Phones
+`position` is for wide screens. A phone shows a page as one column by itself: a row of buttons for \
+the filters and slicers, then the other items at full width, by `y` and then `x`. To change that, \
+give an item a `phone` object: `order` (items that have one come first, the lowest at the top), \
+`h` (its height in grid rows) or `hidden` (true leaves it out on phones). To put the item with \
+index 2 first: `{"op": "add", "path": "/items/2/phone", "value": {"order": 0}}`.
+
 """
 
 GUIDE = (

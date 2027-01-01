@@ -4,38 +4,40 @@ import { AriaComponent, GridComponent, LegendComponent, TooltipComponent } from 
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useRef } from "react";
+import { type Choice, followFingers } from "../lib/fingers";
 
 echarts.use([
   BarChart, LineChart, PieChart, ScatterChart,
   GridComponent, TooltipComponent, LegendComponent, AriaComponent, CanvasRenderer,
 ]);
 
-export interface ChartClick {
-  dataIndex: number;
-  seriesName?: string;
-  name?: string;
-}
-
 interface Props {
   option: echarts.EChartsCoreOption;
   label: string;
-  onClick?: (event: ChartClick) => void;
+  /** What a click on a mark selects, by its index in the chart. */
+  choiceAt?: (index: number) => Choice | undefined;
 }
 
-export function EChart({ option, label, onClick }: Props) {
+export function EChart({ option, label, choiceAt }: Props) {
   const element = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
-  const handler = useRef(onClick);
-  handler.current = onClick;
+  const fingers = useRef<ReturnType<typeof followFingers> | null>(null);
+  const choices = useRef(choiceAt);
+  choices.current = choiceAt;
 
   useEffect(() => {
     const instance = echarts.init(element.current!);
+    const touch = followFingers(element.current!, instance, (index) => choices.current?.(index));
     chart.current = instance;
-    instance.on("click", (event) => handler.current?.(event as ChartClick));
+    fingers.current = touch;
+    instance.on("click", (event) => {
+      if (!touch.used()) choices.current?.((event as { dataIndex: number }).dataIndex)?.choose();
+    });
     const observer = new ResizeObserver(() => instance.resize());
     observer.observe(element.current!);
     return () => {
       observer.disconnect();
+      touch.stop();
       instance.dispose();
       chart.current = null;
     };
@@ -43,14 +45,16 @@ export function EChart({ option, label, onClick }: Props) {
 
   useEffect(() => {
     chart.current?.setOption(option, true);
+    fingers.current?.redrawn();
   }, [option]);
+  useEffect(() => fingers.current?.refresh());
 
   return (
     <div
       ref={element}
       role="img"
       aria-label={label}
-      className={`h-full w-full ${onClick ? "cursor-pointer" : ""}`}
+      className={`h-full w-full touch-pan-y ${choiceAt ? "cursor-pointer" : ""}`}
     />
   );
 }

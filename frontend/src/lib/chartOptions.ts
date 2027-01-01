@@ -70,6 +70,7 @@ function chrome(theme: ChartTheme) {
       borderWidth: 1,
       textStyle: { color: theme.ink, fontSize: 12 },
       confine: true,
+      className: "opsis-tip",
     },
     legend: {
       type: "scroll" as const,

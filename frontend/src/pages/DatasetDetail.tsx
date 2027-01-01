@@ -208,7 +208,7 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
 
       <ColumnTypes dataset={data} />
 
-      <div className="grid gap-5 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
         <div className="lg:col-span-3">
           <h2 className="mb-2 text-base font-semibold">Refresh history</h2>
           <Card>

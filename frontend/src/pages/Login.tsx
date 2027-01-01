@@ -20,8 +20,9 @@ const GOOGLE_ERRORS: Record<string, string> = {
 
 export function AuthFrame({ config, title, children }: { config: AppConfig; title: string; children: React.ReactNode }) {
   return (
-    <main className="grid min-h-screen place-items-center bg-zinc-50 p-6 dark:bg-zinc-950">
-      <div className="w-full max-w-sm rounded-lg border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+    // On a phone at the top, where the keyboard does not move it.
+    <main className="grid min-h-dvh place-items-center bg-zinc-50 p-6 phone:items-start phone:p-3 phone:pt-6 dark:bg-zinc-950">
+      <div className="w-full max-w-sm rounded-lg border border-zinc-200 bg-white p-6 shadow-sm phone:p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="mb-5 flex items-center gap-2">
           <span className="grid size-8 place-items-center rounded-md bg-brand text-sm font-bold text-white dark:text-zinc-950">
             {config.appName.slice(0, 1)}
@@ -43,7 +44,7 @@ function ForgotPassword({ initialEmail }: { initialEmail: string }) {
   if (!open) {
     return (
       <p className="mt-4 text-xs">
-        <button type="button" className="text-brand underline" onClick={() => setOpen(true)}>
+        <button type="button" className="text-brand underline touch:min-h-11 touch:text-sm" onClick={() => setOpen(true)}>
           Forgotten your password?
         </button>
       </p>
@@ -95,7 +96,7 @@ export function Login({ config }: { config: AppConfig }) {
         <>
           <a
             href={url(`/api/auth/google/start?next=${encodeURIComponent(next)}`)}
-            className="flex w-full items-center justify-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
+            className="flex w-full items-center justify-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium hover:bg-zinc-50 touch:min-h-11 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
           >
             Sign in with Google
           </a>

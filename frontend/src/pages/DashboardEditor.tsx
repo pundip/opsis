@@ -1,6 +1,6 @@
 // The dashboard editor: pages of visuals and slicers to arrange, side panels to set
-// them up, Edit interactions, undo and redo, version history, a JSON tab onto the same
-// spec, and the assistant.
+// them up, Edit interactions, Phone layout, undo and redo, version history, a JSON tab
+// onto the same spec, and the assistant.
 import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -36,6 +36,7 @@ import {
 import { useHistory } from "../lib/history";
 import { SLICER, isSlicer } from "../lib/interactions";
 import { addPage, currentPage, moveToPage, movePage, placeFor, removeItems, removePage, renamePage, updateItem, usedIds } from "../lib/pages";
+import { usePhone } from "../lib/screen";
 import { useModels } from "../lib/semantic";
 import { kindFor } from "../lib/slicerSetup";
 import { useChartTheme } from "../lib/theme";
@@ -154,7 +155,9 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
   const [tab, setTab] = useState<Tab>("dashboard");
   const [message, setMessage] = useState("");
   const [state, setState] = useState<ViewState>(EMPTY_STATE);
-  const [interacting, setInteracting] = useState(false);
+  const [mode, setMode] = useState<"interactions" | "phone" | null>(null);
+  const interacting = mode === "interactions";
+  const arranging = mode === "phone";
   const justAdded = useRef<string | null>(null);
   const save = useSaveDashboard(id);
   const publish = usePublishDashboard(id);
@@ -276,7 +279,7 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
     history.set({ ...spec, items: [...spec.items, added] });
     justAdded.current = added.id;
     setSelected(added.id);
-    setInteracting(false);
+    if (interacting) setMode(null);
     setTab("visual");
   };
   const addVisual = (manifest: Manifest) => {
@@ -289,6 +292,11 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
     });
   };
   const addSlicer = () => add("s", kindFor("list").size, { visual: SLICER, bindings: { field: [] }, slicer: { type: "list" } });
+  const select = (id: string) => {
+    setSelected(id);
+    // In the assistant, selecting a visual says what "this" means; stay there.
+    if (tab !== "assistant") setTab("visual");
+  };
   /** Move the selected item to another page, and go there with it. */
   const toPage = (id: string) => {
     if (item) history.set((now) => moveToPage(now, item.id, id));
@@ -405,19 +413,29 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
                 ))}
               </span>
             )}
-            <Button
-              className="ml-auto"
-              variant={interacting ? "primary" : "secondary"}
-              aria-pressed={interacting}
-              disabled={!interacting && spec.items.length < 2}
-              title="Say what a selection in one slicer or visual does to each of the others"
-              onClick={() => setInteracting(!interacting)}
-            >
-              Edit interactions
-            </Button>
+            <span className="ml-auto flex flex-wrap gap-1.5">
+              <Button
+                variant={interacting ? "primary" : "secondary"}
+                aria-pressed={interacting}
+                disabled={!interacting && spec.items.length < 2}
+                title="Say what a selection in one slicer or visual does to each of the others"
+                onClick={() => setMode(interacting ? null : "interactions")}
+              >
+                Edit interactions
+              </Button>
+              <Button
+                variant={arranging ? "primary" : "secondary"}
+                aria-pressed={arranging}
+                disabled={!arranging && spec.items.length === 0}
+                title="Choose what a phone shows of this page, in what order and how high"
+                onClick={() => setMode(arranging ? null : "phone")}
+              >
+                Phone layout
+              </Button>
+            </span>
           </div>
           {interacting && (
-            <InteractionsBar spec={spec} source={item} error={effects.error} onSpec={history.set} onDone={() => setInteracting(false)} />
+            <InteractionsBar spec={spec} source={item} error={effects.error} onSpec={history.set} onDone={() => setMode(null)} />
           )}
           <DashboardView
             dashboardId={id}
@@ -428,10 +446,10 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
             theme={theme}
             calendar={config.calendar}
             empty="Add a visual or a slicer from the buttons above, then choose its fields in the panel."
+            arranging={arranging ? { selected: item?.id ?? null, onSelect: select, onSpec: history.set, onDone: () => setMode(null) } : undefined}
             editing={{
               selected: item?.id ?? null,
-              // In the assistant, selecting a visual says what "this" means; stay there.
-              onSelect: (next) => { setSelected(next); if (tab !== "assistant") setTab("visual"); },
+              onSelect: select,
               onLayout: (positions) =>
                 history.set((current) => ({
                   ...current,
@@ -524,6 +542,11 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
 export function DashboardEditor({ config }: { config: AppConfig }) {
   const { id = "" } = useParams();
   const dashboard = useDashboard(id);
+  // Once open it stays, out of sight: a window made narrow for a moment must not lose the
+  // changes that are not saved yet.
+  const phone = usePhone();
+  const [opened, setOpened] = useState(!phone);
+  if (!phone && !opened) setOpened(true);
   if (dashboard.isPending) return <p className="text-sm text-zinc-500">Loading...</p>;
   if (dashboard.isError) {
     return (
@@ -535,5 +558,24 @@ export function DashboardEditor({ config }: { config: AppConfig }) {
   }
   if (!dashboard.data.canEdit) return <ErrorNote error={new Error("You do not have permission to edit dashboards.")} />;
   // The editor keeps its own working copy, so it is keyed by id, not by version.
-  return <Editor key={id} dashboard={dashboard.data} config={config} />;
+  return (
+    <>
+      {phone && (
+        <div className="py-6 text-center">
+          <h1 className="text-xl font-semibold">Editing needs a wider screen</h1>
+          <p className="mt-2 mb-4 text-sm text-zinc-600 dark:text-zinc-400">
+            Open this page on a computer or a tablet to change {dashboard.data.spec.title}.{opened && " What you have not saved is still here."}
+          </p>
+          <Link to={`/dashboards/${id}`} className="inline-flex min-h-11 items-center rounded-md bg-brand px-4 text-sm font-medium text-white dark:text-zinc-950">
+            View the dashboard
+          </Link>
+        </div>
+      )}
+      {opened && (
+        <div hidden={phone}>
+          <Editor key={id} dashboard={dashboard.data} config={config} />
+        </div>
+      )}
+    </>
+  );
 }

@@ -17,6 +17,15 @@ export interface Position {
   h: number;
 }
 
+/** How a phone shows an item, where that is not left to Opsis (lib/phone.ts). */
+export interface PhoneOptions {
+  hidden?: boolean;
+  /** Its place on the page, the lowest first, before every item that has none. */
+  order?: number;
+  /** Its height, in grid rows. */
+  h?: number;
+}
+
 /** A tab at the bottom. Every item of a dashboard with pages is on one of them. */
 export interface Page {
   id: string;
@@ -51,6 +60,7 @@ export interface Item {
   title?: string;
   page?: string;
   position: Position;
+  phone?: PhoneOptions;
   dataset?: string;
   bindings?: Record<string, Binding[]>;
   filters?: SemanticQuery["filters"];
@@ -266,6 +276,7 @@ export function defaultConfig(manifest: Manifest): Record<string, unknown> {
 function dataPart(item: Item): Partial<Item> {
   const rest: Partial<Item> = { ...item };
   delete rest.position;
+  delete rest.phone;
   delete rest.title;
   return rest;
 }
@@ -431,7 +442,7 @@ export function useEffects(spec: Spec, enabled: boolean) {
   });
 }
 
-export function useItemData(dashboardId: string, item: Item, spec: Spec, source: DataSource, state: ViewState) {
+export function useItemData(dashboardId: string, item: Item, spec: Spec, source: DataSource, state: ViewState, { enabled = true } = {}) {
   const relevant = relevantState(spec, item, state);
   const key = source.kind === "inline" ? dataFingerprint(spec, item) : source.kind;
   const viewAs = viewAsBody(source);
@@ -447,6 +458,7 @@ export function useItemData(dashboardId: string, item: Item, spec: Spec, source:
             state: relevant,
             viewAs,
           }),
+    enabled,
     placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000,

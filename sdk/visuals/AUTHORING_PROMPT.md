@@ -186,7 +186,9 @@ be async. It has 5 seconds, and should take far less than a tenth of one.
    rows are filtered instead, which is often the better choice.
 4. **Any size.** A tile can be 200 by 120 pixels or 1,200 by 800. Leave things out when there is
    no room: a legend first, then the labels of an axis. Cut long text off with an ellipsis.
-   Nothing may overlap or be cut in half.
+   Nothing may overlap or be cut in half. Phones are used too, where a tap is a `pointermove`
+   that shows your tooltip, and a second tap on the same mark is the click: you need nothing
+   for that. When `matchMedia("(pointer: coarse)").matches`, what can be tapped is 40 pixels high.
 5. **Light and dark.** Every colour comes from `context.theme` or from an option.
 6. **Data is text.** Use `textContent`, never `innerHTML` with a value from the data.
 7. **Everyone can read it.** Colour is never the only sign. What can be clicked can be reached
@@ -253,7 +255,7 @@ A complete package, and a good place to start from.
 // takes its colours from the theme, fits any size, shows values as the model formats them,
 // selects on a click or a key, and shows what is selected elsewhere.
 
-const ROW = 26; // the height of a line, in pixels
+const ROW = matchMedia("(pointer: coarse)").matches ? 40 : 26; // the height of a line, in pixels
 const NO_VALUE = "(blank)";
 
 /** A number as its field says: money, a percentage, or plain. */

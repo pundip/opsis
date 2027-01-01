@@ -258,6 +258,13 @@ export function asDefault(slicer: Item, selected: unknown): unknown {
 
 // ---- in words ----------------------------------------------------------------------------
 
+/** A range of days, either end of which may be open. Null when both are. */
+export function daysLabel(from: string | undefined, to: string | undefined, calendar: Calendar): string | null {
+  const day = (value: string) => periodLabel(value, "day", calendar);
+  if (from && to) return from === to ? day(from) : `${day(from)} to ${day(to)}`;
+  return from ? `From ${day(from)}` : to ? `Up to ${day(to)}` : null;
+}
+
 /** What is selected in a slicer, in a few words. Null when nothing is. */
 export function selectionLabel(slicer: Item, selected: unknown, calendar: Calendar): string | null {
   const type = slicer.slicer?.type;
@@ -268,28 +275,31 @@ export function selectionLabel(slicer: Item, selected: unknown, calendar: Calend
   }
   if (type === "date") {
     const { from, to, relative } = readDates(slicer, selected);
-    const day = (value: string) => periodLabel(value, "day", calendar);
-    if (relative) return relativeLabel(relative);
-    if (from && to) return from === to ? day(from) : `${day(from)} to ${day(to)}`;
-    return from ? `From ${day(from)}` : to ? `Up to ${day(to)}` : null;
+    return relative ? relativeLabel(relative) : daysLabel(from, to, calendar);
   }
   const ticked = readTicked(slicer, selected);
   return ticked.paths.length === 0 && !ticked.except ? null : tickedLabel(ticked, levelsOf(slicer), calendar);
 }
 
-/** What to call a slicer with no title before the server has said its field's label. */
-export const slicerName = (slicer: Item, label?: string | null): string =>
-  slicer.title || label || capital(levelsOf(slicer)[0]?.field.split(".")[1]?.replace(/_/g, " ") ?? "Slicer");
+/** A field's label where the server has not said it: as it makes one itself. */
+export const fieldName = (field: string): string => capital(field.split(".")[1]?.replace(/_/g, " ") ?? field);
 
-/** The slicers of other pages that filter something on this one, one for each selection.
- * Their selections are shown above the page: nothing on it is filtered unseen. */
-export function slicersElsewhere(spec: Spec, page: string | undefined): Item[] {
-  const here = spec.items.filter((item) => item.page === page);
+/** What to call a slicer with no title before the server has said its field's label. */
+export const slicerName = (slicer: Item, label?: string | null): string => {
+  const [level] = levelsOf(slicer);
+  return slicer.title || label || (level ? fieldName(level.field) : "Slicer");
+};
+
+/** The slicers that filter something on a page and are not on it, one for each selection:
+ * those of other pages, and on a phone those it leaves out. Their selections are shown
+ * above the page: nothing on it is filtered unseen. */
+export function slicersElsewhere(spec: Spec, page: string | undefined, phone = false): Item[] {
+  const here = spec.items.filter((item) => item.page === page && !(phone && item.phone?.hidden));
   const shown = new Set(here.filter(isSlicer).map(selectionKey));
   const found = new Map<string, Item>();
   for (const slicer of spec.items.filter(isSlicer)) {
     const key = selectionKey(slicer);
-    if (slicer.page === page || shown.has(key) || found.has(key)) continue;
+    if (shown.has(key) || found.has(key)) continue;
     const reaches = (item: Item) => item.visual !== "text" && withinReach(slicer, item) && reactionOf(spec, slicer.id, item.id) !== "none";
     if (here.some(reaches)) found.set(key, slicer);
   }

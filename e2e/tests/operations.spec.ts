@@ -51,14 +51,14 @@ test("a dataset refreshed on a schedule; the Schedules and Settings pages", asyn
     });
 
     if (serverMode) {
-      // Only on the disposable stack: your own stack gets no demo data from the tests.
+      // The tests on a phone load it in the other places (phone.spec.ts).
       await test.step("the demo data loads, with a dashboard that has data", async () => {
         await page.goto("settings");
         await page.getByRole("button", { name: "Load demo data" }).click();
         await page.getByRole("link", { name: "Open the demo dashboard" }).click({ timeout: 90_000 });
         await expect(page.getByRole("heading", { name: "Giving overview (demo)" })).toBeVisible();
-        await expect(page.locator("[data-item]")).toHaveCount(8);
-        await expect(page.locator("[data-item]").first()).toContainText("$");
+        await expect(page.locator("[data-item]")).toHaveCount(11); // three of them slicers
+        await expect(page.locator("[data-item=total]")).toContainText("$");
         await expect(page.locator("[data-item]").last()).toContainText("Victoria");
       });
     }

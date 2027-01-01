@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-01 (v2: V5 reviewed; V6 in progress; your stack runs V5)
+Last updated: 2027-01-02 (v2: V6 built, ready for review; your stack runs V5)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -14,8 +14,68 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V3 Data prep | Done, reviewed (ADR-040 accepted); no result changed on your stack |
 | V4 Slicers | Done, reviewed (ADR-041 accepted); your stack upgraded, no result changed |
 | V5 Visual SDK | Done, reviewed (ADR-042 accepted); your stack upgraded, no result changed |
-| V6 Mobile | In progress |
+| V6 Mobile | Built, awaiting review (ADR-043 proposed) |
 | V7 Export | Not started |
+
+## v2, V6: Opsis on a phone (ready for review)
+
+V6 makes every dashboard usable on a phone, with fingers, and adds a phone layout to the editor (BUILD_BRIEF_V2 section 7, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-043, proposed for this review. It adds no database migration. Your stack still runs V5.
+
+### How to run it
+
+Your stack is not upgraded until you say so. To try V6 first, a demo on made-up data runs at http://localhost:24080 (Compose project `opsis-v6-demo`, reachable from this computer only):
+
+- **"Giving overview (demo)"** is the demo dashboard, now with three slicers.
+- **"Every visual (V6)"** has each kind of visual and slicer on two pages.
+- **As a phone:** in Chrome or Edge press F12, then Ctrl+Shift+M, and choose a phone in the list at the top; then reload the page. The mouse is now a finger. Or make the window narrower than half a screen: that gives the phone's layout, with a mouse.
+- **Phone layout:** open a dashboard in the editor, and choose it in the toolbar.
+
+To remove the demo after the review: `docker compose -p opsis-v6-demo down -v`.
+
+A real phone cannot open either of them: a laptop install answers on this computer only, and has no sign-in. That comes with the server install (Proxmox).
+
+**Pictures to look at,** of the demo dashboard on both phones and the tablet, are in `e2e/screenshots/` after `npm run smoke` (not in git). This review's are in the message that came with it.
+
+### What V6 built
+
+- **Dashboards on a phone:** one column at full width, in reading order. Filters and slicers are a row of buttons at the top that stays in sight. Each says what is selected and opens its choices in a sheet from below, with large controls; the range slider follows the finger. What was tapped in a chart, or is selected where the phone does not show it, comes first in the row, with a cross to remove it.
+- **Charts:** a tap shows the tooltip, sliding moves it, and a second tap on the same value filters the other visuals by it. A tap on a tile's title, or two fingers, opens it over the whole screen, with its table, its periods and its selection. Imported visuals do the same without being changed.
+- **Phone layout** in the editor: which tiles a phone shows of a page, in what order and how high, by dragging or with buttons, on a phone-shaped preview with the real numbers. Hidden ones are listed beside it, and **Back to automatic** forgets all of it. It is stored as `phone` on an item.
+- **What is on the screen loads first,** then the rest, for each page and selection, on computers too.
+- **The rest of the app:** a compact header with the menu in a drawer below 1,024 px, a list of dashboards made for thumbs, and sign-in, invitation and share-link pages, and every other page, no wider than the phone. On a phone, View as, emails and sharing are behind one button, **More**. Dashboards are not edited there; the editor's address says so and links to the dashboard.
+- **Tablets** keep the grid and the editor, both with fingers: larger controls, sliders, taps on charts, arranging a phone layout.
+- **The home screen:** Opsis can be put there as an app of its own (a manifest and icons; nothing is kept for offline).
+- **The agent** can read and set the phone layout through the tools it has, and its guide says how.
+
+### How V6 was checked
+
+- **Backend:** 712 pytest tests pass (710 after V5). New: the manifest, the compressed files, `phone` in a spec and through MCP. `ruff check`, `ruff format --check` and `mypy --strict` pass.
+- **Frontend:** typecheck, lint and 192 unit tests (176 after V5): the order and heights on a phone, moving and hiding, and the words on the buttons. The main chunk is 1,141 kB (345 kB gzipped).
+- **Smoke tests in all three places** (`npm run smoke`): at the root 34 passed (5 skipped), under `/opsis` 34 passed (5 skipped), in server mode 38 passed (1 skipped), 10 to 12 more in each than after V5. Each place now also runs on a phone in two browsers and on a tablet, with fingers only:
+  - **The brief's "done when":** the demo dashboard at 390 x 844, at the root and under `/opsis`: filters, all three slicers (the range with a finger on its handle), taps on charts, a table, full screen. Each number is compared with the same question asked of the data directly.
+  - A phone layout arranged in the editor, saved, and then shown on a phone; a slicer that is hidden there but still filters; pages; and that what is out of sight waits its turn.
+  - An imported visual; the menu; the list; every page of the app no wider than the screen.
+  - In server mode: an invitation, signing in, sharing with a person and by a link from the phone, and that link with its password on another phone.
+- **Found by these tests and fixed:**
+  - **Sign out** did sign the person out, but left the page they were on in sight until they went somewhere else. This was so on every screen, and before V6: no test had pressed that button. Now one does, on a computer and on a phone. (Your stack has no sign-in, so it was never to be seen there.)
+  - A dashboard's tiles were drawn for a width of 1,280 px and then slid into place, each time it was opened on a tablet or a computer.
+  - A chart's tooltip vanished when new numbers came just after the tap, which a slow connection would have made common.
+  - The **More** sheet could be pushed sideways once a dashboard had public links.
+- **The sandbox of imported visuals** was tested again in all three browsers, because its script now also handles fingers: nothing gets out.
+- **`results-digest --compare` on a copy of your stack's data** (your backup from before the V5 upgrade): **"No result changed"**, counting relative dates from 2027-01-02, 2026-12-15 and 2026-07-15.
+- **On a computer, V5 beside V6** on that copy, in pictures: 17 pages and 3 of the 6 dashboards are the same to the pixel. The other 3 dashboards show the same numbers, with the bars, slices and rows that have no sort in another order (V4-Q1), and one of them has the new capital letters (see below). The editors have their new button.
+- **The first visit to a dashboard** downloads 0.5 MB (1.8 MB with V5), and the next one 17 kB.
+- **The checks did not touch your stack.** The tests, the copy and the demo run in projects of their own. The backup file was only read.
+- **Not checked:** a real phone (see above), Safari on an iPhone itself (WebKit here is the test browser for Windows), and a screen reader on a phone.
+
+### To report at the review
+
+- **Slicers are not tiles on a phone.** They are in the row at the top, with the filters. ADR-033 and the design did not say where they go; as tiles they would be out of sight when the numbers they change are in sight.
+- **Two taps to filter by a chart,** not one: the first shows the values. Tables filter with the first tap.
+- **Additions you did not ask for:** the app's files are now compressed and kept by the browser, which is most of what a phone waited for; the demo dashboard has slicers (only where the demo is loaded from now on); what is on the screen loads first on computers as well.
+- **Two small changes on a computer as well:** a filter without a label of its own is now called "Gift date", with a capital letter as everywhere else, and no longer "gift date"; and the "RLS bypassed" badge stays on one line in a narrow tile.
+- **Limits:** two fingers inside an imported visual do nothing (its title opens it), and an imported visual that is drawn with ECharts selects with the first tap.
+- **For the server install:** phones offer the home-screen icon only for an `https://` address.
 
 ## v2, V5: imported visuals and the visual SDK (reviewed)
 
@@ -312,7 +372,7 @@ The in-app guide (`docs/guide`) is not edited in v2 runs (brief v2, rule 7). Wha
 - **V3:** chapter 3 (a dataset's page: the Table view, typing a column filter, the profile and quick actions; the Lineage page; chains on the Jobs page); a new chapter on data prep (transforms: steps and `prev`, One query, previews, quick actions, Ask the agent, Save and build, versions and restore, a failed build; SQL Lab: who may use it, `FEATURE_SQL_LAB`, history, Ask the agent, Save as transform); chapter 4 (the assistant's proposed model changes with Apply and Discard; the v1 history link; a transform's table in the Model view: "Rules from what it reads", replacements, "Check who would see what", "Confirm it"); chapter 7 (rules carried through transforms and when they are not, replacements and who may write them, restrictions carried to a transform and the admin waiver, sharing a dashboard that reads a transform; previews and SQL Lab read your own rows while builds read every row); chapter 8 (the MCP tools for transforms, SQL and lineage; the in-app assistant reads transforms and proposes model changes; Ask the agent); chapter 9 (`FEATURE_SQL_LAB`, `SQL_LAB_MAX_ROWS`, `TRANSFORM_TIMEOUT_SECONDS`, `TRANSFORM_MEMORY_LIMIT_MB`; migration 0015). New screenshots of the Table view, the transform editor, SQL Lab and Lineage.
 - **V4:** chapter 4 (the assistant may propose only measures, relationships and the properties of tables and fields); chapter 6 (slicers: the six types and their options, "It filters", "Also show it on", "Start with what is selected now", Select all, what narrows the values a slicer offers; Edit interactions: Filter, Highlight, None and "Not related"; pages: the tabs at the bottom, a page's menu, a visual's Page; "Applies to" on a filter; the warnings after a save; "Reset filters"; links that keep the page and what slicers select; the JSON tab with `specVersion` 2; a KPI's comparison with more than one date filter; emailed dashboards page by page, without slicers); chapter 7 (the wider-access warning for a replacement rule wherever it is saved from, and its entry in the audit log); chapter 8 (MCP: slicers in `list_visuals`, each item's page and `notRelated` in `get_dashboard`, warnings with every save; the assistant knows the page on your screen). New screenshots of the editor (its toolbar has Edit interactions, and page tabs at the bottom), a slicer's settings and Edit interactions.
 - **V5:** a new chapter on imported visuals (the **Visuals** page: the prompt with your description in it, importing a package, its files or an AI's answer as text, what the check says and **Copy for the AI**, the installed versions, switching off, removing; the playground: sample data or a dataset, sizes, light and dark, options, selected values, what the visual says; what an imported visual can and cannot do); chapter 6 (imported visuals in the toolbar; in the editor the first click selects the tile and only then reaches the visual; **Use version ...**; what a tile says when its visual is switched off, removed or stopped, and **Reload**); chapter 7 (the permission `visuals:manage`, which admins have; the entries in the audit log; imported visuals on share links and, as tables, in emails); chapter 8 (`list_visuals` has the installed visuals, and the assistant can use them); chapter 9 (migration 0016; backups have the installed visuals in them; a proxy must pass on the headers of `/visual-frames/` and must not add a `Content-Security-Policy`; what browsers differ in: Chrome and Edge from version 137 give each visual a process of its own, from 152 they let it connect to nothing, and in Firefox and Safari an endless loop freezes the page once). New screenshots of the Visuals page, the playground and a dashboard with the candlestick chart.
-- **V6:** chapter 6 (phone layout), chapter 1 (using Opsis on a phone).
+- **V6:** chapter 1 (using Opsis on a phone and a tablet: the menu button, the list of dashboards, **More**, the home-screen icon and its `https://` address; the demo dashboard's picture and text, which now has three slicers); chapter 6 (**Phone layout**: moving, heights, hiding, **Back to automatic**; what a phone does without it; filters and slicers as buttons at the top with sheets; tapping charts and tapping again, full screen; that dashboards are not edited on a phone); chapter 7 (sharing from a phone, and what a share link looks like on one); the chapter on imported visuals asked for under V5 (what a tap does in one, and that its title opens it full screen); chapter 9 (the app's files are compressed and kept by browsers, so a proxy need not do that).
 - **V7:** chapters 6 and 7 (export, its permission and audit), chapter 9 (the renderer service).
 
 ## v1 milestone status
@@ -541,6 +601,14 @@ Run: `copy .env.local.example .env`, `docker compose up -d`, open http://localho
 - `sdk/visuals/`: the kit, with the candlestick chart and its share prices in `examples/`.
 - `e2e/tests/visuals.spec.ts`, `visual-sandbox.spec.ts` and `sandbox-attacks.ts`. Run them after any change to `frame.js`.
 
+**On a phone (V6)**
+- `spec/dashboard.schema.json`: `phone` on an item (`hidden`, `order`, `h`).
+- Frontend libraries: `lib/phone.ts` (order and heights, and changing them), `screen.ts` (phone, compact, touch; the same queries in `index.css`), `fingers.ts` (taps, slides and two fingers on a chart), `loadOrder.ts` (what loads first), `filters.ts` (what the filters' buttons say).
+- Frontend components: `components/Sheet.tsx` (sheets and full screen), `components/dashboard/PhonePage.tsx`, `PhoneFilters.tsx` and `PhoneLayout.tsx` (the editor's mode); the compact header in `app/Layout.tsx`.
+- `opsis/frontend.py`: the app's page, its compressed files (written by `vite.config.ts` at build time) and the manifest. `frontend/public/icons/`.
+- The section "fingers" in `opsis/visuals/frame.js`, for imported visuals.
+- `e2e/tests/phone.spec.ts` (two browsers), `tablet.spec.ts`, `phone-layout.spec.ts` and `touch.ts`; pictures in `e2e/screenshots/`.
+
 **Platform (M1 and catch-up)**
 - `compose.yml` profiles: `server` (worker), `caddy`, `tunnel`, `ollama`, `proxytest`, `sample`. A one-shot `config-check` service gates `api` and `worker`.
 - `opsis/settings.py`: all flags, fail-fast rules (ADR-014), `base_path` derived from `PUBLIC_BASE_URL`, `TRUSTED_PROXIES`.
@@ -690,6 +758,7 @@ Not verified:
 - **v2, agreed at the V2 step 1 review (ADR-038):** the upgrade check runs as every active person and every live share link, not only the people who have attributes (`V2_DESIGN.md` section 1.4), since a rule can also use the role or the email; a loop of relationships is refused when a rule is on it or reachable from it (V2-Q1).
 - **v2, proposed in V2 (ADR-039):** a table's page shows the workspace versions in which that table changed; the v1 per-dataset history stays in the database, unchanged, but is no longer shown (the drafts README said it would stay readable; V2-Q2). The in-app assistant gets `get_workspace_model` and `suggest_relationships` but not `patch_workspace_model`, and keeps v1's `patch_semantic_model` for one table. The per-table pages stay, at `/models`, beside the Model view. The YAML tab highlights YAML but leaves checking to the server's Check (no YAML language worker).
 - **v2, approved at the V5 review (ADR-042):** imported visuals are kept in the metadata database, not in `/data/visual-packages`, so that every backup has them; the contract has two additions to "nothing else" (`host.lib` for ECharts or D3, as decided in V0, and `context.canSelect`); an AI's whole answer can be pasted as text, beside importing files; a visual cannot have links.
+- **v2, proposed in V6 (ADR-043):** on a phone, slicers are buttons at the top of the page and not tiles; what is off the screen loads after what is on it, and not only when it comes near; a phone on its side counts as a phone too. Added: compressed files that the browser keeps, and slicers in the demo dashboard.
 
 ## Open issues and notes
 
@@ -700,11 +769,13 @@ Not verified:
 - The MCP SDK is on 2.3, a new major version, used through its low-level API.
 - The live event hub lives in the single api process; several processes would need Postgres LISTEN/NOTIFY (R5).
 - A right-hand axis showing counts can have decimal tick labels.
-- Bundle size: main chunk 1,101 kB (332 kB gzipped): 962 kB after V2, 1,039 kB after V3, 1,088 kB after V4. ECharts (562 kB), Monaco (3.4 MB), the Model view's canvas (React Flow and dagre, 304 kB) and the Visuals pages are lazy.
+- Bundle size: main chunk 1,141 kB (345 kB gzipped): 962 kB after V2, 1,039 kB after V3, 1,088 kB after V4, 1,101 kB after V5. ECharts (562 kB), Monaco (3.4 MB), the Model view's canvas (React Flow and dagre, 304 kB) and the Visuals pages are lazy.
 - The query builder has one filter row.
 - A visual with no sort ("Default order") shows its bars, slices or rows in the order DuckDB returns them, which can differ from one run to the next (in V3 too): see V4-Q1.
 - An imported visual in an endless loop freezes the whole page once in Firefox and Safari. Opsis then leaves it undrawn in that browser until someone presses Reload.
 - In a Chrome or Edge from before version 152, an imported visual that sends its own frame to another server is stopped, but the browser connects to that server first, without asking it for anything.
+- On a phone, two fingers that move apart inside an imported visual are not heard: its title opens it over the whole screen. One that is drawn with ECharts selects with the first tap.
+- No real phone has opened Opsis yet: that needs the server install. The tests use the phone modes of Chromium and WebKit.
 - A repeated join key is found by comparing the values as stored: two that differ only after the join casts one side's type are not seen.
 - Merge refresh does not remove rows deleted in the source (Salesforce included) until a full rebuild. One job runs at a time, so a long refresh delays a scheduled backup or email. Datasets cannot be edited after creation.
 - Google Sheets refresh in full only (a sheet has no change marker). Dates in sheets must be formatted as dates to be read as dates. With an OAuth app in Testing status, Google ends the sign-in after 7 days (reconnect, or publish the app). Picking a spreadsheet from the list needs the Google Drive API enabled in the OAuth client's project.
@@ -742,7 +813,7 @@ From v1, still open:
 
 ## Exact next step
 
-1. **V6 (mobile)** is being built, on ADR-033 and `docs/V2_DESIGN.md` section 4.4. Then your review.
+1. **Your review of V6** (ADR-043, "To report at the review" above, and the demo at http://localhost:24080). Your stack is upgraded to V6 when you say so: a backup, a rebuild and a restart, with no database migration. Then V7 (export).
 2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
 3. **Still yours from M8**, unchanged: the three steps below.
 

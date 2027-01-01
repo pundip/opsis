@@ -157,6 +157,19 @@ test("people sign in; viewers cannot edit; share links stop when revoked; Google
       await someone.getByRole("button", { name: "Save and sign in" }).click();
       await expect(someone.getByRole("navigation", { name: "Main" })).toBeVisible();
       expect((await api(someone, "GET", "api/me")).email).toBe(`vera-${stamp}@smoke.test`);
+
+      await test.step("she signs out, and in again on the same page", async () => {
+        await someone.goto("dashboards");
+        await expect(someone.getByRole("link", { name: title })).toBeVisible();
+        await someone.getByRole("button", { name: "Sign out" }).click();
+        await expect(someone.getByRole("heading", { name: "Sign in" })).toBeVisible();
+        await expect(someone.getByText(title)).toHaveCount(0);
+        expect((await someone.request.get("api/me")).status()).toBe(401);
+        await someone.getByLabel("Email").fill(`vera-${stamp}@smoke.test`);
+        await someone.getByLabel("Password", { exact: true }).fill(`${PASSWORD}-2`);
+        await someone.getByRole("button", { name: "Sign in", exact: true }).click();
+        await expect(someone.getByRole("link", { name: title })).toBeVisible();
+      });
     });
   });
 

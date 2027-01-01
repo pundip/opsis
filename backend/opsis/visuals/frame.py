@@ -36,9 +36,10 @@ from opsis.visuals.package import Package
 # The libraries a package may ask for, and the files they are in (backend/Dockerfile).
 LIBRARIES = {"echarts@6": "echarts", "d3@7": "d3"}
 
-# What the visual starts from. The colours and the font are set with each update.
+# What the visual starts from. The colours and the font are set with each update. Two taps are
+# two taps, and do not zoom the page.
 BASE_STYLE = (
-    "html{height:100%}"
+    "html{height:100%;touch-action:manipulation}"
     "body{margin:0;box-sizing:border-box;background:var(--opsis-surface);color:var(--opsis-ink);"
     "font:12px/1.4 var(--opsis-font)}"
 )

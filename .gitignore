@@ -22,6 +22,7 @@ dist/
 *.tsbuildinfo
 playwright-report/
 test-results/
+screenshots/
 
 # Editors and OS
 .vscode/

@@ -3,21 +3,24 @@
 // view can be bookmarked and shared. Admins can look at the data as someone else (View as).
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { Sheet } from "../components/Sheet";
 import { DashboardView } from "../components/dashboard/DashboardView";
 import { EmailPanel } from "../components/dashboard/EmailPanel";
 import { SharePanel } from "../components/dashboard/SharePanel";
+import { MoreIcon } from "../components/icons";
 import { Badge, Button, ErrorNote, Input, Select } from "../components/ui";
 import { useDirectory } from "../lib/access";
 import type { AppConfig, Me } from "../lib/config";
 import { type DataSource, type ViewAs, useDashboard, useDashboardVersion } from "../lib/dashboard";
+import { usePhone } from "../lib/screen";
 import { useChartTheme } from "../lib/theme";
 import { useUrlViewState } from "../lib/urlState";
 import { CatalogContext, catalogOf } from "../visuals/catalog";
 
 function ViewAsControl({ config, value, onChange }: { config: AppConfig; value: ViewAs | null; onChange: (next: ViewAs | null) => void }) {
   const directory = useDirectory(config.authMode !== "none");
-  const [choice, setChoice] = useState("");
-  const [attributes, setAttributes] = useState('{"regions": []}');
+  const [choice, setChoice] = useState(!value ? "" : "userId" in value ? `user:${value.userId}` : "custom");
+  const [attributes, setAttributes] = useState(JSON.stringify(value && "attributes" in value ? value.attributes : { regions: [] }));
   let parsed: Record<string, unknown> | null = null;
   try {
     const value_: unknown = JSON.parse(attributes);
@@ -29,7 +32,7 @@ function ViewAsControl({ config, value, onChange }: { config: AppConfig; value: 
     <div className="flex flex-wrap items-center gap-2">
       <Select
         aria-label="View as"
-        className="!w-56"
+        className="!w-56 phone:!w-full"
         value={choice}
         onChange={(event) => {
           const next = event.target.value;
@@ -76,6 +79,8 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
   const [showPublished, setShowPublished] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [emailing, setEmailing] = useState(false);
+  const phone = usePhone();
+  const [more, setMore] = useState(false);
   const [viewAs, setViewAs] = useState<ViewAs | null>(null);
   const data = dashboard.data;
   const published = useDashboardVersion(id, showPublished && data ? data.publishedVersion : null);
@@ -98,56 +103,78 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
   }
   const viewingPublished = data.source === "published" || showPublished;
   const source: DataSource = { kind: viewingPublished ? "published" : "draft", viewAs };
+  const draft = !viewingPublished && (data.publishedVersion === null || data.hasUnpublishedChanges);
+  const viewAsControl = admin && <ViewAsControl config={config} value={viewAs} onChange={setViewAs} />;
+  const version = data.canEdit && (
+    <>
+      {draft ? <Badge>Draft</Badge> : <Badge tone="good">Published version</Badge>}
+      {data.publishedVersion !== null && data.hasUnpublishedChanges && (
+        <button type="button" className="text-sm text-brand underline touch:min-h-11" onClick={() => setShowPublished(!showPublished)}>
+          {showPublished ? "Show the draft" : "Show the published version"}
+        </button>
+      )}
+    </>
+  );
+  const emailPanel = config.features.email && config.authMode !== "none" && <EmailPanel dashboardId={id} />;
+  const sharePanel = data.canShare && config.authMode !== "none" && (
+    <SharePanel dashboardId={id} config={config} me={me} published={data.publishedVersion !== null} canPublish={data.canPublish} />
+  );
   return (
     <CatalogContext value={catalog}>
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <div className="mr-auto">
+      <div className="mb-3 flex flex-wrap items-center gap-2 phone:mb-1 phone:flex-nowrap phone:items-start">
+        <div className="mr-auto min-w-0">
           <p className="text-sm">
-            <Link to="/dashboards" className="text-brand underline">
+            <Link to="/dashboards" className="text-brand underline touch:inline-flex touch:min-h-11 touch:items-center">
               Dashboards
             </Link>
           </p>
-          <h1 className="text-2xl font-semibold">{spec.title}</h1>
+          <h1 className="text-2xl font-semibold phone:text-xl">{spec.title}</h1>
           {spec.description && <p className="text-sm text-zinc-600 dark:text-zinc-400">{spec.description}</p>}
+          {phone && data.canEdit && draft && <Badge>Draft</Badge>}
         </div>
-        {admin && <ViewAsControl config={config} value={viewAs} onChange={setViewAs} />}
-        {data.canEdit && (
-          <>
-            {viewingPublished || (data.publishedVersion !== null && !data.hasUnpublishedChanges) ? (
-              <Badge tone="good">Published version</Badge>
-            ) : (
-              <Badge>Draft</Badge>
-            )}
-            {data.publishedVersion !== null && data.hasUnpublishedChanges && (
-              <button type="button" className="text-sm text-brand underline" onClick={() => setShowPublished(!showPublished)}>
-                {showPublished ? "Show the draft" : "Show the published version"}
+        {/* On a phone, what can be done with a dashboard is one tap away, and its visuals come first. */}
+        {phone
+          ? (viewAsControl || version || emailPanel || sharePanel) && (
+              <button type="button" aria-haspopup="dialog" aria-label="More" className="grid size-11 shrink-0 place-items-center" onClick={() => setMore(true)}>
+                <MoreIcon />
               </button>
-            )}
-          </>
-        )}
-        {config.features.email && config.authMode !== "none" && (
+            )
+          : viewAsControl}
+        {!phone && version}
+        {!phone && emailPanel && (
           <Button aria-expanded={emailing} onClick={() => setEmailing(!emailing)}>
             Email me
           </Button>
         )}
-        {data.canShare && config.authMode !== "none" && (
+        {!phone && sharePanel && (
           <Button aria-expanded={sharing} onClick={() => setSharing(!sharing)}>
             Share
           </Button>
         )}
-        {data.canEdit && (
+        {!phone && data.canEdit && (
           <Link
             to={`/dashboards/${id}/edit`}
-            className="rounded-md bg-brand px-3 py-1.5 text-sm font-medium text-white dark:text-zinc-950"
+            className="inline-flex items-center rounded-md bg-brand px-3 py-1.5 text-sm font-medium text-white touch:min-h-11 dark:text-zinc-950"
           >
             Edit
           </Link>
         )}
       </div>
-      {sharing && (
-        <SharePanel dashboardId={id} config={config} me={me} published={data.publishedVersion !== null} canPublish={data.canPublish} />
+      {phone && more && (
+        <Sheet title="More" onClose={() => setMore(false)}>
+          <div className="flex flex-col gap-4 pt-1">
+            {version && <p className="flex flex-wrap items-center gap-x-3 text-sm">You see: {version}</p>}
+            {viewAsControl}
+            {emailPanel}
+            {sharePanel}
+            {data.canEdit && (
+              <p className="text-sm text-zinc-600 dark:text-zinc-400">To edit this dashboard, open it on a computer or a tablet.</p>
+            )}
+          </div>
+        </Sheet>
       )}
-      {emailing && <EmailPanel dashboardId={id} />}
+      {!phone && sharing && sharePanel}
+      {!phone && emailing && emailPanel}
       {viewAs && (
         <p role="status" className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm dark:border-amber-900 dark:bg-amber-950/40">
           Viewing as {viewAs.label}: row-level security applies as it would for them. This shows their data, not whether
@@ -162,7 +189,7 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
         onState={setState}
         theme={theme}
         calendar={config.calendar}
-        empty={`This ${spec.items.length === 0 ? "dashboard" : "page"} is empty.${data.canEdit ? " Choose Edit to add visuals." : ""}`}
+        empty={`This ${spec.items.length === 0 ? "dashboard" : "page"} is empty.${!data.canEdit ? "" : phone ? " Add visuals to it on a computer or a tablet." : " Choose Edit to add visuals."}`}
       />
     </CatalogContext>
   );
