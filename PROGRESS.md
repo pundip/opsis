@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-02 (v2: V6 built, ready for review; your stack runs V5)
+Last updated: 2027-01-02 (v2: V6 built, ready for review; your stack runs V6)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -14,16 +14,18 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V3 Data prep | Done, reviewed (ADR-040 accepted); no result changed on your stack |
 | V4 Slicers | Done, reviewed (ADR-041 accepted); your stack upgraded, no result changed |
 | V5 Visual SDK | Done, reviewed (ADR-042 accepted); your stack upgraded, no result changed |
-| V6 Mobile | Built, awaiting review (ADR-043 proposed) |
+| V6 Mobile | Built, awaiting review (ADR-043 proposed); your stack upgraded, no result changed |
 | V7 Export | Not started |
 
 ## v2, V6: Opsis on a phone (ready for review)
 
-V6 makes every dashboard usable on a phone, with fingers, and adds a phone layout to the editor (BUILD_BRIEF_V2 section 7, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-043, proposed for this review. It adds no database migration. Your stack still runs V5.
+V6 makes every dashboard usable on a phone, with fingers, and adds a phone layout to the editor (BUILD_BRIEF_V2 section 7, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-043, proposed for this review. It adds no database migration. Your stack runs V6 since the upgrade below.
 
 ### How to run it
 
-Your stack is not upgraded until you say so. To try V6 first, a demo on made-up data runs at http://localhost:24080 (Compose project `opsis-v6-demo`, reachable from this computer only):
+Your stack at http://localhost:8080 runs V6. Reload any page of it that was open before the upgrade.
+
+A demo on made-up data runs at http://localhost:24080 (Compose project `opsis-v6-demo`, reachable from this computer only):
 
 - **"Giving overview (demo)"** is the demo dashboard, now with three slicers.
 - **"Every visual (V6)"** has each kind of visual and slicer on two pages.
@@ -75,7 +77,24 @@ A real phone cannot open either of them: a laptop install answers on this comput
 - **Additions you did not ask for:** the app's files are now compressed and kept by the browser, which is most of what a phone waited for; the demo dashboard has slicers (only where the demo is loaded from now on); what is on the screen loads first on computers as well.
 - **Two small changes on a computer as well:** a filter without a label of its own is now called "Gift date", with a capital letter as everywhere else, and no longer "gift date"; and the "RLS bypassed" badge stays on one line in a narrow tile.
 - **Limits:** two fingers inside an imported visual do nothing (its title opens it), and an imported visual that is drawn with ECharts selects with the first tap.
+- **Found after the upgrade, not fixed yet: the labels of charts that are as narrow as a phone.** A donut or pie cuts its labels, some to "..." with neither the name nor the share, even on the largest slice ("By channel" on the demo dashboard, "Activation by Department" on SF Licenses). A tap on the slice shows its name and amount, and so does the table in full screen, but its share is nowhere else. A bar chart names only the bars it has room for, and a tap on a bar shows its name. Both are as old as the charts (M4) and happen in a narrow tile on a computer too, but a phone makes every tile narrow. The tests read the tooltips and the numbers, not these labels. And where row-level security is bypassed, the badge that says so sits a few pixels too low in a chart's title.
 - **For the server install:** phones offer the home-screen icon only for an `https://` address.
+
+### Your stack upgraded to V6 (2027-01-02)
+
+Done at your go-ahead. The review of V6 itself (ADR-043) is still open.
+
+- **Before:** no job was running, and the database was at revision 0016, the one V6 uses. `python -m opsis backup` wrote `/backups/opsis-20270102-094935.tar` (16.3 MB) into your `opsis_backups` volume; a copy with the same SHA-256 (`c48f3ce3...e26662`) is in `C:\Users\prakashm\opsis-backups\pre-v6\`. The data files in it are the same as in the backup that V6 was tested on. `python -m opsis results-digest` then recorded what every dashboard shows on V5, in `/data/upgrade/results-digest-20270101-224955.json`.
+- **Rebuilt** from `main` at 1b6d58e: `docker compose build api` while V5 kept running, then `docker compose up -d --no-build --wait api`. The image has the same layers as the build that was tested. There was no migration to run, and the stack was away for 16 seconds. Only the api and config-check containers were recreated; Postgres and proxytest kept running, and sample-mysql stays stopped, as it was. The log has no errors.
+- **`results-digest --compare`:** "No result changed" for all 25 results, against that digest, and for the 23 that are also in the one from before V2 (2026-11-28). Kept beside the digests: `results-compared-20270101-225148.json` and `results-compared-v6-with-20261128.json`, each with its `.md`.
+- **Opened read-only through the API:** all 6 dashboards, with no warning, and all 21 saved versions. The MCP server answers.
+- **Your dashboards at phone size,** on a copy restored from that backup and removed afterwards: all 6 open without an error, and nothing is wider than the screen. This is where the labels above were seen.
+- **Going back to V5:** the V5 image is kept as `opsis/app:pre-v6`, and there is no migration to undo. First press **Back to automatic** on every page that has a phone layout: V5 still shows such a dashboard, but its editor cannot draw or save it (tried on the copy).
+
+```
+docker tag opsis/app:pre-v6 opsis/app:dev
+docker compose up -d --no-build --wait api
+```
 
 ## v2, V5: imported visuals and the visual SDK (reviewed)
 
@@ -83,7 +102,7 @@ V5 lets an admin add visuals that Opsis does not come with, written by hand or b
 
 ### How to run it
 
-Your stack at http://localhost:8080 runs V5, with **Visuals** in the menu and none installed yet. "The candlestick example" in `sdk/visuals/README.md` says how to get the candlestick dashboard there. The demo on made-up data that stood beside it for the review is removed.
+Your stack at http://localhost:8080 has **Visuals** in the menu, with none installed yet. "The candlestick example" in `sdk/visuals/README.md` says how to get the candlestick dashboard there. The demo on made-up data that stood beside it for the review is removed.
 
 ### What V5 built
 
@@ -775,6 +794,7 @@ Not verified:
 - An imported visual in an endless loop freezes the whole page once in Firefox and Safari. Opsis then leaves it undrawn in that browser until someone presses Reload.
 - In a Chrome or Edge from before version 152, an imported visual that sends its own frame to another server is stopped, but the browser connects to that server first, without asking it for anything.
 - On a phone, two fingers that move apart inside an imported visual are not heard: its title opens it over the whole screen. One that is drawn with ECharts selects with the first tap.
+- On a phone, donuts and pies cut their labels, and bar charts name only some of their bars (see "To report at the review" under V6).
 - No real phone has opened Opsis yet: that needs the server install. The tests use the phone modes of Chromium and WebKit.
 - A repeated join key is found by comparing the values as stored: two that differ only after the join casts one side's type are not seen.
 - Merge refresh does not remove rows deleted in the source (Salesforce included) until a full rebuild. One job runs at a time, so a long refresh delays a scheduled backup or email. Datasets cannot be edited after creation.
@@ -813,7 +833,7 @@ From v1, still open:
 
 ## Exact next step
 
-1. **Your review of V6** (ADR-043, "To report at the review" above, and the demo at http://localhost:24080). Your stack is upgraded to V6 when you say so: a backup, a rebuild and a restart, with no database migration. Then V7 (export).
+1. **Your review of V6** (ADR-043, "To report at the review" above, and the demo at http://localhost:24080). Your stack runs V6 already. The labels of narrow charts (the same list) are to be fixed if you agree. Then V7 (export).
 2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
 3. **Still yours from M8**, unchanged: the three steps below.
 
