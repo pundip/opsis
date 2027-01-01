@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-01 (v2: V4 built, ready for your review; your stack still runs V3)
+Last updated: 2027-01-01 (v2: V4 built and ready for your review; your stack runs V4)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -12,14 +12,14 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V1 BYO agent | Done, reviewed; the review's follow-ups done |
 | V2 Workspace model and Model view | Done, reviewed (ADR-039 accepted); your stack migrated, no result changed |
 | V3 Data prep | Done, reviewed (ADR-040 accepted); no result changed on your stack |
-| V4 Slicers | Built, ready for review (ADR-041 proposed); no result changed on a copy of your stack |
+| V4 Slicers | Built, ready for review (ADR-041 proposed); your stack upgraded, no result changed |
 | V5 Visual SDK | Not started |
 | V6 Mobile | Not started |
 | V7 Export | Not started |
 
 ## v2, V4: pages, slicers and Edit interactions (ready for review)
 
-V4 adds slicers, pages and Edit interactions (BUILD_BRIEF_V2 section 5, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-041, proposed until your review. It began with the two gaps found at the V3 review. It was paused half-way on the `v4-wip` branch and finished by another model, which checked the earlier work first (see "Checked when the work changed hands"). It adds no database migration. Your stack still runs V3.
+V4 adds slicers, pages and Edit interactions (BUILD_BRIEF_V2 section 5, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-041, proposed until your review. It began with the two gaps found at the V3 review. It was paused half-way on the `v4-wip` branch and finished by another model, which checked the earlier work first (see "Checked when the work changed hands"). It adds no database migration. Your stack was upgraded to V4 on 2027-01-01, at your go-ahead (see "Your stack upgraded to V4" below).
 
 ### What V4 built
 
@@ -49,17 +49,26 @@ All 573 backend tests and 78 frontend tests of the earlier work passed. Reading 
 - **Backend:** 609 pytest tests pass (456 after V3). New: `tests/test_interactions.py` (the model relates a field to a query exactly when the compiler accepts it, on random models; every kind of selection as conditions; scope, shared selections, Edit interactions; the upgrade asks the same queries as v1 did; what a spec is refused and warned about) and `tests/test_slicers.py` (real queries against SQL: a date and a list slicer filtering visuals of two tables with one visual left out, every kind of slicer, what slicers offer and to whom, highlighting, restricted tables, emails). `ruff check`, `ruff format --check` and `mypy --strict` pass.
 - **Frontend:** typecheck, lint and 135 unit tests (77 after V3). The main chunk is 1,088 kB (326 kB gzipped; 1,039 and 311 kB after V3).
 - **Smoke tests in all three places** (`npm run smoke`): at the root 17 passed (3 skipped), under `/opsis` 17 passed (3 skipped), in server mode 19 passed (1 skipped), two more in each than after V3. `e2e/tests/slicers.spec.ts` is new: the brief's "done when" (a date and a list slicer filter visuals of two related tables, one visual set to None stays, a reload keeps it all), then every type of slicer, highlighting, a slicer on two pages with one selection, Undo, and the same view on a share link. `mcp.spec.ts` gains an agent adding a slicer to the dashboard that is open in the editor. The dashboards of specVersion 1 in `smoke.spec.ts` still save and open.
-- **`results-digest --compare` on a copy of your stack's data:** your backup of 2026-12-15 restored into a scratch Compose project, its digest recorded with the V3 image your stack runs, then compared with V4: **"No result changed"** for all 25 results of your 6 dashboards, counting relative dates from 2027-01-01, 2026-12-15 and 2026-07-15 (a new financial year). Three of your KPIs compare with the previous year, so the change to comparisons is covered.
+- **`results-digest --compare` on a copy of your stack's data:** your backup of 2026-12-15 restored into a scratch Compose project, its digest recorded with the V3 image your stack ran then, and compared with V4: **"No result changed"** for all 25 results of your 6 dashboards, counting relative dates from 2027-01-01, 2026-12-15 and 2026-07-15 (a new financial year). Three of your KPIs compare with the previous year, so the change to comparisons is covered.
 - **Beyond the digest,** which opens each dashboard as it starts: 1,508 requests (every dashboard, draft and published, with other dates, filter values and clicks) recorded on V3 and sent again to V4: no answer differs. All 21 saved versions of your dashboards open as specVersion 2, valid, with no warning. Pictures of every dashboard in light and dark, V3 beside V4, show the same numbers.
 - **Not checked:** slicers with a screen reader, and on a phone (V6 builds the phone layout).
-- **Your stack was not touched:** the smoke tests and the copy ran in projects of their own, removed afterwards with the copy of your data. The backup file was only read.
+- **The checks did not touch your stack:** the smoke tests and the copy ran in projects of their own, removed afterwards with the copy of your data. The backup file was only read.
 
 ### To report at the review
 
-- **A security bug in V3, fixed:** the roles of a replacement rule were read from the wrong key, so an editor could change whom an admin's rule applies to, with no admin check and no entry in the audit log (commit 7309ce1). Your stack has it until it is rebuilt.
+- **A security bug in V3, fixed:** the roles of a replacement rule were read from the wrong key, so an editor could change whom an admin's rule applies to, with no admin check and no entry in the audit log (commit 7309ce1). Your stack had it until the upgrade below.
 - **Another, fixed:** an unsaved dashboard could filter by a field of a restricted dataset its editor may not use, and the totals gave its values away.
-- **Going back to V3 after an upgrade:** there is no database migration to undo, so it is starting the V3 image again (kept as `opsis/app:pre-v4`). Tried on the copy: V3 opens a dashboard that V4 has saved and its visuals work (a slicer shows an error in its tile), but refuses to save it until you restore a version from before V4 in its **History**, which works.
 - **Bars, slices and rows in "Default order"** can change places between two runs, in V3 as well (V4-Q1 under "Questions for review").
+
+### Your stack upgraded to V4 (2027-01-01)
+
+Done at your go-ahead. The review of V4 itself (ADR-041, V4-Q1) is still open.
+
+- **Before:** no job was running, and the database was at revision 0015. `python -m opsis backup` wrote `/backups/opsis-20270101-162110.tar` (16.3 MB) into your `opsis_backups` volume; a copy with the same SHA-256 (`61b43e07...a9c32d`) is in `C:\Users\prakashm\opsis-backups\pre-v4\`, beside the one of 2026-12-15. The data files in the two are the same, so your data is what V4 was tested on. `python -m opsis results-digest` then recorded what every dashboard shows on V3, in `/data/upgrade/results-digest-20270101-052126.json`.
+- **Rebuilt** from `main` at ca89cc7: `docker compose build api`, then `docker compose up -d --no-build --wait api`. The image has the same layers as the build that was tested. Only the api and config-check containers were recreated; Postgres and proxytest kept running, and sample-mysql stays stopped, as it was. No database migration ran. The api was healthy within 11 seconds and its log has no errors.
+- **`results-digest --compare`:** "No result changed" for all 25 results, against that digest, and for the 23 that are also in the one from before V2 (2026-11-28). Kept beside the digests: `results-compared-20270101-052251.json` and `results-compared-v4-with-20261128.json`, each with its `.md`.
+- **Opened read-only through the API:** all 6 dashboards, with no warning, and all 21 saved versions, as specVersion 2. The MCP server answers and offers slicers.
+- **Going back to V3:** there is no database migration to undo, and the V3 image is kept as `opsis/app:pre-v4`: `docker tag opsis/app:pre-v4 opsis/app:dev`, then `docker compose up -d --no-build api`. Tried on the copy: V3 opens a dashboard that V4 has saved and its visuals work (a slicer shows an error in its tile), but refuses to save it until you restore a version from before V4 in its **History**, which works.
 
 ## v2, V3: data prep (reviewed)
 
@@ -654,10 +663,9 @@ From v1, still open:
 
 ## Exact next step
 
-1. **Your review of V4:** ADR-041 and V4-Q1. A demo of V4 on made-up data runs at http://localhost:24080 (Compose project `opsis-v4-demo`, reachable from this computer only); its dashboard "Slicers and pages (V4)" has every kind of slicer. To remove it after the review: `docker compose -p opsis-v4-demo down -v`.
-2. **Your stack, if you approve it:** it still runs V3. The upgrade is a fresh backup, a rebuild from `main` (no database migration) and `results-digest --compare`. A copy of your data showed no change.
-3. **V5 (the visual SDK),** after the review.
-4. **Still yours from M8**, unchanged: the three steps below.
+1. **Your review of V4:** ADR-041 and V4-Q1. Your stack runs V4 already. A demo of V4 on made-up data runs at http://localhost:24080 (Compose project `opsis-v4-demo`, reachable from this computer only); its dashboard "Slicers and pages (V4)" has every kind of slicer. To remove it after the review: `docker compose -p opsis-v4-demo down -v`.
+2. **V5 (the visual SDK),** after the review.
+3. **Still yours from M8**, unchanged: the three steps below.
 
 Your part of M8, then the M8 review:
 
