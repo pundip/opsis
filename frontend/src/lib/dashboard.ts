@@ -46,6 +46,8 @@ export interface SlicerOptions {
 export interface Item {
   id: string;
   visual: string;
+  /** Of an imported visual: the version the item was made with. */
+  visualVersion?: string;
   title?: string;
   page?: string;
   position: Position;
@@ -103,14 +105,23 @@ export interface Manifest {
   id: string;
   name: string;
   version: string;
+  author?: string;
   description: string;
   roles: Record<string, Role>;
   configSchema: { type: "object"; properties?: Record<string, { default?: unknown }> };
   aiHints?: string;
   defaultSize?: { w: number; h: number };
   minSize?: { w: number; h: number };
-  capabilities?: { crossFilter?: boolean; highlight?: boolean; drillDown?: boolean };
+  capabilities?: Capability[];
+  /** Only an imported visual has this: where its page is, and its icon as a data address. */
+  package?: { enabled: boolean; frame: string; icon: string | null };
 }
+
+/** What a visual can do: `resize` is asking for more height, which imported ones may. */
+export type Capability = "crossFilter" | "highlight" | "drill" | "resize";
+
+export const can = (manifest: Pick<Manifest, "capabilities"> | undefined, what: Capability): boolean =>
+  manifest?.capabilities?.includes(what) ?? false;
 
 export interface DashboardSummary {
   id: string;
@@ -134,6 +145,8 @@ export interface DashboardDetail extends DashboardSummary {
   access: "admin" | "owner" | "editor" | "viewer" | null;
   /** For people who may edit: filters and slicers that filter nothing. */
   warnings?: Problem[];
+  /** The imported visuals it uses, each in the version it uses. */
+  packages: Manifest[];
 }
 
 export interface DashboardVersion {
@@ -264,8 +277,9 @@ function dataFingerprint(spec: Spec, item: Item): string {
   return JSON.stringify([{ ...dataPart(item), config: comparison }, spec.filters, slicers, spec.interactions]);
 }
 
-export function useVisuals() {
-  return useQuery({ queryKey: ["visuals"], queryFn: () => apiGet<Manifest[]>("/api/visuals"), staleTime: Infinity });
+/** Every installed version of every imported visual, for the editor. */
+export function useVisualPackages() {
+  return useQuery({ queryKey: ["visuals", "packages"], queryFn: () => apiGet<Manifest[]>("/api/visuals/packages"), staleTime: 60_000 });
 }
 
 export function useSchemas() {
@@ -383,7 +397,7 @@ export function useDashboardVersions(id: string) {
 export function useDashboardVersion(id: string, version: number | null) {
   return useQuery({
     queryKey: ["dashboard-versions", id, version],
-    queryFn: () => apiGet<{ version: number; spec: Spec }>(`/api/dashboards/${id}/versions/${version}`),
+    queryFn: () => apiGet<{ version: number; spec: Spec; packages: Manifest[] }>(`/api/dashboards/${id}/versions/${version}`),
     enabled: version !== null,
     staleTime: Infinity,
   });

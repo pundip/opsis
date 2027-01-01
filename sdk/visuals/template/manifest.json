@@ -1,0 +1,26 @@
+{
+  "id": "my_dot_list",
+  "name": "Dot list",
+  "version": "1.0.0",
+  "author": "Your name",
+  "description": "One line for each value of a category, with a dot at its amount.",
+  "sdkVersion": "1.0",
+  "entry": "visual.js",
+  "sampleData": "sample.json",
+  "roles": {
+    "category": { "kind": "dimension", "min": 1, "max": 1, "label": "Category" },
+    "value": { "kind": "measure", "min": 1, "max": 1, "label": "Value" }
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "colour": { "title": "Colour", "type": "string", "format": "color", "default": "#2a78d6" },
+      "showValues": { "title": "Show the amounts", "type": "boolean", "default": true }
+    }
+  },
+  "aiHints": "For comparing one amount over the values of a category, such as gifts by fund. Best with 3 to 30 values: sort by the measure, high to low.",
+  "defaultSize": { "w": 6, "h": 6 },
+  "minSize": { "w": 3, "h": 3 },
+  "capabilities": ["crossFilter", "highlight", "resize"]
+}

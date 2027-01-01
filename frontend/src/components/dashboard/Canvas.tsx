@@ -4,7 +4,7 @@ import ReactGridLayout, { type Layout, useContainerWidth } from "react-grid-layo
 import "react-grid-layout/css/styles.css";
 import type { Item, Position } from "../../lib/dashboard";
 import { isSlicer } from "../../lib/interactions";
-import { manifests } from "../../visuals/registry";
+import { useCatalog } from "../../visuals/catalog";
 import { ItemFrame, type TileProps } from "./ItemFrame";
 import { SlicerFrame } from "./SlicerFrame";
 
@@ -18,7 +18,7 @@ export interface CanvasEditing {
   above?: (item: Item) => ReactNode;
 }
 
-interface Props extends Omit<TileProps, "item" | "editing"> {
+interface Props extends Omit<TileProps, "item" | "editing" | "inPanel"> {
   /** The items of the page shown. `spec` has those of every page. */
   items: Item[];
   editing?: CanvasEditing;
@@ -26,10 +26,11 @@ interface Props extends Omit<TileProps, "item" | "editing"> {
 
 export function Canvas({ items, editing, ...shared }: Props) {
   const { spec } = shared;
+  const catalog = useCatalog();
   const { width, containerRef, mounted } = useContainerWidth();
   const movable = Boolean(editing && !editing.above);
   const layout: Layout = items.map((item) => {
-    const min = isSlicer(item) ? SLICER_MIN : manifests[item.visual]?.minSize;
+    const min = isSlicer(item) ? SLICER_MIN : catalog.of(item)?.minSize;
     return { i: item.id, ...item.position, minW: min?.w ?? 1, minH: min?.h ?? 1 };
   });
 
@@ -93,7 +94,7 @@ export function Canvas({ items, editing, ...shared }: Props) {
                       : undefined
                   }
                 >
-                  <Frame {...shared} item={item} editing={Boolean(editing)} />
+                  <Frame {...shared} item={item} editing={Boolean(editing)} inPanel={selected} />
                 </div>
               </div>
             );

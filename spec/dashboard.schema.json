@@ -286,7 +286,12 @@
         "visual": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,31}$",
-          "description": "A visual manifest id, for example bar or kpi, or slicer."
+          "description": "A visual manifest id, for example bar or kpi, or slicer. Imported visuals have ids of their own, for example acme_gauge."
+        },
+        "visualVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+          "description": "Imported visuals only: the version of the package this item uses. Leave it out when adding an item: saving fills in the newest version. Installing a newer version changes no item, until this is changed."
         },
         "title": { "type": "string", "maxLength": 200 },
         "page": { "$ref": "#/$defs/id", "description": "The page the item is on. Required when the dashboard has pages." },
@@ -308,7 +313,7 @@
         "bindings": {
           "type": "object",
           "description": "Role name to bound fields. The backend derives the semantic query from these plus the filters and slicers.",
-          "propertyNames": { "pattern": "^[a-z][a-zA-Z0-9]{0,31}$" },
+          "propertyNames": { "pattern": "^[a-z][a-zA-Z0-9_]{0,31}$" },
           "additionalProperties": {
             "type": "array",
             "items": { "$ref": "#/$defs/binding" },
@@ -347,6 +352,7 @@
       "then": {
         "required": ["slicer", "bindings"],
         "properties": {
+          "visualVersion": { "$ref": "#/$defs/notHere" },
           "config": { "$ref": "#/$defs/notHere" },
           "dataset": { "$ref": "#/$defs/notHere" },
           "segments": { "$ref": "#/$defs/notHere" },

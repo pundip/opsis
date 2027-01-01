@@ -456,7 +456,7 @@ export function AssistantPanel({ dashboardId, items, selected, page, dirty, onUn
             <Button
               type="submit"
               variant="primary"
-              disabled={!text.trim() || dirty || nothing || unchosen}
+              disabled={!text.trim() || dirty || !state.data?.choice}
               title={
                 dirty ? "Save your changes first" : nothing ? "Add a key on your Account page first" : unchosen ? "Choose what the assistant should use" : undefined
               }

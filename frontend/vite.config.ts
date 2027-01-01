@@ -27,6 +27,7 @@ export default defineConfig({
       "/api": apiTarget,
       "/mcp": apiTarget,
       "/healthz": apiTarget,
+      "/visual-frames": apiTarget,
     },
   },
   test: { environment: "node", include: ["src/**/*.test.ts"] },

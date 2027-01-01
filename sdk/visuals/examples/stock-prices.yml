@@ -1,0 +1,18 @@
+# The semantic model for stock-prices.csv. Import it under Model > Model files, after the
+# CSV file is in Opsis as the dataset stock_prices.
+#
+# Each day has one row for a company, so for one company every aggregation gives the price
+# itself. The average also makes sense for several together: their average price.
+table: stock_prices
+label: Stock prices
+dimensions:
+  trade_date: {column: trade_date, type: time, label: Date}
+  company: {column: company, type: string, label: Company}
+  sector: {column: sector, type: string, label: Sector}
+measures:
+  open: {agg: avg, column: open, format: currency_aud, label: Open}
+  high: {agg: avg, column: high, format: currency_aud, label: High}
+  low: {agg: avg, column: low, format: currency_aud, label: Low}
+  close: {agg: avg, column: close, format: currency_aud, label: Close}
+  volume: {agg: sum, column: volume, label: Volume}
+  days: {agg: count, label: Days}

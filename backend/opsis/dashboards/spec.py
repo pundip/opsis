@@ -22,10 +22,15 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from jsonschema import Draft202012Validator
-
 from opsis.dashboards import checks, interactions, slicers
-from opsis.dashboards.manifests import Manifest
+from opsis.dashboards.manifests import (
+    Manifest,
+    can,
+    config_validator,
+    manifest_of,
+    names,
+    versions_of,
+)
 from opsis.dashboards.tables import (
     Field,
     Tables,
@@ -76,17 +81,17 @@ def _entries(spec: Mapping[str, Any], key: str) -> Iterator[Mapping[str, Any]]:
 def spec_datasets(spec: Mapping[str, Any]) -> set[str]:
     """Every dataset a spec reads: those of its items and of every field it names,
     those it only filters by included (a filter on a field tells something about it)."""
-    names: set[str] = set()
+    found: set[str] = set()
     for item in _entries(spec, "items"):
         if isinstance(item.get("dataset"), str):
-            names.add(item["dataset"])
+            found.add(item["dataset"])
         refs = [ref for ref, _ in bound_fields(item)] + filter_fields(item.get("filters"))
         refs += [ref for ref in item.get("segments") or [] if isinstance(ref, str)]
-        names |= {table_of(ref) for ref in refs}
+        found |= {table_of(ref) for ref in refs}
     for control in _entries(spec, "filters"):
         if isinstance(control.get("field"), str):
-            names.add(table_of(control["field"]))
-    return names
+            found.add(table_of(control["field"]))
+    return found
 
 
 def spec_fields(spec: Mapping[str, Any]) -> set[str]:
@@ -176,19 +181,38 @@ def validate(
             checks.check_slicer(add, path, item, spec, tables, calendar)
             sound = sound and len(problems) == before
             continue
-        manifest = manifests.get(item["visual"])
+        manifest = manifest_of(item, manifests)
         if manifest is None:
-            known = ", ".join(sorted([*manifests, slicers.VISUAL]))
-            add(
-                f"{path}/visual",
-                f"There is no visual called {item['visual']!r}. Use one of: {known}.",
-            )
+            _no_visual(add, path, item, manifests)
             continue
         _check_item(add, path, item, manifest, tables)
     if sound:
         checks.check_sync_groups(add, spec)
     checks.check_matrix(add, spec, manifests)
     return problems
+
+
+def _no_visual(
+    add: Any, path: str, item: Mapping[str, Any], manifests: Mapping[str, Manifest]
+) -> None:
+    """Why there is nothing to draw an item with."""
+    visual, version = item["visual"], item.get("visualVersion")
+    installed = versions_of(visual, manifests)
+    if installed and version:
+        add(
+            f"{path}/visualVersion",
+            f"Version {version} of {visual!r} is not installed. Installed: {', '.join(installed)}.",
+        )
+    elif installed:
+        add(f"{path}/visual", f"An admin has switched {visual!r} off.")
+    elif visual in manifests:
+        add(
+            f"{path}/visualVersion",
+            f"{visual!r} is built into Opsis and has no versions. Remove `visualVersion`.",
+        )
+    else:
+        known = ", ".join(sorted([*names(manifests), slicers.VISUAL]))
+        add(f"{path}/visual", f"There is no visual called {visual!r}. Use one of: {known}.")
 
 
 def _unknown_field(tables: Tables, bases: Sequence[str], ref: str, kind: str) -> str:
@@ -224,9 +248,7 @@ def _unknown_field(tables: Tables, bases: Sequence[str], ref: str, kind: str) ->
 def _check_item(
     add: Any, path: str, item: Mapping[str, Any], manifest: Manifest, tables: Tables
 ) -> None:
-    for error in Draft202012Validator(manifest["configSchema"]).iter_errors(
-        item.get("config") or {}
-    ):
+    for error in config_validator(manifest["configSchema"]).iter_errors(item.get("config") or {}):
         pointer = "/".join(str(p) for p in error.absolute_path)
         add(f"{path}/config{'/' + pointer if pointer else ''}", error.message[:300])
 
@@ -306,10 +328,10 @@ def _check_item(
         add(f"{path}/bindings", "Only one field in an item can have a time grain.")
     if not bases:
         if bound and not unknown:
-            names = ", ".join(sorted({repr(table_of(ref)) for ref in bound}))
+            owners = ", ".join(sorted({repr(table_of(ref)) for ref in bound}))
             add(
                 path,
-                f"Its fields are in {names}, and none of these tables reaches the others through "
+                f"Its fields are in {owners}, and none of these tables reaches the others through "
                 "many-to-one relationships. Add a measure, or name the table to list them from "
                 "in `dataset`.",
             )
@@ -318,8 +340,8 @@ def _check_item(
     def check_filter(where: str, ref: str, inside_group: bool) -> None:
         found = usable_field(tables, bases, ref)
         if found is None:
-            names = " and ".join(map(repr, bases))
-            add(f"{where}/field", f"{ref!r} is not a field that {names} can use.")
+            readers = " and ".join(map(repr, bases))
+            add(f"{where}/field", f"{ref!r} is not a field that {readers} can use.")
         elif inside_group and found[0] == "measure":
             add(f"{where}/field", "Inside an `or` group, filter on dimensions only.")
 
@@ -401,8 +423,8 @@ def item_queries(
     if measures:
         query["measures"] = list(dict.fromkeys(measures))
 
-    can_highlight = bool((manifest.get("capabilities") or {}).get("highlight"))
-    applied = interactions.applied(spec, item, tables, state, calendar, highlights=can_highlight)
+    highlights = can(manifest, "highlight")
+    applied = interactions.applied(spec, item, tables, state, calendar, highlights=highlights)
     conditions = [*(dict(c) for c in item.get("filters") or []), *applied.filters]
     if conditions:
         query["filters"] = conditions

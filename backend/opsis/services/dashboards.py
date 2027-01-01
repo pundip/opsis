@@ -20,23 +20,19 @@ from opsis.dashboards import checks, interactions, slicers
 from opsis.dashboards import patch as patches
 from opsis.dashboards import spec as specs
 from opsis.dashboards import upgrade as upgrades
-from opsis.dashboards.manifests import Manifest, load_manifests
+from opsis.dashboards.manifests import Manifest, manifest_of, with_versions
 from opsis.dashboards.tables import bound_fields, item_bases, table_of
 from opsis.db.models import Dashboard, DashboardVersion, User
 from opsis.errors import ApiError
 from opsis.semantic.compiler import Scan, UserContext, Workspace
 from opsis.semantic.model import Problem
 from opsis.services import access as acl
-from opsis.services import audit, events, schedules
+from opsis.services import audit, events, schedules, visuals
 from opsis.services import query as queries
 from opsis.services.query import QueryRuntime
 from opsis.settings import Settings
 
 MAX_FILTER_OPTIONS = 500  # values a filter or a slicer lists (a search finds the rest)
-
-
-def manifests(settings: Settings) -> dict[str, Manifest]:
-    return load_manifests(settings.visuals_dir, settings.spec_dir)
 
 
 def tables_of(workspace: Workspace, blocked: Collection[str] = ()) -> specs.Tables:
@@ -69,7 +65,7 @@ def _read(
 ) -> tuple[dict[str, Any], list[Problem]]:
     found: tuple[dict[str, Any], list[Problem]] = upgrades.upgrade(
         spec,
-        manifests(settings),
+        visuals.manifests(db, settings),
         tables or (lambda: all_models(db, settings)),
         lambda _: True,  # it was checked when it was saved
     )
@@ -79,16 +75,18 @@ def _read(
 def check(
     db: Session, settings: Settings, spec: Any, principal: Principal | None = None
 ) -> tuple[Any, list[Problem], list[Problem]]:
-    """A spec someone wrote: as specVersion 2, everything wrong with it, and (when
-    nothing is) what to look at. With a principal, a dataset they may not use counts as
-    missing, so nobody can build on data they cannot query."""
-    known = manifests(settings)
+    """A spec someone wrote: as specVersion 2, with the versions of imported visuals filled
+    in, everything wrong with it, and (when nothing is) what to look at. With a principal, a
+    dataset they may not use counts as missing, so nobody can build on data they cannot
+    query."""
+    known = visuals.manifests(db, settings)
     new, notes = upgrades.upgrade(
         spec,
         known,
         lambda: all_models(db, settings),
         lambda changed: not specs.structure_problems(settings.spec_dir, changed),
     )
+    new = with_versions(new, known)
     tables = all_models(db, settings, principal)
     found = specs.validate(settings.spec_dir, new, known, tables, settings.calendar)
     if found:
@@ -109,7 +107,8 @@ def effects(
     """How each item reacts to each slicer and cross-filtering visual, for the editor's
     Edit interactions: the spec may be unsaved and unfinished, but not malformed."""
     current = _well_formed(settings, spec)
-    return interactions.effects(current, manifests(settings), all_models(db, settings, principal))
+    known = visuals.manifests(db, settings)
+    return interactions.effects(current, known, all_models(db, settings, principal))
 
 
 def _well_formed(settings: Settings, spec: Any) -> dict[str, Any]:
@@ -240,16 +239,18 @@ def detail(
     stored = _stored_spec(db, dashboard, principal, source)
     tables = all_models(db, settings) if access.edit else None
     spec, notes = _read(db, settings, stored, None if tables is None else lambda: tables)
+    known = visuals.manifests(db, settings)
     result = {
         **summary(dashboard, owner, access, spec.get("title")),
         "source": source,
         "spec": spec,
+        "packages": visuals.used_by(spec, known),
         "canPublish": access.publish,
         "canShare": access.share,
         "isOwner": access.via == "owner",
     }
     if tables is not None:
-        result["warnings"] = [*notes, *checks.warnings(spec, manifests(settings), tables)]
+        result["warnings"] = [*notes, *checks.warnings(spec, known, tables)]
     return result
 
 
@@ -450,7 +451,8 @@ def get_version(
 ) -> dict[str, Any]:
     acl.require_dashboard(db, dashboard, principal, "edit")
     spec = read(db, settings, _version_row(db, dashboard, number).spec)
-    return {"version": number, "spec": spec}
+    packages = visuals.used_by(spec, visuals.manifests(db, settings))
+    return {"version": number, "spec": spec, "packages": packages}
 
 
 def restore(
@@ -605,12 +607,15 @@ def data_for_spec(
     include_query: bool,
     today: date | None = None,
     scan: Scan | None = None,
+    known: Mapping[str, Manifest] | None = None,
 ) -> dict[str, Any]:
     """Rows for one item of an already authorised spec, as `user` may see them.
 
     `today` fixes the day relative dates count from, and `scan` how each dataset is
     read for the user; the upgrade check (services.results_digest) sets both. With a
-    selection the item highlights, `highlight` has the rows of the selected part."""
+    selection the item highlights, `highlight` has the rows of the selected part. `known`
+    has the visuals there are, when they are not just those installed (the playground)."""
+    known = known if known is not None else visuals.manifests(db, settings)
     state = interactions.view_state(state)
     if state["cross"]:
         # A dashboard answers its own questions only: a cross-filter must be on a
@@ -622,14 +627,17 @@ def data_for_spec(
         raise ApiError(404, "not_found", f"The dashboard has no item with the id {item_id!r}.")
     if slicers.is_slicer(item):
         raise ApiError(422, "invalid_request", f"{item_id!r} is a slicer. Ask for its values.")
-    manifest = manifests(settings).get(item["visual"])
+    manifest = manifest_of(item, known)
     if manifest is None:
-        raise ApiError(422, "invalid_spec", f"There is no visual called {item['visual']!r}.")
+        version = f" {item['visualVersion']}" if "visualVersion" in item else ""
+        raise ApiError(
+            422, "invalid_spec", f"The visual {item['visual']!r}{version} is not installed."
+        )
 
     bound = [table_of(ref) for ref, _ in bound_fields(item)]
     if not manifest["roles"] or not bound:
         return {"itemId": item_id, "empty": True}
-    workspace, tables, spec = _open(db, settings, spec)
+    workspace, tables, spec = _open(db, settings, spec, known)
     _require_tables(workspace, [item["dataset"]] if "dataset" in item else bound)
     query, part = specs.item_queries(
         spec, item, manifest, tables, state, calendar=settings.calendar
@@ -646,7 +654,8 @@ def data_for_spec(
         )
         body["highlight"] = {"rows": picked["rows"], "truncated": picked["truncated"]}
 
-    mode = (item.get("config") or {}).get("comparison")
+    # An option of the KPI card. An imported visual may have one of this name too.
+    mode = None if "package" in manifest else (item.get("config") or {}).get("comparison")
     if mode and mode != "none":
         compared = specs.comparison_query(query, mode, settings.calendar, today or settings.today())
         if compared is not None:
@@ -663,14 +672,48 @@ def data_for_spec(
 
 
 def _open(
-    db: Session, settings: Settings, spec: Mapping[str, Any]
+    db: Session, settings: Settings, spec: Mapping[str, Any], known: Mapping[str, Manifest]
 ) -> tuple[Workspace, specs.Tables, Mapping[str, Any]]:
     """The workspace, its tables, and a spec (as stored or as sent) as specVersion 2."""
     workspace = queries.load_workspace(db, settings)
     db.rollback()
     tables = tables_of(workspace)
-    new, _ = upgrades.upgrade(spec, manifests(settings), lambda: tables, lambda _: True)
+    new, _ = upgrades.upgrade(spec, known, lambda: tables, lambda _: True)
     return workspace, tables, new
+
+
+def preview_visual(
+    db: Session,
+    settings: Settings,
+    runtime: QueryRuntime,
+    principal: Principal,
+    manifest: Manifest,
+    *,
+    dataset: str | None,
+    bindings: Mapping[str, Any],
+    limit: int | None,
+) -> dict[str, Any]:
+    """The rows an imported visual would get on a dashboard with these fields: as its
+    tile's, from a dashboard of one tile that is not stored."""
+    item = {
+        "id": "preview",
+        "visual": manifest["id"],
+        "visualVersion": manifest["version"],
+        "position": {"x": 0, "y": 0, "w": 1, "h": 1},
+        "bindings": dict(bindings),
+        **({"dataset": dataset} if dataset is not None else {}),
+        **({"limit": limit} if limit is not None else {}),
+    }
+    spec = {**specs.blank_spec("Preview"), "items": [item]}
+    known = {**visuals.manifests(db, settings), f"{manifest['id']}@{manifest['version']}": manifest}
+    tables = all_models(db, settings, principal)
+    found = specs.validate(settings.spec_dir, spec, known, tables, settings.calendar)
+    if found:
+        raise ApiError(422, "invalid_spec", "The visual cannot be shown with these fields.", found)
+    user = viewer_context(db, principal, None)
+    return data_for_spec(
+        db, settings, runtime, spec, "preview", None, user=user, include_query=False, known=known
+    )
 
 
 def _require_tables(workspace: Workspace, names: Sequence[str]) -> None:
@@ -779,7 +822,7 @@ def slicer_options_for_spec(
     if len(path) >= len(fields):
         raise ApiError(422, "invalid_request", f"{slicer_id!r} has no level below this one.")
     state = interactions.view_state(state)
-    workspace, tables, spec = _open(db, settings, spec)
+    workspace, tables, spec = _open(db, settings, spec, visuals.manifests(db, settings))
     _require_tables(workspace, [table_of(level.field) for level in fields])
     if not item_bases(slicer, tables) or any(tables.dimension(f.field) is None for f in fields):
         names = ", ".join(dict.fromkeys(level.field for level in fields))

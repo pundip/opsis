@@ -1,18 +1,19 @@
 // A dashboard opened through a public share link (/s/:token). No sign-in, read-only,
 // always the published version.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { DashboardView } from "../components/dashboard/DashboardView";
 import { Button, ErrorNote, Field, Input } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../lib/api";
 import type { AppConfig } from "../lib/config";
-import type { DataSource, Spec } from "../lib/dashboard";
+import type { DataSource, Manifest, Spec } from "../lib/dashboard";
 import { useChartTheme } from "../lib/theme";
 import { useUrlViewState } from "../lib/urlState";
+import { CatalogContext, catalogOf } from "../visuals/catalog";
 import { AuthFrame } from "./Login";
 
-type Opened = { needsPassword: true } | { needsPassword: false; title: string; spec: Spec };
+type Opened = { needsPassword: true } | { needsPassword: false; title: string; spec: Spec; packages: Manifest[] };
 
 export function PublicDashboard({ config }: { config: AppConfig }) {
   const { token = "" } = useParams();
@@ -28,7 +29,9 @@ export function PublicDashboard({ config }: { config: AppConfig }) {
   });
   const [password, setPassword] = useState("");
   const [state, setState] = useUrlViewState();
-  const spec = opened.data && !opened.data.needsPassword ? opened.data.spec : undefined;
+  const shown = opened.data && !opened.data.needsPassword ? opened.data : undefined;
+  const spec = shown?.spec;
+  const catalog = useMemo(() => catalogOf(shown?.packages ?? []), [shown?.packages]);
   const theme = useChartTheme(spec?.theme);
 
   if (opened.isPending) return <AuthFrame config={config} title="One moment">Opening the dashboard...</AuthFrame>;
@@ -72,16 +75,18 @@ export function PublicDashboard({ config }: { config: AppConfig }) {
         <h1 className="text-2xl font-semibold">{spec.title}</h1>
         {spec.description && <p className="text-sm text-zinc-600 dark:text-zinc-400">{spec.description}</p>}
       </header>
-      <DashboardView
-        dashboardId={`link:${token}`}
-        spec={spec}
-        source={source}
-        state={state}
-        onState={setState}
-        theme={theme}
-        calendar={config.calendar}
-        empty={`This ${spec.items.length === 0 ? "dashboard" : "page"} is empty.`}
-      />
+      <CatalogContext value={catalog}>
+        <DashboardView
+          dashboardId={`link:${token}`}
+          spec={spec}
+          source={source}
+          state={state}
+          onState={setState}
+          theme={theme}
+          calendar={config.calendar}
+          empty={`This ${spec.items.length === 0 ? "dashboard" : "page"} is empty.`}
+        />
+      </CatalogContext>
     </div>
   );
 }

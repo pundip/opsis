@@ -1,0 +1,10 @@
+{
+  "name": "opsis-viz",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The authoring kit for Opsis visuals: types, a template, examples, and a command that checks packages and makes them.",
+  "type": "module",
+  "bin": { "opsis-viz": "opsis-viz.mjs" },
+  "types": "opsis-visual.d.ts",
+  "engines": { "node": ">=18" }
+}

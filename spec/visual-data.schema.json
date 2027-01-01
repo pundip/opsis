@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opsis.invalid/spec/visual-data.schema.json",
+  "title": "Opsis visual data",
+  "description": "What an imported visual is given as `data`, and what the `sampleData` file of its package holds. One entry in `fields` for each bound field, and one column of values for each entry, in the same order. A field bound to two roles is there twice, once for each. In sample data, `rowCount`, `truncated` and `highlight` may be left out.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fields", "columns"],
+  "properties": {
+    "fields": {
+      "type": "array",
+      "maxItems": 400,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "label", "type", "role"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The field, as dataset.field. What host.select takes."
+          },
+          "label": { "type": "string", "maxLength": 200, "description": "The name to show." },
+          "type": { "enum": ["string", "integer", "float", "decimal", "boolean", "date", "timestamp"] },
+          "role": { "type": "string", "description": "The role of the manifest that the field is bound to." },
+          "format": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "How to show a number: currency_aud (or another currency code), percent (0.25 is 25%), or a name of the model's own. Left out when the model has none."
+          },
+          "grain": {
+            "enum": ["day", "week", "month", "quarter", "year", "fiscal_month", "fiscal_quarter", "fiscal_year"],
+            "description": "A date grouped by period. The value is then the first day of the period."
+          }
+        }
+      }
+    },
+    "columns": {
+      "type": "array",
+      "maxItems": 400,
+      "description": "columns[i][row] is the value of fields[i]: text, a number, true or false, or null. A date is 2026-03-31, a time 2026-03-31T14:30:00.",
+      "items": {
+        "type": "array",
+        "maxItems": 10000,
+        "items": { "type": ["string", "number", "boolean", "null"] }
+      }
+    },
+    "rowCount": { "type": "integer", "minimum": 0 },
+    "truncated": { "type": "boolean", "description": "There were more rows than the item's limit." },
+    "highlight": {
+      "type": ["array", "null"],
+      "maxItems": 400,
+      "description": "The part of each row that is selected somewhere else, as columns in the same places: the measures have the value of that part (null for none). null when nothing is highlighted.",
+      "items": {
+        "type": "array",
+        "maxItems": 10000,
+        "items": { "type": ["string", "number", "boolean", "null"] }
+      }
+    }
+  }
+}

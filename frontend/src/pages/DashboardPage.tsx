@@ -1,7 +1,7 @@
 // Viewing a dashboard. Editors see the draft by default and can switch to the published
 // version. Filters, slicers, selections, drill levels and the page live in the URL, so a
 // view can be bookmarked and shared. Admins can look at the data as someone else (View as).
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { DashboardView } from "../components/dashboard/DashboardView";
 import { EmailPanel } from "../components/dashboard/EmailPanel";
@@ -12,6 +12,7 @@ import type { AppConfig, Me } from "../lib/config";
 import { type DataSource, type ViewAs, useDashboard, useDashboardVersion } from "../lib/dashboard";
 import { useChartTheme } from "../lib/theme";
 import { useUrlViewState } from "../lib/urlState";
+import { CatalogContext, catalogOf } from "../visuals/catalog";
 
 function ViewAsControl({ config, value, onChange }: { config: AppConfig; value: ViewAs | null; onChange: (next: ViewAs | null) => void }) {
   const directory = useDirectory(config.authMode !== "none");
@@ -79,6 +80,8 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
   const data = dashboard.data;
   const published = useDashboardVersion(id, showPublished && data ? data.publishedVersion : null);
   const spec = showPublished && published.data ? published.data.spec : data?.spec;
+  const packages = showPublished && published.data ? published.data.packages : data?.packages;
+  const catalog = useMemo(() => catalogOf(packages ?? []), [packages]);
   const theme = useChartTheme(spec?.theme);
   const admin = me.permissions.includes("settings:manage");
 
@@ -96,7 +99,7 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
   const viewingPublished = data.source === "published" || showPublished;
   const source: DataSource = { kind: viewingPublished ? "published" : "draft", viewAs };
   return (
-    <div>
+    <CatalogContext value={catalog}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="mr-auto">
           <p className="text-sm">
@@ -161,6 +164,6 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
         calendar={config.calendar}
         empty={`This ${spec.items.length === 0 ? "dashboard" : "page"} is empty.${data.canEdit ? " Choose Edit to add visuals." : ""}`}
       />
-    </div>
+    </CatalogContext>
   );
 }

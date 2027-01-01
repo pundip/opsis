@@ -1,0 +1,42 @@
+{
+  "description": "The limits of a visual package, and what is looked for in its code. Read by Opsis (backend/opsis/visuals/package.py) and by the command npx opsis-viz (sdk/visuals/opsis-viz.mjs), so that both say the same. What the scan finds is a warning: the sandbox is what stops it (ADR-042). Every repeat in an expression is bounded, or stops at a character it does not start with: the code may be hostile.",
+  "sdkVersions": ["1.0"],
+  "reservedIds": ["area", "bar", "combo", "kpi", "line", "pie", "scatter", "slicer", "table", "text"],
+  "limits": {
+    "zipBytes": 5242880,
+    "unpackedBytes": 15728640,
+    "files": 20,
+    "manifestBytes": 204800,
+    "sampleBytes": 1048576,
+    "iconBytes": 51200
+  },
+  "fileName": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+  "ignored": ["__MACOSX", ".DS_Store", "Thumbs.db", "desktop.ini"],
+  "scripts": ["js", "mjs", "cjs", "jsx", "ts", "tsx"],
+  "expected": ["md", "txt", "json", "css", "svg", "png"],
+  "exportsCreate": "\\bexport\\s{1,9}(?:async\\s{1,9})?(?:function|const|let|var|class)\\s{1,9}create\\b|\\bexport\\s{0,9}\\{[^{}]{0,2000}\\bcreate\\b",
+  "scan": {
+    "entry": [
+      { "find": "\\bfetch\\s{0,9}\\(", "what": "fetch", "why": "the sandbox refuses every request" },
+      { "find": "\\bXMLHttpRequest\\b", "what": "XMLHttpRequest", "why": "the sandbox refuses every request" },
+      { "find": "\\b(?:WebSocket|EventSource|WebTransport)\\b", "what": "a live connection", "why": "the sandbox refuses every request" },
+      { "find": "\\bsendBeacon\\b", "what": "sendBeacon", "why": "the sandbox refuses every request" },
+      { "find": "\\bRTCPeerConnection\\b", "what": "WebRTC", "why": "the sandbox does not have it" },
+      { "find": "\\bdocument\\s{0,9}\\.\\s{0,9}cookie\\b", "what": "document.cookie", "why": "the sandbox has no cookies, and reading them is an error" },
+      { "find": "\\b(?:localStorage|sessionStorage|indexedDB)\\b", "what": "browser storage", "why": "the sandbox has none, and using it is an error" },
+      { "find": "\\b(?:window|self|globalThis)\\s{0,9}\\.\\s{0,9}(?:parent|top|opener)\\b|\\b(?:parent|top)\\s{0,9}\\.\\s{0,9}(?:document|location|frames|postMessage)\\b", "what": "the page around it", "why": "the sandbox shuts it off, and everything goes through `host`" },
+      { "find": "\\bwindow\\s{0,9}\\.\\s{0,9}open\\s{0,9}\\(", "what": "window.open", "why": "the sandbox opens no windows" },
+      { "find": "\\blocation\\s{0,9}\\.\\s{0,9}(?:href\\s{0,9}=|assign\\s{0,9}\\(|replace\\s{0,9}\\()", "what": "its own address", "why": "a visual that leaves its page is shown as failed" },
+      { "find": "\\beval\\s{0,9}\\(|\\bnew\\s{1,9}Function\\s{0,9}\\(", "what": "code made from text", "why": "the sandbox refuses it" },
+      { "find": "\\bnew\\s{1,9}(?:Shared)?Worker\\s{0,9}\\(|\\bserviceWorker\\b", "what": "a worker", "why": "the sandbox refuses it" },
+      { "find": "\\bcreateElement\\s{0,9}\\(\\s{0,9}[\"'`](?:link|iframe|object|embed|meta)[\"'`]", "what": "an element for outside content", "why": "the sandbox refuses it" },
+      { "find": "\\b(?:createElement|append)\\s{0,9}\\(\\s{0,9}[\"'`](?:a|area)[\"'`]|<a(?:rea)?\\s[^<>]{0,200}\\bhref\\b", "what": "a link", "why": "the sandbox has none: for something to click, use a <button>" },
+      { "find": "(?:^|[;}\\n])[ \\t]{0,40}import(?![\\w$])\\s{0,9}(?:[\"'{*]|[\\w$]{1,60}\\s{0,9}(?:,|from\\b))|\\bimport\\s{0,9}\\((?!\\s{0,9}[\"'][^\"'\\n]{1,200}[\"']\\)\\.\\w{1,60}\\s{0,9}[}|\\[<])", "what": "another module", "why": "a visual is one file: put everything in it, and take ECharts or D3 from host.lib" },
+      { "find": "https?://(?!www\\.w3\\.org/)[\\w-]", "what": "an address of another site", "why": "the sandbox refuses every request" }
+    ],
+    "style": [
+      { "find": "@import\\b", "what": "@import", "why": "the sandbox refuses every request" },
+      { "find": "url\\(\\s{0,9}[\"']?(?!data:|[#\"')\\s])", "what": "a file or an address in url()", "why": "only data: addresses work" }
+    ]
+  }
+}

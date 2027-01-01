@@ -2,6 +2,7 @@
   "id": "scatter",
   "name": "Scatter plot",
   "version": "1.0.0",
+  "author": "Opsis",
   "description": "Plot one point per item to show how two measures relate.",
   "roles": {
     "detail": { "kind": "dimension", "min": 1, "max": 1, "label": "One point per" },
@@ -19,5 +20,5 @@
   "aiHints": "Use to look for a relationship between two measures across many items (for example gift count against total amount per donor). Colour by keeps the three largest groups and combines the rest into Other. Set a limit; thousands of points are slow and unreadable.",
   "defaultSize": { "w": 6, "h": 7 },
   "minSize": { "w": 3, "h": 4 },
-  "capabilities": { "crossFilter": false, "drillDown": false }
+  "capabilities": []
 }

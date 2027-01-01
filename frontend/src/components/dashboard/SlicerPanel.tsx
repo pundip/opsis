@@ -20,7 +20,7 @@ import { removeItems, shareOn, sharing } from "../../lib/pages";
 import { type Field as ModelField, GRAIN_LABELS, type Grain } from "../../lib/semantic";
 import { asDefault, levelsOf, selectedIn, selectionLabel } from "../../lib/slicers";
 import { DATE_MODES, SLICER_KINDS, bind, has, kindFor, suits, withField, withLevels, withOptions, withType } from "../../lib/slicerSetup";
-import { manifests } from "../../visuals/registry";
+import { useCatalog } from "../../visuals/catalog";
 import { Button, Field, Input, Select } from "../ui";
 import { itemName } from "./itemName";
 import { PageField } from "./PageField";
@@ -68,6 +68,7 @@ function Check({ checked, disabled, onChange, children }: { checked: boolean; di
 }
 
 export function SlicerPanel({ item, spec, state, calendar, datasets, used, effects, onChange, onSpec, onPage, onRemove }: Props) {
+  const catalog = useCatalog();
   const slicer = item.slicer!;
   const entries: Binding[] = item.bindings?.field ?? [];
   const own = levelsOf(item).map((level) => level.field.split(".")[0]!);
@@ -115,7 +116,7 @@ export function SlicerPanel({ item, spec, state, calendar, datasets, used, effec
 
   const reactions = effects?.[item.id] ?? {};
   const named = (how: string, slicers = false) =>
-    spec.items.filter((other) => reactions[other.id] === how && isSlicer(other) === slicers).map(itemName).join(", ");
+    spec.items.filter((other) => reactions[other.id] === how && isSlicer(other) === slicers).map((other) => itemName(other, catalog)).join(", ");
   const does = [
     ["Filters", named("filter")],
     ["Highlights the selected part of", named("highlight")],
@@ -328,7 +329,7 @@ export function SlicerPanel({ item, spec, state, calendar, datasets, used, effec
                   <Check
                     key={page.id}
                     checked={there.length > 0}
-                    onChange={(on) => onSpec((current) => (on ? shareOn(current, item.id, page.id) : removeItems(current, there, manifests)))}
+                    onChange={(on) => onSpec((current) => (on ? shareOn(current, item.id, page.id) : removeItems(current, there, catalog.of)))}
                   >
                     {page.title}
                   </Check>

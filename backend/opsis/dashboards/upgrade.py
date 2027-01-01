@@ -25,7 +25,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from opsis.dashboards import interactions
-from opsis.dashboards.manifests import Manifest
+from opsis.dashboards.manifests import Manifest, manifest_of
 from opsis.dashboards.tables import Tables, item_blocks, table_of
 from opsis.semantic.model import Problem
 from opsis.semantic.relationships import within_two_steps
@@ -33,7 +33,7 @@ from opsis.semantic.relationships import within_two_steps
 Spec = dict[str, Any]
 # What only a specVersion 2 spec has. A spec with any of it was written for v2, whatever
 # number it carries, so v1's rules are not for it.
-NEW_IN_ITEMS = ("page", "slicer")
+NEW_IN_ITEMS = ("page", "slicer", "visualVersion")
 
 
 def needs_upgrade(spec: Any) -> bool:
@@ -98,8 +98,7 @@ class _Reach:
         self.items = {
             item["id"]: item
             for item in spec["items"]
-            if item.get("dataset") is not None
-            and (manifests.get(item["visual"]) or {}).get("roles")
+            if item.get("dataset") is not None and (manifest_of(item, manifests) or {}).get("roles")
         }
         self._blocks = {key: item_blocks(item, tables) for key, item in self.items.items()}
         self._two_steps: dict[str, set[str]] = {}

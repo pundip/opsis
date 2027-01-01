@@ -16,6 +16,7 @@ services:
       - ./frontend/src/visuals:/app/visuals:ro
       - ./spec:/app/spec:ro
       - ./docs/guide:/app/guide:ro
+      - ./sdk/visuals/AUTHORING_PROMPT.md:/app/AUTHORING_PROMPT.md:ro
       - ./branding.json:/app/branding.json:ro
 
   web:
@@ -58,6 +59,8 @@ services:
       - ./spec:/app/spec:ro
       - ./frontend/src/visuals:/app/visuals:ro
       - ./docs/guide:/app/guide:ro
+      # The kit for writing visuals: its examples and the cases it shares with Opsis.
+      - ./sdk/visuals:/repo/sdk/visuals:ro
       - ./.env.local.example:/repo/.env.local.example:ro
       - ./.env.server.example:/repo/.env.server.example:ro
     depends_on:

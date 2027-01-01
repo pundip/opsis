@@ -1,11 +1,9 @@
-"""The v2 draft schemas in spec/drafts/v2 (milestone V0 of BUILD_BRIEF_V2.md).
+"""The schemas in spec/, and the examples in spec/drafts/v2 where they began (milestone V0
+of BUILD_BRIEF_V2.md; the last drafts moved into spec/ in V5).
 
-Nothing in the app reads the drafts. These checks keep them honest until each one
-moves into spec/ with its milestone (the workspace model and the semantic query moved
-in V2, transforms in V3, dashboards in V4): every draft is a valid JSON Schema whose
-references resolve, every example validates, documents made by today's code (the demo
-data) survive the migrations planned in spec/drafts/v2/README.md, and the drafts refuse
-what the designs say they refuse.
+Every schema is a valid JSON Schema whose references resolve, every example validates,
+documents made by today's code (the demo data) survive the migrations described in
+spec/drafts/v2/README.md, and the schemas refuse what the designs say they refuse.
 """
 
 from __future__ import annotations
@@ -29,12 +27,12 @@ SPEC_DIR = Path("/app/spec")
 DRAFTS = SPEC_DIR / "drafts" / "v2"
 EXAMPLES = DRAFTS / "examples"
 VISUALS_DIR = Path("/app/visuals")
-DRAFT_NAMES = {"visual-manifest.schema.json", "visual-package.schema.json"}
-# Promoted into spec/ in V2, V3 and V4; their examples stay with the drafts' examples.
-PROMOTED = {
+# The schemas that began as drafts, and have examples there.
+WITH_EXAMPLES = {
     "dashboard.schema.json",
     "semantic-query.schema.json",
     "transform.schema.json",
+    "visual-package.schema.json",
     "workspace-model.schema.json",
 }
 CALENDAR = CalendarConfig(fiscal_year_start_month=7)
@@ -44,14 +42,9 @@ def _load(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _schemas() -> dict[str, dict[str, Any]]:
-    """The v1 schemas, with each draft in place of the file it replaces."""
-    schemas = {path.name: _load(path) for path in SPEC_DIR.glob("*.schema.json")}
-    schemas.update({path.name: _load(path) for path in DRAFTS.glob("*.schema.json")})
-    return schemas
-
-
-SCHEMAS = _schemas()
+SCHEMAS: dict[str, dict[str, Any]] = {
+    path.name: _load(path) for path in SPEC_DIR.glob("*.schema.json")
+}
 REGISTRY: Registry[Any] = Registry().with_resources(
     (schema["$id"], Resource.from_contents(schema)) for schema in SCHEMAS.values()
 )
@@ -74,28 +67,32 @@ def _references(node: Any) -> list[str]:
     return []
 
 
-def test_every_draft_is_a_valid_schema_whose_references_resolve() -> None:
-    assert {path.name for path in DRAFTS.glob("*.schema.json")} == DRAFT_NAMES
-    for name in DRAFT_NAMES:
-        schema = _load(DRAFTS / name)
-        Draft202012Validator.check_schema(schema)
-        assert schema["$id"] == f"https://opsis.invalid/spec/{name}"
-        assert schema["description"].startswith("DRAFT for v2")
-        resolver = REGISTRY.resolver(base_uri=schema["$id"])
-        for reference in _references(schema):
-            resolver.lookup(reference)  # raises when it points nowhere
+def test_no_draft_is_left() -> None:
+    assert list(DRAFTS.glob("*.schema.json")) == []
+    assert set(SCHEMAS) >= WITH_EXAMPLES
+
+
+@pytest.mark.parametrize("name", sorted(SCHEMAS))
+def test_every_schema_is_valid_and_its_references_resolve(name: str) -> None:
+    schema = SCHEMAS[name]
+    Draft202012Validator.check_schema(schema)
+    assert schema["$id"] == f"https://opsis.invalid/spec/{name}"
+    assert "DRAFT" not in schema["description"]
+    resolver = REGISTRY.resolver(base_uri=schema["$id"])
+    for reference in _references(schema):
+        resolver.lookup(reference)  # raises when it points nowhere
 
 
 @pytest.mark.parametrize("path", sorted(EXAMPLES.glob("*.json")), ids=lambda p: p.name)
 def test_every_example_validates(path: Path) -> None:
     schema = f"{path.name.split('.')[0]}.schema.json"
-    assert schema in DRAFT_NAMES | PROMOTED
+    assert schema in WITH_EXAMPLES
     assert problems(schema, _load(path)) == []
 
 
-def test_examples_cover_every_draft() -> None:
+def test_examples_cover_every_schema_that_was_a_draft() -> None:
     covered = {f"{path.name.split('.')[0]}.schema.json" for path in EXAMPLES.glob("*.json")}
-    assert covered == (DRAFT_NAMES | PROMOTED) - {"visual-manifest.schema.json"}  # via package
+    assert covered == WITH_EXAMPLES
 
 
 @pytest.mark.parametrize("path", sorted(EXAMPLES.glob("dashboard.*.json")), ids=lambda p: p.name)
@@ -246,23 +243,15 @@ def test_planned_join_rules(models: dict[str, Any], expected: dict[str, tuple[An
     assert problems("workspace-model.schema.json", document) == []
 
 
-def test_built_in_manifests_fit_the_draft_after_their_planned_change() -> None:
+def test_built_in_manifests_are_valid_and_are_not_packages() -> None:
     paths = sorted(VISUALS_DIR.glob("*/manifest.json"))
     assert len(paths) >= 9
     for path in paths:
         manifest = _load(path)
-        flags = manifest.get("capabilities") or {}
-        changed = {
-            **manifest,
-            "author": "Opsis",
-            "capabilities": [
-                name
-                for name, flag in (("crossFilter", "crossFilter"), ("drill", "drillDown"))
-                if flags.get(flag)
-            ],
-        }
-        assert problems("visual-manifest.schema.json", changed) == [], path.parent.name
-        assert problems("visual-package.schema.json", changed) != []  # not a package
+        assert problems("visual-manifest.schema.json", manifest) == [], path.parent.name
+        assert manifest["author"] == "Opsis"
+        assert isinstance(manifest["capabilities"], list)
+        assert problems("visual-package.schema.json", manifest) != []
 
 
 SLICER = {
@@ -271,6 +260,13 @@ SLICER = {
     "position": {"x": 0, "y": 0, "w": 3, "h": 4},
     "bindings": {"field": ["demo_regions.state"]},
     "slicer": {"type": "list"},
+}
+
+IMPORTED = {
+    "id": "i",
+    "visual": "acme_gauge",
+    "position": {"x": 0, "y": 0, "w": 3, "h": 4},
+    "bindings": {"value": ["demo_gifts.total"]},
 }
 
 
@@ -298,6 +294,8 @@ def _relationship(**extra: Any) -> dict[str, Any]:
             _dashboard({**SLICER, "slicer": {"type": "list", "default": "VIC"}}),
         ),
         ("dashboard.schema.json", _dashboard({**SLICER, "visual": "bar"})),
+        ("dashboard.schema.json", _dashboard({**SLICER, "visualVersion": "1.0.0"})),
+        ("dashboard.schema.json", _dashboard({**IMPORTED, "visualVersion": "1.0"})),
         (
             "dashboard.schema.json",
             {**_dashboard(), "interactions": {"matrix": {"s": {"t": "dim"}}}},
@@ -319,11 +317,14 @@ def _relationship(**extra: Any) -> dict[str, Any]:
         ("semantic-query.schema.json", {"measures": ["a.b"], "filters": [{"or": []}]}),
     ],
 )
-def test_drafts_refuse(schema: str, document: Any) -> None:
+def test_schemas_refuse(schema: str, document: Any) -> None:
     assert problems(schema, document) != []
 
 
-def test_a_draft_relationship_with_both_directions_is_accepted() -> None:
+def test_a_relationship_with_both_directions_is_accepted() -> None:
     both = _relationship(crossFilter="both", securityFilter="both")
     assert problems("workspace-model.schema.json", both) == []
     assert problems("dashboard.schema.json", _dashboard(SLICER)) == []
+    assert (
+        problems("dashboard.schema.json", _dashboard({**IMPORTED, "visualVersion": "1.10.0"})) == []
+    )

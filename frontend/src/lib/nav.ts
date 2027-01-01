@@ -26,6 +26,7 @@ const RULES: NavRule[] = [
     permission: "datasets:edit",
     feature: "scheduledRefresh",
   },
+  { path: "/visuals", label: "Visuals", group: "Admin", permission: "visuals:manage" },
   { path: "/users", label: "Users", group: "Admin", permission: "users:manage" },
   { path: "/audit", label: "Audit log", group: "Admin", permission: "audit:view" },
   { path: "/settings", label: "Settings", group: "Admin", permission: "settings:manage" },

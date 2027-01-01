@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://opsis.invalid/spec/visual-manifest.schema.json",
   "title": "Opsis visual manifest",
-  "description": "DRAFT for v2 (promoted in V5, ADR-034). One manifest format for built-in visuals (frontend/src/visuals/<id>/manifest.json) and imported visual packages (manifest.json in an .opsisviz file, which must also pass visual-package.schema.json). The editor builds field wells from roles and the config panel from configSchema; the backend and the agent use the same file to list visuals and check dashboard items. Changes from v1: `capabilities` is a list (v1 had an object of two flags), `author` is new, and the package fields are defined here.",
+  "description": "Describes one visual. One format for the built-in visuals (frontend/src/visuals/<id>/manifest.json) and for imported packages (manifest.json in an .opsisviz file, which must also pass visual-package.schema.json). The editor builds field wells from roles and the options panel from configSchema; the backend and the agent use the same file to list visuals and check dashboard items.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "name", "version", "description", "roles", "configSchema"],
@@ -16,14 +16,15 @@
     "version": {
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
-      "description": "Semantic version. Dashboards record the version of a package they use."
+      "maxLength": 20,
+      "description": "Three numbers, as in 1.4.0. Dashboards record the version of a package they use."
     },
     "author": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Built-ins say Opsis." },
     "description": { "type": "string", "minLength": 1, "maxLength": 300 },
     "roles": {
       "type": "object",
       "description": "Field wells. Keys are role names used in items[].bindings. Use an empty object for visuals with no data (text).",
-      "propertyNames": { "pattern": "^[a-z][a-zA-Z0-9]{0,31}$" },
+      "propertyNames": { "pattern": "^[a-z][a-zA-Z0-9_]{0,31}$" },
       "additionalProperties": { "$ref": "#/$defs/role" }
     },
     "configSchema": {

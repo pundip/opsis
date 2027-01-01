@@ -1,0 +1,179 @@
+{
+  "description": "Packages, and what is wrong with each. Opsis (backend/tests/test_visual_package.py) and the command npx opsis-viz (opsis-viz.test.mjs) must both find exactly this. A case starts from `base`: `manifest` changes its manifest (null takes a key away), `files` adds files (null takes one away; {\"repeat\", \"times\"} makes a large one), and `folder` puts them all in one folder. `problems` and `warnings` are the places named, each once; `says` are words that must be in a message.",
+  "base": {
+    "manifest.json": {
+      "id": "test_bars",
+      "name": "Test bars",
+      "version": "1.0.0",
+      "author": "Test",
+      "description": "Bars for the tests.",
+      "sdkVersion": "1.0",
+      "entry": "visual.js",
+      "sampleData": "sample-data.json",
+      "roles": {
+        "category": { "kind": "dimension", "min": 1, "max": 1, "label": "Category" },
+        "value": { "kind": "measure", "min": 1, "max": 3, "label": "Value" },
+        "day": { "kind": "dimension", "min": 0, "max": 1, "types": ["time"] }
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "colour": { "type": "string", "format": "color", "title": "Colour", "default": "#1a7f4b" },
+          "labels": { "type": "boolean", "title": "Labels", "default": true },
+          "place": { "type": "string", "enum": ["left", "right"], "title": "Place", "default": "left" },
+          "gap": { "type": "number", "minimum": 0, "maximum": 1, "title": "Gap", "default": 0.2 },
+          "periods": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 2 },
+            "maxItems": 4,
+            "title": "Periods",
+            "default": [20, 50]
+          }
+        }
+      },
+      "capabilities": ["crossFilter"]
+    },
+    "visual.js": "export function create(host) {\n  return { update() {}, destroy() {} };\n}\n",
+    "sample-data.json": {
+      "fields": [
+        { "name": "sales.region", "label": "Region", "type": "string", "role": "category" },
+        { "name": "sales.total", "label": "Total", "type": "decimal", "role": "value", "format": "currency_aud" }
+      ],
+      "columns": [["North", "South", null], [10.5, 20, null]]
+    }
+  },
+  "cases": [
+    { "name": "the base is right" },
+    { "name": "everything in one folder", "folder": "test-bars" },
+    {
+      "name": "what other programs add is ignored",
+      "files": { "__MACOSX/._visual.js": "x", ".DS_Store": "x", "README.md": "# Test bars", "LICENSE": "MIT" }
+    },
+    { "name": "no manifest", "files": { "manifest.json": null }, "problems": ["manifest.json"], "says": ["no manifest.json"] },
+    { "name": "a manifest that is not JSON", "files": { "manifest.json": "{ id: 'x' }" }, "problems": ["manifest.json"], "says": ["not valid JSON"] },
+    { "name": "a manifest that is not an object", "files": { "manifest.json": "[]" }, "problems": ["manifest.json#/"] },
+    { "name": "a number that JSON does not have", "files": { "manifest.json": "{ \"id\": NaN }" }, "problems": ["manifest.json"] },
+    { "name": "a folder inside", "files": { "lib/more.css": "a{}" }, "problems": ["lib/more.css"], "says": ["in a folder"] },
+    { "name": "a file name with a space", "files": { "my notes.txt": "x" }, "problems": ["my notes.txt"] },
+    { "name": "names that differ only in capitals", "files": { "Visual.js": "x" }, "problems": ["Visual.js"], "says": ["two files of this name"] },
+    { "name": "too many files", "files": { "a1.txt": "x", "a2.txt": "x", "a3.txt": "x", "a4.txt": "x", "a5.txt": "x", "a6.txt": "x", "a7.txt": "x", "a8.txt": "x", "a9.txt": "x", "b1.txt": "x", "b2.txt": "x", "b3.txt": "x", "b4.txt": "x", "b5.txt": "x", "b6.txt": "x", "b7.txt": "x", "b8.txt": "x", "b9.txt": "x" }, "problems": [""], "says": ["21 files"] },
+    { "name": "too much unpacked", "files": { "visual.js": { "repeat": "0123456789abcdef", "times": 1000000 } }, "problems": [""], "says": ["more than 15.0 MB"] },
+    { "name": "a second file of code", "files": { "helpers.js": "export const a = 1;" }, "problems": ["helpers.js"], "says": ["one file of code"] },
+    { "name": "TypeScript left in", "files": { "visual.ts": "x" }, "problems": ["visual.ts"] },
+    { "name": "a file nobody uses", "files": { "photo.webp": "x" }, "warnings": ["photo.webp"] },
+    { "name": "the entry is missing", "files": { "visual.js": null }, "problems": ["manifest.json#/entry"], "says": ["no file 'visual.js'"] },
+    { "name": "the sample data is missing", "files": { "sample-data.json": null }, "problems": ["manifest.json#/sampleData"] },
+    { "name": "the id of a built-in visual", "manifest": { "id": "bar" }, "problems": ["manifest.json#/id"], "says": ["built in"] },
+    { "name": "the id of the slicer", "manifest": { "id": "slicer" }, "problems": ["manifest.json#/id"] },
+    { "name": "an id with a dash", "manifest": { "id": "test-bars" }, "problems": ["manifest.json#/id"] },
+    { "name": "no author", "manifest": { "author": null }, "problems": ["manifest.json#/"], "says": ["author"] },
+    { "name": "a version of two numbers", "manifest": { "version": "1.0" }, "problems": ["manifest.json#/version"] },
+    { "name": "an id that ends with a line break", "manifest": { "id": "test_bars\n" }, "problems": ["manifest.json#/id"] },
+    { "name": "a version that ends with a line break", "manifest": { "version": "1.0.0\n" }, "problems": ["manifest.json#/version"] },
+    { "name": "an SDK that is not there yet", "manifest": { "sdkVersion": "2.0" }, "problems": ["manifest.json#/sdkVersion"], "says": ["SDK 1.0"] },
+    { "name": "an entry outside the package", "manifest": { "entry": "../visual.js" }, "problems": ["manifest.json#/entry"] },
+    { "name": "a key the format does not have", "manifest": { "permissions": ["network"] }, "problems": ["manifest.json#/"], "says": ["permissions"] },
+    { "name": "a library that is not provided", "manifest": { "libraries": ["lodash@4"] }, "problems": ["manifest.json#/libraries/0"] },
+    {
+      "name": "a role with an axis to choose",
+      "manifest": {
+        "roles": {
+          "category": { "kind": "dimension", "min": 1, "max": 1 },
+          "value": { "kind": "measure", "min": 1, "max": 3, "axis": true }
+        }
+      },
+      "problems": ["manifest.json#/roles/value/axis"]
+    },
+    { "name": "a role name with an underscore", "manifest": { "roles": { "category": { "kind": "dimension", "min": 1, "max": 1 }, "value": { "kind": "measure", "min": 1, "max": 1 }, "last_year": { "kind": "measure", "min": 0, "max": 1 } } } },
+    { "name": "a role name with a hyphen", "manifest": { "roles": { "category": { "kind": "dimension", "min": 1, "max": 1 }, "value": { "kind": "measure", "min": 1, "max": 1 }, "last-year": { "kind": "measure", "min": 0, "max": 1 } } }, "problems": ["manifest.json#/roles"] },
+    { "name": "capabilities the old way", "manifest": { "capabilities": { "crossFilter": true } }, "problems": ["manifest.json#/capabilities"] },
+    { "name": "an unknown capability", "manifest": { "capabilities": ["crossFilter", "print"] }, "problems": ["manifest.json#/capabilities/1"] },
+    {
+      "name": "options without a title or a default",
+      "manifest": { "configSchema": { "type": "object", "additionalProperties": false, "properties": { "a": { "type": "string", "default": "x" }, "b": { "type": "boolean", "title": "B" } } } },
+      "problems": ["manifest.json#/configSchema/properties/a", "manifest.json#/configSchema/properties/b"]
+    },
+    {
+      "name": "options that let anything through",
+      "manifest": { "configSchema": { "type": "object", "properties": {} } },
+      "problems": ["manifest.json#/configSchema"]
+    },
+    {
+      "name": "options with what the panel does not show",
+      "manifest": { "configSchema": { "type": "object", "additionalProperties": false, "properties": { "a": { "type": "string", "title": "A", "default": "x", "pattern": "^(a+)+$" }, "b": { "$ref": "https://example.com/x.json" } } } },
+      "problems": ["manifest.json#/configSchema/properties/a", "manifest.json#/configSchema/properties/b"],
+      "says": ["pattern"]
+    },
+    {
+      "name": "defaults that do not fit",
+      "manifest": { "configSchema": { "type": "object", "additionalProperties": false, "properties": {
+        "a": { "type": "string", "format": "color", "title": "A", "default": "red" },
+        "b": { "type": "string", "enum": ["x", "y"], "title": "B", "default": "z" },
+        "c": { "type": "integer", "minimum": 5, "title": "C", "default": 1 },
+        "d": { "type": "array", "items": { "type": "integer" }, "maxItems": 2, "title": "D", "default": [1, 2, 3] },
+        "e": { "type": "integer", "title": "E", "default": 1.5 }
+      } } },
+      "problems": [
+        "manifest.json#/configSchema/properties/a/default",
+        "manifest.json#/configSchema/properties/b/default",
+        "manifest.json#/configSchema/properties/c/default",
+        "manifest.json#/configSchema/properties/d/default",
+        "manifest.json#/configSchema/properties/e/default"
+      ]
+    },
+    {
+      "name": "lists of small objects",
+      "manifest": { "configSchema": { "type": "object", "additionalProperties": false, "properties": {
+        "bands": { "type": "array", "maxItems": 5, "title": "Bands", "default": [{ "from": 0, "colour": "#ff0000" }], "items": {
+          "type": "object", "additionalProperties": false, "required": ["from"],
+          "properties": { "from": { "type": "number", "title": "From" }, "colour": { "type": "string", "format": "color" } }
+        } }
+      } } }
+    },
+    { "name": "no function create", "files": { "visual.js": "export default {}" }, "warnings": ["visual.js"], "says": ["export function create"] },
+    { "name": "create exported as a bundler writes it", "files": { "visual.js": "var a=()=>({update(){},destroy(){}});export{a as create};" } },
+    { "name": "create as a constant", "files": { "visual.js": "export const create = (host) => ({ update() {}, destroy() {} });" } },
+    {
+      "name": "code that tries what the sandbox refuses",
+      "files": { "visual.js": "import x from 'https://cdn.example.com/x.js';\nexport function create(host) {\n  fetch('/api/me');\n  const c = document.cookie;\n  window.parent.postMessage(c, '*');\n  return { update() { eval('1'); }, destroy() { localStorage.clear(); } };\n}\n" },
+      "warnings": ["visual.js:1", "visual.js:1", "visual.js:3", "visual.js:4", "visual.js:5", "visual.js:6", "visual.js:6"],
+      "says": ["fetch", "document.cookie", "the page around it", "browser storage", "code made from text", "another module", "an address of another site"]
+    },
+    { "name": "a link and a hint by name", "files": { "visual.js": "export function create(host) {\n  const made = [document.createElement('a'), document.createElement(\"link\")];\n  return { update() {}, destroy() {} };\n}\n" }, "warnings": ["visual.js:2", "visual.js:2"], "says": ["a link", "an element for outside content"] },
+    { "name": "a link as D3 makes it", "files": { "visual.js": "export function create(host) {\n  svg.append(\"g\").append(\"a\").attr(\"href\", \"#\");\n  return { update() {}, destroy() {} };\n}\n" }, "warnings": ["visual.js:2"], "says": ["a link"] },
+    { "name": "a link in HTML text", "files": { "visual.js": "export function create(host) {\n  list.innerHTML = '<p><a class=\"x\" href=\"#\">more</a></p>';\n  return { update() {}, destroy() {} };\n}\n" }, "warnings": ["visual.js:2"], "says": ["a link"] },
+    {
+      "name": "types in comments, and a module that is really loaded",
+      "files": {
+        "visual.js": "/** @type {import(\"../opsis-visual\").Create} */\nexport function create(host) {\n  /** @type {import('./x').Value | null} */\n  return { update() {}, destroy() {} };\n}\nconst more = () => {import(\"./more.js\").then(run)};\n"
+      },
+      "warnings": ["visual.js:6"]
+    },
+    {
+      "name": "words that only look like it",
+      "files": { "visual.js": "// See http://www.w3.org/2000/svg. We do not fetch anything, and parent is a node here.\nexport function create(host) {\n  const node = { parent: 1, top: 2, cookie: 3 };\n  const important = node.parent;\n  const at = d => d.important (node.top);\n  let\n  important,\n  importance;\n  document.createElement('article').append('a b', 'a <abbr>href</abbr>');\n  return { update() {}, destroy() {} };\n}\n" }
+    },
+    {
+      "name": "a style with addresses",
+      "manifest": { "style": "visual.css" },
+      "files": { "visual.css": "@import 'https://example.com/a.css';\n.a { background: url(data:image/png;base64,AA) }\n.b { background: url('https://example.com/x.png') }\n.c { mask: url(#shape) }\n" },
+      "warnings": ["visual.css:1", "visual.css:3"]
+    },
+    { "name": "an icon that is not an image", "manifest": { "icon": "icon.png" }, "files": { "icon.png": "hello" }, "problems": ["icon.png"] },
+    { "name": "an icon that is too large", "manifest": { "icon": "icon.svg" }, "files": { "icon.svg": { "repeat": "<svg></svg>", "times": 6000 } }, "problems": ["icon.svg"], "says": ["64 kB"] },
+    { "name": "an icon", "manifest": { "icon": "icon.svg" }, "files": { "icon.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>" } },
+    { "name": "sample data that is too large", "files": { "sample-data.json": { "repeat": "[1,2,3,4,5,6,7,8]", "times": 70000 } }, "problems": ["sample-data.json"], "says": ["1.1 MB"] },
+    { "name": "sample data as rows", "files": { "sample-data.json": "[{\"region\": \"North\", \"total\": 1}]" }, "problems": ["sample-data.json#/"] },
+    { "name": "sample data with a column missing", "files": { "sample-data.json": { "fields": [{ "name": "a.b", "label": "B", "type": "string", "role": "category" }], "columns": [] } }, "problems": ["sample-data.json#/columns"] },
+    { "name": "sample data of uneven length", "files": { "sample-data.json": { "fields": [{ "name": "a.b", "label": "B", "type": "string", "role": "category" }, { "name": "a.c", "label": "C", "type": "integer", "role": "value" }], "columns": [["x", "y"], [1]] } }, "warnings": ["sample-data.json#/columns"], "says": ["they have 2, 1. Opsis uses the first 1 of each"] },
+    { "name": "sample data with a highlighted part of uneven length", "files": { "sample-data.json": { "fields": [{ "name": "a.b", "label": "B", "type": "string", "role": "category" }, { "name": "a.c", "label": "C", "type": "integer", "role": "value" }], "columns": [["x", "y"], [1, 2]], "highlight": [["x", "y"], [1, null, 3]] } }, "warnings": ["sample-data.json#/highlight"], "says": ["they have 2, 3. Opsis uses the first 2 of each"] },
+    { "name": "sample data with an empty highlighted part", "files": { "sample-data.json": { "fields": [{ "name": "a.b", "label": "B", "type": "string", "role": "category" }, { "name": "a.c", "label": "C", "type": "integer", "role": "value" }], "columns": [["x", "y"], [1, 2]], "highlight": [] } }, "problems": ["sample-data.json#/highlight"], "says": ["2 fields and 0 columns"] },
+    { "name": "sample data for a role that is not there", "files": { "sample-data.json": { "fields": [{ "name": "a.b", "label": "B", "type": "string", "role": "category" }, { "name": "a.c", "label": "C", "type": "integer", "role": "size" }], "columns": [["x"], [1]] } }, "problems": ["sample-data.json#/fields", "sample-data.json#/fields"], "says": ["no role 'size'", "'value' takes 1 to 3"] },
+    { "name": "sample data of the wrong types", "files": { "sample-data.json": { "fields": [{ "name": "a.b", "label": "B", "type": "string", "role": "category" }, { "name": "a.c", "label": "C", "type": "integer", "role": "value" }, { "name": "a.d", "label": "D", "type": "date", "role": "day" }], "columns": [["x", "y"], [1, "2"], ["2026-03-31", "31/03/2026"]] } }, "problems": ["sample-data.json#/columns/1/1", "sample-data.json#/columns/2/1"], "says": ["not in quotes", "2026-03-31"] },
+    { "name": "sample data with text where a date belongs", "files": { "sample-data.json": { "fields": [{ "name": "a.b", "label": "B", "type": "string", "role": "category" }, { "name": "a.c", "label": "C", "type": "string", "role": "value" }, { "name": "a.d", "label": "D", "type": "string", "role": "day" }], "columns": [["x"], ["y"], ["z"]] } }, "problems": ["sample-data.json#/fields/1/type", "sample-data.json#/fields/2/type"] },
+    { "name": "sample data with a part highlighted", "files": { "sample-data.json": { "fields": [{ "name": "a.b", "label": "B", "type": "string", "role": "category" }, { "name": "a.c", "label": "C", "type": "float", "role": "value" }], "columns": [["x", "y"], [1, 2.5]], "rowCount": 2, "truncated": false, "highlight": [["x", "y"], [0.5, null]] } } },
+    { "name": "sample data that miscounts", "files": { "sample-data.json": { "fields": [{ "name": "a.b", "label": "B", "type": "string", "role": "category" }, { "name": "a.c", "label": "C", "type": "float", "role": "value" }], "columns": [["x", "y"], [1, 2.5]], "rowCount": 3 } }, "warnings": ["sample-data.json#/rowCount"], "says": ["It says 3, and there are 2 rows"] },
+    { "name": "a visual without data", "manifest": { "roles": {}, "sampleData": null, "capabilities": null }, "files": { "sample-data.json": null } }
+  ]
+}

@@ -65,7 +65,9 @@ lists the relationships.
 }
 ```
 - `id`: unique in the dashboard; letters, digits, `_` and `-`, starting with a letter.
-- `visual` and the role names in `bindings` come from list_visuals.
+- `visual` and the role names in `bindings` come from list_visuals. It also has the visuals this \
+workspace has imported, which work the same way. Leave `visualVersion` out of a new item: Opsis \
+fills in the newest version.
 - `position`: grid cells. `x` 0 to 11, `x + w` at most 12, `y` counts rows downward. Items must \
 not overlap. A good layout: KPI cards (w 3, h 3) across the top at y 0, two charts side by side \
 (w 6, h 7) at y 3, a wide table (w 12, h 8) below.
@@ -104,10 +106,10 @@ and `scope` (`"dashboard"` to filter every page). list_visuals explains them.
 
 ## Edit interactions
 `interactions.matrix` says what a selection in one item does to another: `filter` (also when the \
-matrix says nothing), `highlight` (bar and pie only: the selected part stands out from the whole) \
-or `none`. `{"s_region": {"kpi_total": "none"}}` leaves kpi_total alone whatever region is \
-selected. To set the first one: `{"op": "add", "path": "/interactions/matrix", "value": \
-{"s_region": {"kpi_total": "none"}}}`.
+matrix says nothing), `highlight` (bar, pie and some imported visuals: the selected part \
+stands out from the whole) or `none`. `{"s_region": {"kpi_total": "none"}}` leaves kpi_total \
+alone whatever region is selected. To set the first one: `{"op": "add", "path": \
+"/interactions/matrix", "value": {"s_region": {"kpi_total": "none"}}}`.
 
 ## Pages
 A dashboard without `pages` is one page. With `"pages": [{"id": "p1", "title": "Overview"}, \

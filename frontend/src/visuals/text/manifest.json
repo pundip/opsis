@@ -2,6 +2,7 @@
   "id": "text",
   "name": "Text",
   "version": "1.0.0",
+  "author": "Opsis",
   "description": "A heading, note or explanation written in Markdown.",
   "roles": {},
   "configSchema": {
@@ -14,5 +15,5 @@
   "aiHints": "Use for section headings and short explanations. Supports headings, bold, italic, lists and links. It has no data bindings.",
   "defaultSize": { "w": 12, "h": 2 },
   "minSize": { "w": 2, "h": 1 },
-  "capabilities": { "crossFilter": false, "drillDown": false }
+  "capabilities": []
 }

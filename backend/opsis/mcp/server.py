@@ -32,7 +32,8 @@ from starlette.types import Receive, Scope, Send
 from opsis import __version__
 from opsis.auth.principal import Principal
 from opsis.mcp import guide, tools
-from opsis.services import dashboards, tokens, users
+from opsis.services import tokens, users
+from opsis.services import visuals as catalogue
 from opsis.services.query import QueryRuntime
 from opsis.settings import Settings, is_loopback
 
@@ -232,7 +233,8 @@ class OpsisMcp:
         if key == "guide":
             return guide.GUIDE, "text/markdown"
         if key == "visuals":
-            manifests = list(dashboards.manifests(self.settings).values())
+            with self.session_factory() as db:
+                manifests = catalogue.available(db, self.settings)
             return json.dumps(manifests, indent=1), "application/json"
         if key in SCHEMA_RESOURCES:
             path = self.settings.spec_dir / SCHEMA_RESOURCES[key]

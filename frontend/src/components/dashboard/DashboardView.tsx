@@ -7,7 +7,7 @@ import { FiltersBar } from "./FiltersBar";
 import type { TileProps } from "./ItemFrame";
 import { type PageEditing, PageTabs } from "./PageTabs";
 
-interface Props extends Omit<TileProps, "item" | "editing"> {
+interface Props extends Omit<TileProps, "item" | "editing" | "inPanel"> {
   /** What to say of a page with nothing on it. */
   empty: ReactNode;
   editing?: CanvasEditing;

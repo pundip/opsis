@@ -22,6 +22,7 @@
 // API at the root and the sub-path (compose.fakellm.yml), Claude's in server mode.
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { GuardError, ROOT, TestStack, guard, refuse, secret } from "./test-stack.mjs";
 
@@ -116,10 +117,17 @@ function up(stack, config) {
   build = false;
 }
 
-if (!existsSync(join(ROOT, "e2e", "node_modules"))) {
-  if (exec("npm", ["install"], { cwd: join(ROOT, "e2e") }) !== 0) process.exit(1);
-  if (exec("npx", ["playwright", "install", "chromium"], { cwd: join(ROOT, "e2e") }) !== 0) process.exit(1);
+/** Chromium runs every test. Firefox and WebKit run the one on what an imported visual
+ * cannot do, because each browser has a sandbox of its own (e2e/tests/visual-sandbox.spec.ts). */
+function missingBrowsers() {
+  const playwright = createRequire(join(ROOT, "e2e", "package.json"))("@playwright/test");
+  return ["chromium", "firefox", "webkit"].filter((name) => !existsSync(playwright[name].executablePath()));
 }
+
+const e2e = { cwd: join(ROOT, "e2e") };
+if (!existsSync(join(e2e.cwd, "node_modules")) && exec("npm", ["install"], e2e) !== 0) process.exit(1);
+const missing = missingBrowsers();
+if (missing.length > 0 && exec("npx", ["playwright", "install", ...missing], e2e) !== 0) process.exit(1);
 
 const failed = [];
 try {

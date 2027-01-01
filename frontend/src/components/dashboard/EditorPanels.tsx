@@ -2,15 +2,12 @@
 import { useState } from "react";
 import { ApiError } from "../../lib/api";
 import {
-  type Binding,
   type FilterControl,
   type FilterType,
   type Item,
   type Page,
   type Spec,
   bindingField,
-  bindingAxis,
-  bindingGrain,
   defaultConfig,
   newId,
   useDashboardVersion,
@@ -21,19 +18,16 @@ import { countChanges, diffLines, withContext } from "../../lib/diff";
 import { authorOf, timeAgo } from "../../lib/format";
 import { isSlicer } from "../../lib/interactions";
 import { usedIds } from "../../lib/pages";
-import { type Field as ModelField, GRAIN_LABELS, type Grain, RELATIVE_RANGES } from "../../lib/semantic";
-import { manifests, visualList } from "../../visuals/registry";
+import { type Field as ModelField, RELATIVE_RANGES } from "../../lib/semantic";
+import { compareVersions, useCatalog, withVisual } from "../../visuals/catalog";
 import { ConfigForm } from "../ConfigForm";
 import { Badge, Button, ErrorNote, Field, Input, Select } from "../ui";
+import { FieldWells, fieldLabel } from "./FieldWells";
 import { itemName } from "./itemName";
+import { missingVisual } from "./ItemFrame";
 import { PageField } from "./PageField";
 
 const SECTION = "border-t border-zinc-200 pt-3 dark:border-zinc-800";
-const short = (ref: string) => ref.split(".")[1]?.replace(/_/g, " ") ?? ref;
-
-function fieldLabel(fields: ModelField[], ref: string): string {
-  return fields.find((f) => f.ref === ref)?.label ?? short(ref);
-}
 
 // ---- the selected visual --------------------------------------------------------------
 
@@ -50,57 +44,24 @@ interface ItemPanelProps {
 }
 
 export function ItemPanel({ item, pages, dataset, datasets, fields, onChange, onPage, onRemove }: ItemPanelProps) {
-  // Drag and drop: a field from the list (from undefined) or from another role.
-  const [dragging, setDragging] = useState<{ ref: string; from?: string } | null>(null);
-  const [over, setOver] = useState<string | null>(null);
-  const manifest = manifests[item.visual];
-  if (!manifest) return <p className="text-sm text-red-700">There is no visual called "{item.visual}".</p>;
-  const roles = Object.entries(manifest.roles);
-  type Rule = (typeof roles)[number][1];
-  const bindings = item.bindings ?? {};
-  const boundRefs = Object.values(bindings).flat().map(bindingField);
-  const setAll = (all: Record<string, Binding[]>) => {
-    const still = new Set(Object.values(all).flat().map(bindingField));
-    onChange({ ...item, bindings: all, sort: item.sort?.filter((s) => still.has(s.field)) });
-  };
-  const setBindings = (role: string, next: Binding[]) => setAll({ ...bindings, [role]: next });
-  const hasGrain = Object.values(bindings).flat().some((b) => bindingGrain(b));
-  const fits = (rule: Rule, field: ModelField) =>
-    (field.kind === "dimension" || (field.kind === "measure" && field.dataset === dataset)) &&
-    (rule.kind === "any" || rule.kind === field.kind) &&
-    (!rule.types || field.kind !== "dimension" || rule.types.includes(field.type));
-  // A date on a chart starts grouped by month; a table shows each value.
-  const firstEntry = (field: ModelField): Binding => {
-    const grain =
-      field.type === "time" && item.visual !== "table" && !hasGrain
-        ? field.grains?.includes("month")
-          ? "month"
-          : field.grains?.[0]
-        : undefined;
-    return grain ? { field: field.ref, grain } : field.ref;
-  };
-  /** Add a field to a role, or move it there from the role it was dragged from. */
-  const place = (role: string, rule: Rule, field: ModelField, from?: string) => {
-    const target = bindings[role] ?? [];
-    if (from === role || target.length >= rule.max || !fits(rule, field)) return;
-    if (!from) {
-      setBindings(role, [...target, firstEntry(field)]);
-      return;
-    }
-    const moved = (bindings[from] ?? []).find((e) => bindingField(e) === field.ref) ?? field.ref;
-    // A right-hand axis only means something in a role that has axes.
-    const entry: Binding =
-      typeof moved === "string" || rule.axis || !moved.axis ? moved : moved.grain ? { field: moved.field, grain: moved.grain } : moved.field;
-    setAll({ ...bindings, [from]: (bindings[from] ?? []).filter((e) => bindingField(e) !== field.ref), [role]: [...target, entry] });
-  };
-  const dragged = dragging ? fields.find((f) => f.ref === dragging.ref) : undefined;
-  const endDrag = () => {
-    setDragging(null);
-    setOver(null);
-  };
-  const palette = fields.filter(
-    (f) => (f.kind === "dimension" || (f.kind === "measure" && f.dataset === dataset)) && !boundRefs.includes(f.ref),
-  );
+  const catalog = useCatalog();
+  const manifest = catalog.of(item);
+  if (!manifest) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-red-700 dark:text-red-400">{missingVisual(item)}</p>
+        <Button variant="danger" onClick={onRemove}>
+          Remove this visual
+        </Button>
+      </div>
+    );
+  }
+  const newer = catalog
+    .versions(item.visual)
+    .filter((other) => other.package?.enabled && compareVersions(other.version, manifest.version) > 0)
+    .at(-1);
+  const hasData = Object.keys(manifest.roles).length > 0;
+  const boundRefs = Object.values(item.bindings ?? {}).flat().map(bindingField);
 
   return (
     <div className="space-y-3">
@@ -109,180 +70,46 @@ export function ItemPanel({ item, pages, dataset, datasets, fields, onChange, on
           id="item-visual"
           value={item.visual}
           onChange={(event) => {
-            const next = manifests[event.target.value]!;
-            const kept = Object.fromEntries(Object.entries(bindings).filter(([role]) => role in next.roles));
-            onChange({ ...item, visual: next.id, bindings: kept, config: defaultConfig(next), sort: undefined });
+            const next = catalog.of({ visual: event.target.value });
+            if (next) onChange(withVisual(item, next));
           }}
         >
-          {visualList.map((visual) => (
+          {catalog.builtIn.map((visual) => (
             <option key={visual.id} value={visual.id}>
               {visual.name}
             </option>
           ))}
+          {(catalog.imported.length > 0 || manifest.package) && (
+            <optgroup label="Imported">
+              {catalog.imported.map((visual) => (
+                <option key={visual.id} value={visual.id}>
+                  {visual.name}
+                </option>
+              ))}
+              {manifest.package && !catalog.imported.some((visual) => visual.id === manifest.id) && <option value={manifest.id}>{manifest.name}</option>}
+            </optgroup>
+          )}
         </Select>
         <p className="mt-1 text-xs text-zinc-500">{manifest.description}</p>
+        {manifest.package && (
+          <p className="mt-1 text-xs text-zinc-500">
+            Imported: version {manifest.version}, by {manifest.author}.{" "}
+            {newer && (
+              <button type="button" className="text-brand underline" onClick={() => onChange(withVisual(item, newer))}>
+                Use version {newer.version}
+              </button>
+            )}
+          </p>
+        )}
       </Field>
-      <Field label="Title" htmlFor="item-title" hint="Leave empty to use the measure names.">
+      <Field label="Title" htmlFor="item-title" hint={`Leave empty to use the ${manifest.package ? "visual's name" : "measure names"}.`}>
         <Input id="item-title" value={item.title ?? ""} onChange={(e) => onChange({ ...item, title: e.target.value || undefined })} />
       </Field>
       <PageField pages={pages} page={item.page} onPage={onPage} />
 
-      {roles.length > 0 && (
+      {hasData && (
         <div className={`${SECTION} space-y-3`}>
-          <Field label="Dataset" htmlFor="item-dataset">
-            <Select
-              id="item-dataset"
-              value={dataset ?? ""}
-              onChange={(e) => onChange({ ...item, dataset: e.target.value || undefined, bindings: {}, sort: undefined, filters: undefined, segments: undefined })}
-            >
-              <option value="">Choose a dataset</option>
-              {datasets.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          {dataset && palette.length > 0 && (
-            <div>
-              <p id="fields-hint" className="mb-1 text-xs text-zinc-500">
-                Drag a field into a role below, or choose it under Add a field.
-              </p>
-              <ul aria-label="Fields" aria-describedby="fields-hint" className="flex max-h-40 flex-wrap gap-1 overflow-auto">
-                {palette.map((field) => (
-                  <li
-                    key={field.ref}
-                    draggable
-                    title={field.ref}
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData("text/plain", field.ref);
-                      event.dataTransfer.effectAllowed = "copy";
-                      setDragging({ ref: field.ref });
-                    }}
-                    onDragEnd={endDrag}
-                    className={`cursor-grab rounded border px-1.5 py-0.5 text-xs ${
-                      field.kind === "measure"
-                        ? "border-sky-300 bg-sky-50 dark:border-sky-800 dark:bg-sky-950/40"
-                        : "border-zinc-300 bg-white dark:border-zinc-700 dark:bg-zinc-900"
-                    }`}
-                  >
-                    {field.label}
-                    {field.dataset !== dataset ? ` (${field.dataset})` : ""}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {dataset &&
-            roles.map(([role, rule]) => {
-              const entries = bindings[role] ?? [];
-              const eligible = fields.filter((f) => !boundRefs.includes(f.ref) && fits(rule, f));
-              const count = rule.min === rule.max ? `${rule.min}` : `${rule.min} to ${rule.max}`;
-              const accepts = dragged !== undefined && dragging?.from !== role && entries.length < rule.max && fits(rule, dragged);
-              return (
-                <fieldset
-                  key={role}
-                  data-role={role}
-                  className={`rounded-md ${over === role ? "outline outline-2 outline-brand" : accepts ? "outline-1 outline-dashed outline-zinc-400" : ""}`}
-                  onDragOver={(event) => {
-                    if (!accepts) return;
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = dragging?.from ? "move" : "copy";
-                    if (over !== role) setOver(role);
-                  }}
-                  onDragLeave={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver((now) => (now === role ? null : now));
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    if (dragged && accepts) place(role, rule, dragged, dragging?.from);
-                    endDrag();
-                  }}
-                >
-                  <legend className="mb-1 text-sm font-medium">
-                    {rule.label ?? role} <span className="font-normal text-zinc-500">({count})</span>
-                  </legend>
-                  <ul className="space-y-1">
-                    {entries.map((entry, index) => {
-                      const ref = bindingField(entry);
-                      const field = fields.find((f) => f.ref === ref);
-                      const replace = (next: Binding) => setBindings(role, entries.map((e, i) => (i === index ? next : e)));
-                      return (
-                        <li
-                          key={ref}
-                          draggable
-                          title={`${ref}: drag it to another role to move it`}
-                          onDragStart={(event) => {
-                            event.dataTransfer.setData("text/plain", ref);
-                            event.dataTransfer.effectAllowed = "move";
-                            setDragging({ ref, from: role });
-                          }}
-                          onDragEnd={endDrag}
-                          className="flex cursor-grab items-center gap-1 rounded-md bg-zinc-100 px-2 py-1 text-sm dark:bg-zinc-800"
-                        >
-                          <span className="mr-auto truncate">{fieldLabel(fields, ref)}</span>
-                          {field?.type === "time" && item.visual !== "table" && (
-                            <select
-                              aria-label={`Group ${fieldLabel(fields, ref)} by`}
-                              className="rounded border border-zinc-300 bg-transparent text-xs dark:border-zinc-600"
-                              value={bindingGrain(entry) ?? ""}
-                              onChange={(e) => replace(e.target.value ? { field: ref, grain: e.target.value as Grain } : ref)}
-                            >
-                              <option value="">Each value</option>
-                              {(field.grains ?? []).map((grain) => (
-                                <option key={grain} value={grain}>
-                                  {GRAIN_LABELS[grain]}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                          {rule.axis && (
-                            <select
-                              aria-label={`Value axis for ${fieldLabel(fields, ref)}`}
-                              title="Which value axis this measure is drawn against. Use the right axis for a measure in a different unit, such as a count next to an amount."
-                              className="rounded border border-zinc-300 bg-transparent text-xs dark:border-zinc-600"
-                              value={bindingAxis(entry)}
-                              onChange={(e) => replace(e.target.value === "right" ? { field: ref, axis: "right" } : ref)}
-                            >
-                              <option value="left">Left axis</option>
-                              <option value="right">Right axis</option>
-                            </select>
-                          )}
-                          <button
-                            type="button"
-                            aria-label={`Remove ${fieldLabel(fields, ref)}`}
-                            className="px-1 text-zinc-500 hover:text-red-700"
-                            onClick={() => setBindings(role, entries.filter((_, i) => i !== index))}
-                          >
-                            ×
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  {entries.length < rule.max && (
-                    <Select
-                      aria-label={`Add a field to ${rule.label ?? role}`}
-                      className="mt-1"
-                      value=""
-                      onChange={(event) => {
-                        const field = fields.find((f) => f.ref === event.target.value);
-                        if (field) place(role, rule, field);
-                      }}
-                    >
-                      <option value="">Add a field...</option>
-                      {eligible.map((f) => (
-                        <option key={f.ref} value={f.ref}>
-                          {f.label}
-                          {f.dataset !== dataset ? ` (${f.dataset})` : ""}
-                          {f.kind === "measure" ? " · measure" : ""}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </fieldset>
-              );
-            })}
+          <FieldWells item={item} manifest={manifest} dataset={dataset} datasets={datasets} fields={fields} onChange={onChange} />
           {dataset && (
             <div className="grid grid-cols-2 gap-2">
               <Field label="Sort by" htmlFor="item-sort">
@@ -326,7 +153,8 @@ export function ItemPanel({ item, pages, dataset, datasets, fields, onChange, on
         <ConfigForm
           key={`${item.id}-${item.visual}`}
           schema={manifest.configSchema}
-          value={item.config ?? {}}
+          // With the defaults: the form would add them itself, and that would count as an edit.
+          value={{ ...defaultConfig(manifest), ...item.config }}
           onChange={(config) => onChange({ ...item, config })}
           idPrefix={`cfg-${item.id}`}
         />
@@ -366,8 +194,9 @@ export function FiltersPanel({ spec, fields, onChange }: FiltersPanelProps) {
     return wanted === "dateRange" ? "multiSelect" : wanted;
   };
   const pages = spec.pages ?? [];
+  const catalog = useCatalog();
   // What shows no data, such as text, has nothing to filter.
-  const items = spec.items.filter((item) => isSlicer(item) || Object.keys(manifests[item.visual]?.roles ?? {}).length > 0);
+  const items = spec.items.filter((item) => isSlicer(item) || Object.keys(catalog.of(item)?.roles ?? {}).length > 0);
   const byPage = pages.length > 1 ? pages.map((page) => ({ title: page.title, items: items.filter((i) => i.page === page.id) })) : [{ title: "", items }];
   return (
     <div className="space-y-3">
@@ -453,7 +282,7 @@ export function FiltersPanel({ spec, fields, onChange }: FiltersPanelProps) {
                             })
                           }
                         />
-                        <span className="truncate">{itemName(target)}</span>
+                        <span className="truncate">{itemName(target, catalog)}</span>
                       </label>
                     ))}
                   </div>

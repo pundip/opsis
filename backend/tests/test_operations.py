@@ -24,6 +24,7 @@ from opsis.db.models import (
     ShareLink,
     User,
     UserLink,
+    VisualPackage,
 )
 from opsis.db.models import Session as SessionRow
 from opsis.errors import ApiError
@@ -198,6 +199,15 @@ def test_the_clean_up_removes_what_has_ended(db: Session) -> None:
         Job(type="dataset.refresh", dedupe_key="dataset:1", status="succeeded", finished_at=old,
             created_at=old + timedelta(hours=1)),  # the latest for its dataset: kept
         Job(type="dataset.refresh", dedupe_key="dataset:2", status="succeeded", finished_at=recent, created_at=recent),
+        *(
+            VisualPackage(
+                visual=name, version="1.0.0", manifest={}, file=b"x", sha256="e" * 64, size=1,
+                uploaded_at=uploaded, installed_at=installed,
+            )
+            for name, uploaded, installed in (
+                ("forgotten", old, None), ("new", recent, None), ("installed", old, old),
+            )
+        ),
     ])  # fmt: skip
     db.commit()
     counts = maintenance.clean_up(db, make_settings(), NOW)
@@ -207,6 +217,7 @@ def test_the_clean_up_removes_what_has_ended(db: Session) -> None:
         "passwordLinks": 1,
         "shareLinks": 1,
         "signInFailures": 1,
+        "visualUploads": 1,
         "jobs": 1,
     }
     assert db.scalars(select(SessionRow.id)).all() == ["active"]

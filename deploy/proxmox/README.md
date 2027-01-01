@@ -208,6 +208,11 @@ location /opsis/ {
 }
 ```
 
+Opsis sends its own security headers, and they differ from page to page. Pass them on, and
+add no `Content-Security-Policy` of your own at this path: it would stop imported visuals,
+whose tiles then say "The visual did not load." (In Nginx, an `add_header` in the `server`
+block also applies to a `location` that has none itself.) An `X-Frame-Options` does no harm.
+
 The `proxytest` profile uses a block like this on a laptop
 (`deploy/proxytest/nginx.conf`), where it is tested by `npm run smoke`.
 

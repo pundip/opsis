@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from opsis.dashboards import slicers
-from opsis.dashboards.manifests import Manifest
+from opsis.dashboards.manifests import Manifest, can, manifest_of
 from opsis.dashboards.tables import Tables, bound_fields, item_blocks
 from opsis.semantic.calendar import CalendarConfig
 from opsis.semantic.reach import Block
@@ -36,8 +36,7 @@ Filter = dict[str, Any]
 
 
 def capability(item: Item, manifests: Mapping[str, Manifest], name: str) -> bool:
-    manifest = manifests.get(str(item.get("visual")))
-    return bool(((manifest or {}).get("capabilities") or {}).get(name))
+    return can(manifest_of(item, manifests), name)
 
 
 def can_cross_filter(item: Item, manifests: Mapping[str, Manifest]) -> bool:
@@ -229,7 +228,7 @@ def effects(
     shown = [
         (item, item_blocks(item, tables))
         for item in spec["items"]
-        if slicers.is_slicer(item) or (manifests.get(item["visual"]) or {}).get("roles")
+        if slicers.is_slicer(item) or (manifest_of(item, manifests) or {}).get("roles")
     ]
     result: dict[str, dict[str, str]] = {}
     for source in _sources(spec, manifests):

@@ -38,6 +38,7 @@ from opsis.api import (
     tokens,
     transforms,
     user_guide,
+    visuals,
     workspace_model,
 )
 from opsis.api.errors import ApiError, install_error_handlers
@@ -52,13 +53,14 @@ from opsis.settings import Settings, load_settings
 
 log = logging.getLogger("opsis")
 
-# No inline scripts: the injected config is a JSON data block, not executable.
+# No inline scripts: the injected config is a JSON data block, not executable. frame-src is
+# for imported visuals, and also keeps one from sending its frame to another site.
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
-    "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    "frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 )
-BACKEND_PREFIXES = ("api/", "mcp/", "healthz")
+BACKEND_PREFIXES = ("api/", "mcp/", "healthz", "visual-frames/")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -158,7 +160,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not path.startswith(f"{base}/api/docs"):
             headers.setdefault("Content-Security-Policy", CSP)
         # No HSTS: it applies to the whole domain, so it is the proxy's decision.
-        if inside:
+        # Nor a cookie with the page of an imported visual: it is the same for everyone.
+        if inside and not path.startswith(f"{base}/visual-frames/"):
             cookies.ensure_csrf_cookie(request, response, settings)
         return response
 
@@ -185,6 +188,8 @@ def register_feature_routers(api: APIRouter, settings: Settings) -> None:
     if settings.sql_lab_on:
         api.include_router(sql_lab.router)
     api.include_router(dashboards.router)
+    api.include_router(visuals.router)
+    api.include_router(visuals.frames_router)
     api.include_router(tokens.router)
     api.include_router(admin.audit_router)
     api.include_router(user_guide.router)

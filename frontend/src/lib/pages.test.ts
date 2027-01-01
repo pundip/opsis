@@ -17,11 +17,8 @@ import {
   usedIds,
 } from "./pages";
 
-const manifests = {
-  bar: { capabilities: { crossFilter: true, highlight: true } },
-  line: { capabilities: { crossFilter: true } },
-  kpi: {},
-};
+const visualOf: Parameters<typeof removeItems>[2] = ({ visual }) =>
+  ({ bar: { capabilities: ["crossFilter" as const, "highlight" as const] }, line: { capabilities: ["crossFilter" as const] } })[visual];
 const visual = (id: string, page?: string, extra: Partial<Item> = {}): Item => ({
   id, visual: "bar", position: { x: 0, y: 0, w: 6, h: 4 }, ...(page ? { page } : {}), ...extra,
 });
@@ -71,14 +68,14 @@ describe("pages", () => {
     expect(order(movePage(spec, "two", -1))).toEqual(["two", "one", "three"]);
     expect(order(movePage(spec, "two", 1))).toEqual(["one", "three", "two"]);
     expect(movePage(spec, "one", -1)).toBe(spec);
-    const less = removePage(spec, "two", manifests);
+    const less = removePage(spec, "two", visualOf);
     expect(order(less)).toEqual(["one", "three"]);
     expect(ids(less.items)).toEqual(["a", "s", "t"]);
     expect(less.filters![0]!.targets).toEqual(["a"]);
     expect(less.interactions).toEqual({ crossFilter: true, matrix: { s: { a: "highlight" } } });
     expect(less.items.map((item) => item.slicer?.scope)).toEqual([undefined, undefined, { pages: ["one"] }]);
     const last = dashboard([visual("a", "one")], { pages: [two[0]!] });
-    expect(removePage(last, "one", manifests)).toBe(last);
+    expect(removePage(last, "one", visualOf)).toBe(last);
   });
 });
 
@@ -98,10 +95,10 @@ describe("items", () => {
       filters: [{ id: "f", type: "search", field: "x.y", targets: ["a"] }, { id: "g", type: "search", field: "x.y" }],
       interactions: { matrix: { a: { b: "none" }, b: { a: "none", c: "none" }, c: { a: "none" } } },
     });
-    const less = removeItems(spec, ["a"], manifests);
+    const less = removeItems(spec, ["a"], visualOf);
     expect(less.filters).toEqual([{ id: "f", type: "search", field: "x.y", targets: [] }, { id: "g", type: "search", field: "x.y" }]);
     expect(less.interactions!.matrix).toEqual({ b: { c: "none" } });
-    expect(removeItems(less, ["c"], manifests).interactions!.matrix).toBeUndefined();
+    expect(removeItems(less, ["c"], visualOf).interactions!.matrix).toBeUndefined();
   });
 
   it("move to the bottom of another page", () => {
@@ -114,10 +111,10 @@ describe("items", () => {
     const spec = dashboard([visual("a"), visual("b"), slicer("s")], {
       interactions: { matrix: { a: { b: "highlight" }, b: { a: "none" }, s: { a: "highlight", b: "none" } } },
     });
-    expect(updateItem(spec, { ...find(spec, "a"), visual: "line" }, manifests).interactions!.matrix).toEqual({
+    expect(updateItem(spec, { ...find(spec, "a"), visual: "line" }, visualOf).interactions!.matrix).toEqual({
       a: { b: "highlight" }, b: { a: "none" }, s: { b: "none" },
     });
-    expect(updateItem(spec, { ...find(spec, "a"), visual: "kpi" }, manifests).interactions!.matrix).toEqual({ b: { a: "none" }, s: { b: "none" } });
+    expect(updateItem(spec, { ...find(spec, "a"), visual: "kpi" }, visualOf).interactions!.matrix).toEqual({ b: { a: "none" }, s: { b: "none" } });
   });
 });
 
@@ -141,22 +138,22 @@ describe("slicers that share a selection", () => {
   it("change together where they have to", () => {
     const first = find(shared, "s");
     const field = { field: ["gifts.fund"] };
-    const other = updateItem(shared, { ...first, title: "Fund", bindings: field, slicer: { ...first.slicer!, type: "tiles", multi: false, default: undefined } }, manifests);
+    const other = updateItem(shared, { ...first, title: "Fund", bindings: field, slicer: { ...first.slicer!, type: "tiles", multi: false, default: undefined } }, visualOf);
     const copy = find(other, "s_1");
     expect(copy).toMatchObject({ bindings: field, slicer: { type: "list", multi: false, syncGroup: "s" } }); // a list can share with tiles
     expect(copy.slicer!.default).toBeUndefined();
     expect(copy.title).toBeUndefined();
-    const ranged = updateItem(other, { ...find(other, "s"), slicer: { type: "between", syncGroup: "s", default: { min: 5 } } }, manifests);
+    const ranged = updateItem(other, { ...find(other, "s"), slicer: { type: "between", syncGroup: "s", default: { min: 5 } } }, visualOf);
     expect(find(ranged, "s_1").slicer).toMatchObject({ type: "between", default: { min: 5 } });
-    const dates = updateItem(ranged, { ...find(ranged, "s"), slicer: { type: "date", dateMode: "after", syncGroup: "s" } }, manifests);
+    const dates = updateItem(ranged, { ...find(ranged, "s"), slicer: { type: "date", dateMode: "after", syncGroup: "s" } }, visualOf);
     expect(find(dates, "s_1").slicer).toMatchObject({ type: "date", dateMode: "after" });
   });
 
   it("are a slicer of its own again when the others are gone", () => {
-    expect(find(removeItems(shared, ["s_1"], manifests), "s").slicer!.syncGroup).toBeUndefined();
+    expect(find(removeItems(shared, ["s_1"], visualOf), "s").slicer!.syncGroup).toBeUndefined();
     // The copy keeps the name its selection has in links.
-    expect(find(removeItems(shared, ["s"], manifests), "s_1").slicer!.syncGroup).toBe("s");
-    expect(ids(removePage(shared, "two", manifests).items)).toEqual(["s", "a"]);
+    expect(find(removeItems(shared, ["s"], visualOf), "s_1").slicer!.syncGroup).toBe("s");
+    expect(ids(removePage(shared, "two", visualOf).items)).toEqual(["s", "a"]);
   });
 });
 

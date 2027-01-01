@@ -19,6 +19,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     String,
     Text,
@@ -441,6 +442,47 @@ class ModelProposal(Base):
     applied_version: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VisualPackage(Base):
+    """An imported visual's package (.opsisviz): one waiting to be tried out and installed
+    (`installed_at` is null), or one installed version of a visual."""
+
+    __tablename__ = "visual_packages"
+    __table_args__ = (
+        Index(
+            "uq_visual_packages_installed",
+            "visual",
+            "version",
+            unique=True,
+            postgresql_where=text("installed_at IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    visual: Mapped[str] = mapped_column(String(32))  # the id in its manifest
+    version: Mapped[str] = mapped_column(String(20))
+    # JSON, not JSONB: the order of its roles and options is the author's.
+    manifest: Mapped[dict[str, Any]] = mapped_column(JSON)
+    icon: Mapped[str | None] = mapped_column(Text)  # as a data address
+    warnings: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    # The file as it was uploaded, at most 5 MB. Only read when asked for.
+    file: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    size: Mapped[int] = mapped_column(Integer)
+    uploaded_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    installed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    installed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    enabled: Mapped[bool] = mapped_column(default=True, server_default=true())
 
 
 class AccessToken(Base):

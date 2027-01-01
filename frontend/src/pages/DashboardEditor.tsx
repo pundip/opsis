@@ -20,7 +20,6 @@ import {
   type Spec,
   type ViewState,
   EMPTY_STATE,
-  defaultConfig,
   newId,
   tableOf,
   useDashboard,
@@ -32,6 +31,7 @@ import {
   useSaveDashboard,
   useSchemas,
   useValidateSpec,
+  useVisualPackages,
 } from "../lib/dashboard";
 import { useHistory } from "../lib/history";
 import { SLICER, isSlicer } from "../lib/interactions";
@@ -39,7 +39,7 @@ import { addPage, currentPage, moveToPage, movePage, placeFor, removeItems, remo
 import { useModels } from "../lib/semantic";
 import { kindFor } from "../lib/slicerSetup";
 import { useChartTheme } from "../lib/theme";
-import { manifests, visualList } from "../visuals/registry";
+import { CatalogContext, catalogOf, withVisual } from "../visuals/catalog";
 
 const MonacoJson = lazy(() => import("../components/dashboard/MonacoJson"));
 
@@ -163,6 +163,9 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
   // A change that arrived from elsewhere while this editor was open.
   const [remote, setRemote] = useState<RemoteChange | null>(null);
   const models = useModels();
+  // What the dashboard came with, for a visual that was installed since the page was opened.
+  const packages = useVisualPackages();
+  const catalog = useMemo(() => catalogOf([...(packages.data ?? []), ...dashboard.packages]), [packages.data, dashboard.packages]);
   const theme = useChartTheme(spec.theme);
   const dirty = spec !== saved;
   const page = currentPage(spec, state)?.id;
@@ -226,9 +229,9 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
 
   const datasets = useMemo(() => (models.data ?? []).filter((m) => m.hasData).map((m) => m.dataset), [models.data]);
   const usedDatasets = useMemo(() => {
-    const read = spec.items.filter((i) => !isSlicer(i)).map((i) => tableOf(i, manifests[i.visual]));
+    const read = spec.items.filter((i) => !isSlicer(i)).map((i) => tableOf(i, catalog.of(i)));
     return [...new Set(read.filter((d): d is string => Boolean(d)))].sort();
-  }, [spec.items]);
+  }, [spec.items, catalog]);
   const fieldsByDataset = useFieldsFor(usedDatasets);
   const allFields = useMemo(() => {
     const seen = new Set<string>();
@@ -263,9 +266,9 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
     return () => window.removeEventListener("keydown", onKey);
   }, [history]);
 
-  const changeItem = (next: Item) => history.set((now) => updateItem(now, next, manifests));
+  const changeItem = (next: Item) => history.set((now) => updateItem(now, next, catalog.of));
   const removeItem = (id: string) => {
-    history.set((now) => removeItems(now, [id], manifests));
+    history.set((now) => removeItems(now, [id], catalog.of));
     setSelected(null);
   };
   const add = (prefix: string, size: { w: number; h: number }, rest: Omit<Item, "id" | "position" | "page">) => {
@@ -276,12 +279,15 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
     setInteracting(false);
     setTab("visual");
   };
-  const addVisual = (manifest: Manifest) =>
+  const addVisual = (manifest: Manifest) => {
+    const { visual, visualVersion, config: options } = withVisual({ id: "", visual: "", position: { x: 0, y: 0, w: 1, h: 1 } }, manifest);
     add("v", manifest.defaultSize ?? { w: 6, h: 6 }, {
-      visual: manifest.id,
+      visual,
+      ...(visualVersion ? { visualVersion } : {}),
       ...(Object.keys(manifest.roles).length ? { dataset: usedDatasets[0] ?? datasets[0], bindings: {} } : {}),
-      config: defaultConfig(manifest),
+      config: options,
     });
+  };
   const addSlicer = () => add("s", kindFor("list").size, { visual: SLICER, bindings: { field: [] }, slicer: { type: "list" } });
   /** Move the selected item to another page, and go there with it. */
   const toPage = (id: string) => {
@@ -301,7 +307,7 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
   ];
 
   return (
-    <div>
+    <CatalogContext value={catalog}>
       <LeaveGuard when={dirty} />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="mr-auto min-w-0">
@@ -381,7 +387,7 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
         <div className="min-w-0 flex-1">
           <div className="mb-3 flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Add a visual">
             <span className="mr-1 text-sm text-zinc-600 dark:text-zinc-400">Add:</span>
-            {visualList.map((manifest) => (
+            {catalog.builtIn.map((manifest) => (
               <Button key={manifest.id} onClick={() => addVisual(manifest)} title={manifest.description}>
                 {manifest.name}
               </Button>
@@ -389,6 +395,16 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
             <Button onClick={addSlicer} title="A filter on the page: a list, a dropdown, tiles, a range of numbers or dates, or a hierarchy">
               Slicer
             </Button>
+            {catalog.imported.length > 0 && (
+              <span role="group" aria-label="Imported visuals" className="flex flex-wrap items-center gap-1.5 border-l border-zinc-300 pl-2 dark:border-zinc-700">
+                {catalog.imported.map((manifest) => (
+                  <Button key={manifest.id} onClick={() => addVisual(manifest)} title={`${manifest.description} Imported, by ${manifest.author}.`}>
+                    {manifest.package?.icon && <img src={manifest.package.icon} alt="" className="size-4" />}
+                    {manifest.name}
+                  </Button>
+                ))}
+              </span>
+            )}
             <Button
               className="ml-auto"
               variant={interacting ? "primary" : "secondary"}
@@ -422,7 +438,7 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
                   items: current.items.map((i) => (positions[i.id] ? { ...i, position: positions[i.id]! } : i)),
                 })),
               above: interacting
-                ? (tile) => item && selects(spec, item) && <ReactionRow spec={spec} source={item} item={tile} effects={effects.data?.effects} onSpec={history.set} />
+                ? (tile) => item && selects(spec, item, catalog) && <ReactionRow spec={spec} source={item} item={tile} effects={effects.data?.effects} onSpec={history.set} />
                 : undefined,
             }}
             pageEditing={{
@@ -435,7 +451,7 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
               onMove: (pageId, by) => history.set((now) => movePage(now, pageId, by)),
               onRemove: (pageId) => {
                 const at = spec.pages!.findIndex((p) => p.id === pageId);
-                history.set((now) => removePage(now, pageId, manifests));
+                history.set((now) => removePage(now, pageId, catalog.of));
                 showPage((spec.pages![at - 1] ?? spec.pages![at + 1])?.id);
               },
             }}
@@ -484,9 +500,9 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
                   key={item.id}
                   item={item}
                   pages={spec.pages ?? []}
-                  dataset={tableOf(item, manifests[item.visual])}
+                  dataset={tableOf(item, catalog.of(item))}
                   datasets={datasets}
-                  fields={fieldsByDataset[tableOf(item, manifests[item.visual]) ?? ""] ?? []}
+                  fields={fieldsByDataset[tableOf(item, catalog.of(item)) ?? ""] ?? []}
                   onChange={changeItem}
                   onPage={toPage}
                   onRemove={() => removeItem(item.id)}
@@ -501,7 +517,7 @@ function Editor({ dashboard, config }: { dashboard: DashboardDetail; config: App
           </div>
         </aside>
       </div>
-    </div>
+    </CatalogContext>
   );
 }
 

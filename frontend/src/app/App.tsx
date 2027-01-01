@@ -27,6 +27,8 @@ import { PublicDashboard } from "../pages/PublicDashboard";
 import { SetPassword } from "../pages/SetPassword";
 import { Tokens } from "../pages/Tokens";
 import { Users } from "../pages/Users";
+import { VisualPlayground } from "../pages/VisualPlayground";
+import { Visuals } from "../pages/Visuals";
 import { GoogleReturn } from "../components/GoogleAccount";
 import { Layout } from "./Layout";
 
@@ -99,6 +101,8 @@ export function App() {
         return <Lineage />;
       case "/dashboards":
         return <Dashboards me={user} />;
+      case "/visuals":
+        return <Visuals />;
       case "/users":
         return <Users me={user} />;
       case "/audit":
@@ -150,6 +154,12 @@ export function App() {
           <>
             <Route path="/models" element={<Models me={user} />} />
             <Route path="/models/:dataset" element={<ModelDetail config={appConfig} me={user} />} />
+          </>
+        )}
+        {allowed("/visuals") && (
+          <>
+            <Route path="/visuals/uploads/:id" element={<VisualPlayground config={appConfig} />} />
+            <Route path="/visuals/installed/:visual/:version" element={<VisualPlayground config={appConfig} />} />
           </>
         )}
         <Route path="*" element={<Placeholder title="Page not found" missing />} />

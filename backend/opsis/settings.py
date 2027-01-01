@@ -200,6 +200,8 @@ class Settings(BaseSettings):
     plugins_dir: Path = Path("/app/plugins")
     spec_dir: Path = Path("/app/spec")
     visuals_dir: Path = Path("/app/visuals")
+    visual_libs_dir: Path = Path("/app/visual-libs")  # ECharts and D3 for imported visuals
+    visual_prompt: Path = Path("/app/AUTHORING_PROMPT.md")  # sdk/visuals/ in the source
     guide_dir: Path = Path("/app/guide")  # the user guide: docs/guide in the source
 
     log_level: Literal["debug", "info", "warning", "error"] = "info"

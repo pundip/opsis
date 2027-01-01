@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-01 (v2: V4 reviewed; V5 in progress; your stack runs V4)
+Last updated: 2027-01-01 (v2: V5 ready for your review; your stack runs V4)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -13,9 +13,76 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V2 Workspace model and Model view | Done, reviewed (ADR-039 accepted); your stack migrated, no result changed |
 | V3 Data prep | Done, reviewed (ADR-040 accepted); no result changed on your stack |
 | V4 Slicers | Done, reviewed (ADR-041 accepted); your stack upgraded, no result changed |
-| V5 Visual SDK | In progress |
+| V5 Visual SDK | Ready for review (ADR-042 proposed); your stack still runs V4 |
 | V6 Mobile | Not started |
 | V7 Export | Not started |
+
+## v2, V5: imported visuals and the visual SDK (ready for review)
+
+V5 lets an admin add visuals that Opsis does not come with, written by hand or by an AI, without changing or rebuilding it (BUILD_BRIEF_V2 section 6, on ADR-034). The choices made while building it, and the places it differs from the plan, are in ADR-042, proposed for this review. It adds one database migration (0016). Your stack still runs V4.
+
+### How to run it
+
+Your stack is not upgraded until you say so. To try V5 first, a demo on made-up data runs at http://localhost:24080 (Compose project `opsis-v5-demo`, reachable from this computer only):
+
+- The dashboard "Share prices (V5)" has the candlestick chart with a company slicer and a date slicer. Click a candle, or drag over several.
+- The dashboard "A visual that a local AI wrote (V5)" uses one as it came from the AI.
+- **Visuals** in the menu has the prompt for an AI, the import and the installed visuals. Another visual by the same AI waits there, to be tried in the playground and installed.
+
+To remove the demo after the review: `docker compose -p opsis-v5-demo down -v`. After an upgrade, "The candlestick example" in `sdk/visuals/README.md` says how to get the same dashboard in your own stack.
+
+### What V5 built
+
+- **A package format** (`.opsisviz`, a zip): a manifest in the format of the built-in visuals, one file of code, and optionally a style sheet, an icon and sample data (`spec/visual-package.schema.json`, `spec/visual-data.schema.json`). Limits and what is looked for in the code are in `spec/visual-package.rules.json`, which Opsis and the kit's command both read.
+- **The sandbox** (`opsis/visuals/`, `frontend/src/visuals/sandbox/`): each imported visual runs in a frame of its own, without an origin, network, cookies, storage or any way to the page around it. It gets the rows of its own tile, after row-level security, and sends back only what the contract allows, checked on arrival. One that crashes, hangs or floods the page shows an error in its tile with Reload, and the dashboard carries on.
+- **The Visuals page** (admins, `visuals:manage`): the prompt to give an AI, with your description in it; importing a package, its loose files, or an AI's whole answer pasted as text; the installed versions with who installed them and which dashboards use them; switching off and removing. Installs, upgrades and removals are in the audit log.
+- **The playground:** a visual before it is installed, with its sample data or one of your datasets, in any size, light and dark, with its options and with values selected, and a list of what it said and what the sandbox refused. What is wrong can be copied in words for the AI.
+- **In dashboards:** imported visuals are in the editor's toolbar with roles, options, filters, slicers, Edit interactions and cross-filtering like the built-in ones, in emails as tables, and on share links. A dashboard keeps the version it was made with until someone presses **Use version ...**.
+- **The agent:** `list_visuals` has installed visuals with their hints and a ready-made item; the guide and the assistant know of them. No new tools.
+- **The authoring kit** (`sdk/visuals/`): the specification, TypeScript types, a template, `npx opsis-viz validate` and `pack`, and `AUTHORING_PROMPT.md`, which stands on its own.
+- **The candlestick chart,** entirely through the kit: open, high, low and close by date, optional volume below, moving averages with periods you choose, colours, zoom by dragging, and selecting days. It puts days together when there is no room for each.
+
+### How V5 was checked
+
+- **Backend:** 710 pytest tests pass (609 after V4). New: `tests/test_visual_package.py` (the check of a package: damaged and lying zips, hostile code against the scan, the frame page) and `tests/test_visuals.py` (upload, install, versions, use, permissions, share links, the agent). `ruff check`, `ruff format --check` and `mypy --strict` pass.
+- **Frontend:** typecheck, lint and 176 unit tests (135 after V4). The main chunk is 1,101 kB (332 kB gzipped; 1,088 and 326 kB after V4).
+- **The kit:** 70 tests. 63 packages, most with a mistake in them, are checked by the command and by Opsis, and both must say the same.
+- **Smoke tests in all three places** (`npm run smoke`): at the root 24 passed (3 skipped), under `/opsis` 24 passed (3 skipped), in server mode 26 passed (1 skipped), seven more in each than after V4:
+  - **The brief's first "done when":** the prompt is copied, an answer with mistakes is refused and its problems copied for the AI, a corrected one is tried in the playground, installed, put on a dashboard, and filters a KPI.
+  - **The second:** the candlestick package, imported through the page, with share prices, a company slicer and a date slicer; clicking and dragging over candles filters the other visuals; a newer version; switched off; on a share link.
+  - **The third:** a package that makes 35 attempts to get out (requests, cookies, storage, the page around it, workers, WebRTC, hints, links under a real mouse, a link that is dropped into its text and more), in Chromium, Firefox and WebKit. All fail, while the same code on an ordinary page gets through, and what a visual may use still works. Nor can it take the page or itself elsewhere.
+  - Visuals that throw, never finish, loop for ever, talk without end or leave, side by side on a dashboard that carries on.
+- **The sandbox was attacked a second time before this report,** and the first version did not hold in one respect. Ten ways were found to make Firefox, or a Chrome from before version 152, connect to a server. In Firefox a link under the mouse was enough, or dragging something inside the visual. Nothing is sent to that server, but its name alone can carry data. All of them are closed: the frame's script now lets through what it knows to be safe, and no longer only stops what it knows to be unsafe. 46 attacks on the script itself came to nothing, and so did a sweep over every element and about 50,000 function calls in each browser. A last look found two more, for browsers that cannot be tried here: in a Safari that has the new `<model>` element a visual could have sent data out (read in WebKit's source), and a function of the newest Chromium (`afterHTML`) would let a link in once Firefox has it too. Both are closed: what is new in a browser is refused until it is on the list. What was found, and 46 such attacks, are in the browser test now.
+- **A real AI was tried:** a small model that runs on this PC (`gemma4:12b`, through Ollama), with the page's own prompt and nothing corrected by hand. An answer takes it 10 to 15 minutes here.
+  - **A bar with a target:** accepted at the first answer and drawn right. Installed and put on a dashboard, a click in it filters a KPI and a second click lets go, and a slicer filters it. Only its highlighted part is missing where Edit interactions has Highlight for it.
+  - **Three more answers were accepted and drawn, each with a mistake that the playground shows:** a table of the largest donors whose headings stand under each other, a calendar whose squares stand in one line, and the bar with a target, asked for once more, without its bars. So what a small model makes needs a look there before it is installed.
+  - **What it got wrong made the check and the prompt better:** role names may have `_`, sample data that miscounts is only a warning, and the prompt now says how to sort rows, how to read highlighted values and what to look at last. The last of these changes came after the tries.
+  - A large model (Claude, GPT) was not tried.
+- **`results-digest --compare` on a copy of your stack's data** (your backup of 2027-01-01, made just before the V4 upgrade): **"No result changed"** for all 25 results, counting relative dates from 2027-01-01, 2026-12-15 and 2026-07-15. All 1,508 requests of the V4 check, recorded on V4 and sent again to V5, give the same answers, and all 21 saved versions open. Pictures of every dashboard, V4 beside V5, differ only in the order of bars, slices and rows in two of them (V4-Q1).
+- **Going back to V4 was tried** on the copy, with a dashboard that uses an imported visual: it needs the migration undone first, because V4 does not start on a V5 database (see "Upgrading your stack" below).
+- **The checks did not touch your stack.** The smoke tests and the copy ran in projects of their own, removed afterwards with the copy of your data. The backup file was only read.
+- **Not checked:** real Safari on a Mac or an iPhone (WebKit here is the test browser for Windows), and a screen reader on an imported visual (what it offers one is up to its author; the tile's own table view works as for any chart).
+
+### To report at the review
+
+- **In Firefox and Safari, a visual stuck in an endless loop freezes the whole page once.** These browsers run the frame on the page's own thread and give a page no means against it. Opsis remembers it in that browser, and leaves the visual undrawn from the next visit on, until someone presses Reload. In Chrome and Edge only its tile stops. Trying visuals in the playground first is the real protection.
+- **A change from the plan:** packages are kept in the metadata database, not in `/data/visual-packages`. So every backup has them, and installing is one transaction.
+- **In a Chrome or Edge from before version 152, one way out is open:** a visual that sends its own frame to another server is stopped before anything is asked for, but the browser has connected by then, and the server's name can carry data. Newer versions do not connect, nor does Firefox.
+- **Visuals cannot have links or formulas (MathML),** because of what Firefox does with links, nor elements that browsers have only begun to get (`<model>`, `<fencedframe>`). A visual can have buttons that select or show more.
+- **Two additions to the brief's contract** ("nothing else"): `host.lib` for ECharts or D3, as decided in V0, and `context.canSelect`, which says whether clicking is on.
+- **Found on the way, fixed:** in the editor, selecting a visual whose options were not all set counted as an unsaved change; and the assistant's **Send** looked ready for a moment in which pressing it did nothing. Both were there before V5.
+- **I installed two test browsers on this PC without asking:** Firefox and WebKit for Playwright, about 530 MB in its own folder (`%LOCALAPPDATA%\ms-playwright`), separate from any browser you use. The sandbox test needs them, and `npm run smoke` now installs them where they are missing.
+
+### Upgrading your stack, when you approve it
+
+A fresh backup and a digest on V4, a rebuild from `main`, migration 0016 (one new table, run at the start), and `results-digest --compare`. The V4 image is kept as `opsis/app:pre-v5`. To go back, undo the migration with the V5 image before starting V4 (tried on the copy; it removes the imported visuals, and nothing else):
+
+```
+docker compose stop api
+docker compose run --rm --no-deps --entrypoint python api -m alembic downgrade 0015
+docker tag opsis/app:pre-v5 opsis/app:dev
+docker compose up -d --no-build api
+```
 
 ## v2, V4: pages, slicers and Edit interactions (reviewed)
 
@@ -244,7 +311,7 @@ The in-app guide (`docs/guide`) is not edited in v2 runs (brief v2, rule 7). Wha
 - **V2:** chapter 4 (one workspace model; the Model page: the canvas, dragging a field onto a field and the key check, the table panel with fields and the measures form, "Through relationship", the YAML tab with Check and Save, History and restore; starter tables; "Generate a date table"; the "Model tables" pages at `/models`; model files, `models/workspace-model.yml` beside `models/<table>.yml`); chapter 5 (relationships instead of joins: many to one or one to one, filter direction, security filter, active and inactive, a measure that names a relationship, left or inner, paths of any length and ties, Suggest relationships; the warnings are now per relationship, and the one about rules that do not carry over is gone); chapter 7 (row-level security through relationships: what a rule on a lookup hides in related tables, `securityFilter: both`, inactive relationships carry nothing, loops a rule could travel round are refused, a restricted table's rules still filter related tables, and asking for its fields gives 403); chapter 8 (MCP: `get_workspace_model`, `patch_workspace_model`, `validate_workspace_model`, `suggest_relationships`; the assistant's new tools); chapter 9 (the upgrade: back up, `results-digest` before, the migration, `--compare` after; the date table's daily refresh needs `FEATURE_SCHEDULED_REFRESH`; current limits). New screenshots of the Model page.
 - **V3:** chapter 3 (a dataset's page: the Table view, typing a column filter, the profile and quick actions; the Lineage page; chains on the Jobs page); a new chapter on data prep (transforms: steps and `prev`, One query, previews, quick actions, Ask the agent, Save and build, versions and restore, a failed build; SQL Lab: who may use it, `FEATURE_SQL_LAB`, history, Ask the agent, Save as transform); chapter 4 (the assistant's proposed model changes with Apply and Discard; the v1 history link; a transform's table in the Model view: "Rules from what it reads", replacements, "Check who would see what", "Confirm it"); chapter 7 (rules carried through transforms and when they are not, replacements and who may write them, restrictions carried to a transform and the admin waiver, sharing a dashboard that reads a transform; previews and SQL Lab read your own rows while builds read every row); chapter 8 (the MCP tools for transforms, SQL and lineage; the in-app assistant reads transforms and proposes model changes; Ask the agent); chapter 9 (`FEATURE_SQL_LAB`, `SQL_LAB_MAX_ROWS`, `TRANSFORM_TIMEOUT_SECONDS`, `TRANSFORM_MEMORY_LIMIT_MB`; migration 0015). New screenshots of the Table view, the transform editor, SQL Lab and Lineage.
 - **V4:** chapter 4 (the assistant may propose only measures, relationships and the properties of tables and fields); chapter 6 (slicers: the six types and their options, "It filters", "Also show it on", "Start with what is selected now", Select all, what narrows the values a slicer offers; Edit interactions: Filter, Highlight, None and "Not related"; pages: the tabs at the bottom, a page's menu, a visual's Page; "Applies to" on a filter; the warnings after a save; "Reset filters"; links that keep the page and what slicers select; the JSON tab with `specVersion` 2; a KPI's comparison with more than one date filter; emailed dashboards page by page, without slicers); chapter 7 (the wider-access warning for a replacement rule wherever it is saved from, and its entry in the audit log); chapter 8 (MCP: slicers in `list_visuals`, each item's page and `notRelated` in `get_dashboard`, warnings with every save; the assistant knows the page on your screen). New screenshots of the editor (its toolbar has Edit interactions, and page tabs at the bottom), a slicer's settings and Edit interactions.
-- **V5:** a new chapter on imported visuals and the playground; chapter 6 (the visual picker).
+- **V5:** a new chapter on imported visuals (the **Visuals** page: the prompt with your description in it, importing a package, its files or an AI's answer as text, what the check says and **Copy for the AI**, the installed versions, switching off, removing; the playground: sample data or a dataset, sizes, light and dark, options, selected values, what the visual says; what an imported visual can and cannot do); chapter 6 (imported visuals in the toolbar; in the editor the first click selects the tile and only then reaches the visual; **Use version ...**; what a tile says when its visual is switched off, removed or stopped, and **Reload**); chapter 7 (the permission `visuals:manage`, which admins have; the entries in the audit log; imported visuals on share links and, as tables, in emails); chapter 8 (`list_visuals` has the installed visuals, and the assistant can use them); chapter 9 (migration 0016; backups have the installed visuals in them; a proxy must pass on the headers of `/visual-frames/` and must not add a `Content-Security-Policy`; what browsers differ in: Chrome and Edge from version 137 give each visual a process of its own, from 152 they let it connect to nothing, and in Firefox and Safari an endless loop freezes the page once). New screenshots of the Visuals page, the playground and a dashboard with the candlestick chart.
 - **V6:** chapter 6 (phone layout), chapter 1 (using Opsis on a phone).
 - **V7:** chapters 6 and 7 (export, its permission and audit), chapter 9 (the renderer service).
 
@@ -466,13 +533,20 @@ Run: `copy .env.local.example .env`, `docker compose up -d`, open http://localho
 - Frontend components in `components/dashboard/`: `DashboardView` (the view that the viewer, the editor and share links use), `Tile`, `SlicerFrame` and `slicer/`, `PageTabs`, `SlicerPanel`, `EditInteractions`, `PageField`.
 - `e2e/tests/slicers.spec.ts`.
 
+**Imported visuals and the visual SDK (V5)**
+- `opsis/visuals/`: `package.py` (what a package must be), `frame.py` and `frame.js` (the page it runs in, and the script that guards it). `opsis/services/visuals.py` (uploads, installed versions, where they are used). `opsis/api/visuals.py` (`/api/visual-packages` for admins, and the pages at `/visual-frames/`). Migration `0016` (`visual_packages`), permission `visuals:manage`.
+- `spec/`: `visual-package.schema.json`, `visual-data.schema.json` and `visual-package.rules.json` (the limits, and what is looked for in the code). `visual-manifest.schema.json` is the manifest of built-in and imported visuals alike.
+- Frontend: `visuals/catalog.ts` (built-in and installed visuals together), `visuals/sandbox/` (the frame, its messages, its data, the note on a page that froze), `components/dashboard/ImportedVisual.tsx`, `pages/Visuals.tsx`, `pages/VisualPlayground.tsx`, `lib/packageFiles.ts` (the files in an AI's answer), `lib/visualAdmin.ts`.
+- `sdk/visuals/`: the kit, with the candlestick chart and its share prices in `examples/`.
+- `e2e/tests/visuals.spec.ts`, `visual-sandbox.spec.ts` and `sandbox-attacks.ts`. Run them after any change to `frame.js`.
+
 **Platform (M1 and catch-up)**
 - `compose.yml` profiles: `server` (worker), `caddy`, `tunnel`, `ollama`, `proxytest`, `sample`. A one-shot `config-check` service gates `api` and `worker`.
 - `opsis/settings.py`: all flags, fail-fast rules (ADR-014), `base_path` derived from `PUBLIC_BASE_URL`, `TRUSTED_PROXIES`.
 - `opsis/main.py`: everything mounted under the base path; `index.html` served with a runtime `<base href>` and JSON config block; security headers; CSRF check (`opsis/auth/cookies.py`).
 - `opsis/auth/principal.py`: `Principal`, roles, permissions. `AUTH_MODE=none` uses a built-in admin. Other modes return 401 until M6.
 - `opsis/api/sse.py`: SSE helper for use behind proxies (first real stream in M5).
-- Tests: `npm test`, `npm run smoke`, `npm run test:backend`, `npm run test:scripts`. Every test stack has its own Compose project, env file and ports, and `scripts/test-stack.mjs` refuses yours (ADR-037).
+- Tests: `npm test`, `npm run smoke`, `npm run test:backend`, `npm run test:scripts`, `npm run test:sdk`. Every test stack has its own Compose project, env file and ports, and `scripts/test-stack.mjs` refuses yours (ADR-037).
 
 **Data ingestion (M2)**
 - Connectors: `opsis/connectors/file` (CSV, Excel), `postgres`, `mysql`, with `registry.py`, `sql_base.py` and `tabular.py`. Drop-in connectors go in `plugins/connectors/<id>/`.
@@ -614,6 +688,7 @@ Not verified:
 - **v2, proposed in V1 (ADR-036):** "deleting a user deletes their keys" happens when someone is deactivated, since Opsis deactivates people rather than deleting them (the foreign key cascades as well); in local mode the one built-in admin may always use the workspace key, as there is nobody to grant it to; the key's Test lists its models rather than sending a message, which is free but cannot tell whether the account has credit (kept as the default at the review, with an optional "Send a test message" beside it).
 - **v2, agreed at the V2 step 1 review (ADR-038):** the upgrade check runs as every active person and every live share link, not only the people who have attributes (`V2_DESIGN.md` section 1.4), since a rule can also use the role or the email; a loop of relationships is refused when a rule is on it or reachable from it (V2-Q1).
 - **v2, proposed in V2 (ADR-039):** a table's page shows the workspace versions in which that table changed; the v1 per-dataset history stays in the database, unchanged, but is no longer shown (the drafts README said it would stay readable; V2-Q2). The in-app assistant gets `get_workspace_model` and `suggest_relationships` but not `patch_workspace_model`, and keeps v1's `patch_semantic_model` for one table. The per-table pages stay, at `/models`, beside the Model view. The YAML tab highlights YAML but leaves checking to the server's Check (no YAML language worker).
+- **v2, proposed in V5 (ADR-042):** imported visuals are kept in the metadata database, not in `/data/visual-packages`, so that every backup has them; the contract has two additions to "nothing else" (`host.lib` for ECharts or D3, as decided in V0, and `context.canSelect`); an AI's whole answer can be pasted as text, beside importing files; a visual cannot have links.
 
 ## Open issues and notes
 
@@ -624,9 +699,11 @@ Not verified:
 - The MCP SDK is on 2.3, a new major version, used through its low-level API.
 - The live event hub lives in the single api process; several processes would need Postgres LISTEN/NOTIFY (R5).
 - A right-hand axis showing counts can have decimal tick labels.
-- Bundle size: main chunk 1,088 kB (326 kB gzipped): 962 kB after V2, 1,039 kB after V3; slicers, pages and Edit interactions added 48 kB. ECharts (562 kB), Monaco (3.4 MB) and the Model view's canvas (React Flow and dagre, 304 kB) are lazy.
+- Bundle size: main chunk 1,101 kB (332 kB gzipped): 962 kB after V2, 1,039 kB after V3, 1,088 kB after V4. ECharts (562 kB), Monaco (3.4 MB), the Model view's canvas (React Flow and dagre, 304 kB) and the Visuals pages are lazy.
 - The query builder has one filter row.
 - A visual with no sort ("Default order") shows its bars, slices or rows in the order DuckDB returns them, which can differ from one run to the next (in V3 too): see V4-Q1.
+- An imported visual in an endless loop freezes the whole page once in Firefox and Safari. Opsis then leaves it undrawn in that browser until someone presses Reload.
+- In a Chrome or Edge from before version 152, an imported visual that sends its own frame to another server is stopped, but the browser connects to that server first, without asking it for anything.
 - A repeated join key is found by comparing the values as stored: two that differ only after the join casts one side's type are not seen.
 - Merge refresh does not remove rows deleted in the source (Salesforce included) until a full rebuild. One job runs at a time, so a long refresh delays a scheduled backup or email. Datasets cannot be edited after creation.
 - Google Sheets refresh in full only (a sheet has no change marker). Dates in sheets must be formatted as dates to be read as dates. With an OAuth app in Testing status, Google ends the sign-in after 7 days (reconnect, or publish the app). Picking a spreadsheet from the list needs the Google Drive API enabled in the OAuth client's project.
@@ -664,9 +741,11 @@ From v1, still open:
 
 ## Exact next step
 
-1. **V5 (the visual SDK)** is being built, on ADR-034 and `docs/V2_DESIGN.md` section 5. Then your review.
-2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
-3. **Still yours from M8**, unchanged: the three steps below.
+1. **Your review of V5:** ADR-042, and "To report at the review" in the V5 section. A demo on made-up data runs at http://localhost:24080 (see "How to run it" there).
+2. **Your stack, if you approve it:** it still runs V4. The upgrade is a fresh backup, a rebuild from `main` (migration 0016, one new table) and `results-digest --compare`. A copy of your data showed no change.
+3. **V6 (mobile),** after the review.
+4. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
+5. **Still yours from M8**, unchanged: the three steps below.
 
 Your part of M8, then the M8 review:
 

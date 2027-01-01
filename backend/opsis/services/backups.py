@@ -4,7 +4,8 @@ A backup is one file, `opsis-<date>-<time>.tar` in BACKUP_DIR, written under a
 temporary name and renamed when complete:
 
 - manifest.json: what is in it, the app version and the database revision;
-- metadata.dump: the metadata database (pg_dump, custom format);
+- metadata.dump: the metadata database (pg_dump, custom format), which has the imported
+  visuals too;
 - uploads/: the uploaded CSV and Excel files;
 - datasets/<id>/<snapshot>/: each dataset's current snapshot, so dashboards work
   straight after a restore, before any source is reached.

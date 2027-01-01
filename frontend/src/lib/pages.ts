@@ -2,10 +2,11 @@
 // it: nothing may be left that names an item or a page that is gone, and the slicers that
 // share a selection must stay able to (backend/opsis/dashboards/checks.py). Each function
 // returns a new spec. Tested in pages.test.ts.
-import { type Item, type Manifest, type Page, type Position, type Reaction, type Spec, type ViewState, newId } from "./dashboard";
+import { type Item, type Manifest, type Page, type Position, type Reaction, type Spec, type ViewState, can, newId } from "./dashboard";
 import { isSlicer, selectionKey } from "./interactions";
 
-type Manifests = Record<string, Pick<Manifest, "capabilities"> | undefined>;
+/** The visual of an item: `of` of the catalogue (visuals/catalog.ts). */
+type VisualOf = (item: Item) => Pick<Manifest, "capabilities"> | undefined;
 
 /** The page shown: the one chosen, or else the first. None when a dashboard has no pages. */
 export const currentPage = (spec: Spec, state: Pick<ViewState, "page">): Page | undefined =>
@@ -71,10 +72,10 @@ export function movePage(spec: Spec, id: string, by: -1 | 1): Spec {
 }
 
 /** Without a page and everything on it. The last page stays. */
-export function removePage(spec: Spec, id: string, manifests: Manifests): Spec {
+export function removePage(spec: Spec, id: string, visualOf: VisualOf): Spec {
   const pages = (spec.pages ?? []).filter((page) => page.id !== id);
   if (pages.length === 0) return spec;
-  const without = removeItems(spec, itemsOn(spec, id).map((item) => item.id), manifests);
+  const without = removeItems(spec, itemsOn(spec, id).map((item) => item.id), visualOf);
   const items = without.items.map((item) => {
     const scope = item.slicer?.scope;
     if (typeof scope !== "object" || !scope.pages.includes(id)) return item;
@@ -88,24 +89,23 @@ export function removePage(spec: Spec, id: string, manifests: Manifests): Spec {
 
 /** Without what Edit interactions says about items that are gone, or that can no longer
  * react that way. */
-function tidy(spec: Spec, manifests: Manifests): Spec {
+function tidy(spec: Spec, visualOf: VisualOf): Spec {
   const matrix = spec.interactions?.matrix;
   if (!matrix) return spec;
   const items = new Map(spec.items.map((item) => [item.id, item]));
-  const can = (item: Item | undefined, what: "crossFilter" | "highlight") =>
-    Boolean(item && manifests[item.visual]?.capabilities?.[what]);
+  const able = (item: Item | undefined, what: "crossFilter" | "highlight") => Boolean(item && can(visualOf(item), what));
   const rows = Object.entries(matrix).flatMap(([source, row]): [string, Record<string, Reaction>][] => {
     const from = items.get(source);
-    if (!from || !(isSlicer(from) || can(from, "crossFilter"))) return [];
+    if (!from || !(isSlicer(from) || able(from, "crossFilter"))) return [];
     const kept = Object.entries(row).filter(
-      ([target, how]) => target !== source && items.has(target) && (how !== "highlight" || can(items.get(target), "highlight")),
+      ([target, how]) => target !== source && items.has(target) && (how !== "highlight" || able(items.get(target), "highlight")),
     );
     return kept.length > 0 ? [[source, Object.fromEntries(kept)]] : [];
   });
   return { ...spec, interactions: { ...spec.interactions, matrix: rows.length > 0 ? Object.fromEntries(rows) : undefined } };
 }
 
-export function removeItems(spec: Spec, ids: string[], manifests: Manifests): Spec {
+export function removeItems(spec: Spec, ids: string[], visualOf: VisualOf): Spec {
   const gone = new Set(ids);
   const items = spec.items
     .filter((item) => !gone.has(item.id))
@@ -118,7 +118,7 @@ export function removeItems(spec: Spec, ids: string[], manifests: Manifests): Sp
   const filters = spec.filters?.map((control) =>
     control.targets?.some((id) => gone.has(id)) ? { ...control, targets: control.targets.filter((id) => !gone.has(id)) } : control,
   );
-  return tidy({ ...spec, items, filters }, manifests);
+  return tidy({ ...spec, items, filters }, visualOf);
 }
 
 /** On another page, below what is there. */
@@ -138,7 +138,7 @@ function kindOf({ slicer }: Item): string | undefined {
 
 /** An item after a change to it. The slicers that share its selection get the same field,
  * values, default and order, and when it is another kind of slicer now, they are too. */
-export function updateItem(spec: Spec, next: Item, manifests: Manifests): Spec {
+export function updateItem(spec: Spec, next: Item, visualOf: VisualOf): Spec {
   const group = next.slicer?.syncGroup;
   const items = spec.items.map((item) => {
     if (item.id === next.id) return next;
@@ -147,7 +147,7 @@ export function updateItem(spec: Spec, next: Item, manifests: Manifests): Spec {
     const slicer = { ...item.slicer, multi, sort, default: start, ...(kindOf(item) === kindOf(next) ? {} : { type, dateMode }) };
     return { ...item, bindings: next.bindings, filters: next.filters, slicer };
   });
-  return tidy({ ...spec, items }, manifests);
+  return tidy({ ...spec, items }, visualOf);
 }
 
 // ---- one selection on several pages ----------------------------------------------------

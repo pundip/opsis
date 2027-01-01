@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from opsis.api.deps import get_db, get_settings, require
 from opsis.api.sse import sse_response
 from opsis.auth.principal import Permission, Principal
-from opsis.services import access, dashboards, events
+from opsis.services import access, dashboards, events, visuals
 from opsis.settings import Settings
 
 router = APIRouter(prefix="/api")
@@ -79,10 +79,25 @@ class SlicerOptionsIn(BaseModel):
 
 @router.get("/visuals")
 def list_visuals(
-    settings: Settings = Depends(get_settings), _: Principal = Depends(view)
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _: Principal = Depends(view),
 ) -> list[dict[str, Any]]:
-    """Every visual's manifest: roles, config schema and guidance for the agent."""
-    return list(dashboards.manifests(settings).values())
+    """Every visual's manifest: roles, config schema and guidance for the agent. Of an
+    imported one, that of its newest version that is switched on."""
+    return visuals.available(db, settings)
+
+
+@router.get("/visuals/packages")
+def list_visual_packages(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _: Principal = Depends(edit),
+) -> list[dict[str, Any]]:
+    """The manifest of every installed version of each imported visual, those switched off
+    included: a dashboard may use any of them."""
+    known = visuals.manifests(db, settings)
+    return [manifest for key, manifest in known.items() if "@" in key]
 
 
 @router.get("/dashboards")

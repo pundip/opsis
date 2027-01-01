@@ -10,11 +10,10 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build \
-    && mkdir -p /out/visuals \
+    && mkdir -p /out/visuals /out/visual-libs \
+    && cp node_modules/echarts/dist/echarts.min.js node_modules/d3/dist/d3.min.js /out/visual-libs/ \
     && cd src/visuals \
-    && for dir in */; do \
-         mkdir -p "/out/visuals/$dir" && cp "${dir}manifest.json" "/out/visuals/$dir"; \
-       done
+    && cp --parents */manifest.json /out/visuals/
 
 # ---- Stage 2: Python dependencies and application code ---------------------
 FROM python:3.12-slim-bookworm AS base
@@ -54,6 +53,10 @@ COPY branding.json ./
 # The user guide, shown inside the app at {BASE_PATH}/docs/guide.
 COPY docs/guide ./guide
 COPY --from=frontend /out/visuals ./visuals
+# What an admin gives an AI to have a visual made.
+COPY sdk/visuals/AUTHORING_PROMPT.md ./
+# The libraries an imported visual may ask for (backend/opsis/visuals/frame.py).
+COPY --from=frontend /out/visual-libs ./visual-libs
 COPY --from=frontend /src/frontend/dist ./static
 EXPOSE 8080
 ENTRYPOINT ["python", "-m", "opsis"]

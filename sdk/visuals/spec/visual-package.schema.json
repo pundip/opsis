@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opsis.invalid/spec/visual-package.schema.json",
+  "title": "Opsis visual package manifest",
+  "description": "The manifest.json of an imported visual package (.opsisviz): a visual manifest that also names its author, the SDK version and its bundle (ADR-034, ADR-042). Its options (`configSchema`) are limited to what the options panel can show: a flat list of text, numbers, yes or no, colours, choices and short lists. Opsis then checks what a schema cannot: the files named are there, the sizes, the id is free, and each default is a value its option accepts. The rules are in sdk/visuals/README.md, and `npx opsis-viz validate` checks them all.",
+  "allOf": [{ "$ref": "visual-manifest.schema.json" }],
+  "type": "object",
+  "required": ["sdkVersion", "entry", "author"],
+  "properties": {
+    "roles": {
+      "maxProperties": 20,
+      "additionalProperties": {
+        "properties": {
+          "max": { "maximum": 20 },
+          "axis": { "not": {}, "description": "Only the built-in charts have a left and a right axis to choose from." }
+        }
+      }
+    },
+    "configSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "additionalProperties", "properties"],
+      "properties": {
+        "type": { "const": "object" },
+        "additionalProperties": { "const": false },
+        "properties": {
+          "type": "object",
+          "maxProperties": 50,
+          "propertyNames": { "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,39}$" },
+          "additionalProperties": { "$ref": "#/$defs/option" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "description": { "type": "string", "maxLength": 300 },
+    "option": {
+      "type": "object",
+      "description": "One option of the visual. Every option has a title and a default, so the visual always gets a value.",
+      "required": ["type", "title", "default"],
+      "properties": { "type": { "enum": ["string", "number", "integer", "boolean", "array"] } },
+      "allOf": [
+        { "if": { "required": ["type"], "properties": { "type": { "const": "string" } } }, "then": { "$ref": "#/$defs/text" } },
+        { "if": { "required": ["type"], "properties": { "type": { "enum": ["number", "integer"] } } }, "then": { "$ref": "#/$defs/number" } },
+        { "if": { "required": ["type"], "properties": { "type": { "const": "boolean" } } }, "then": { "$ref": "#/$defs/flag" } },
+        { "if": { "required": ["type"], "properties": { "type": { "const": "array" } } }, "then": { "$ref": "#/$defs/list" } }
+      ]
+    },
+    "text": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "string" },
+        "title": { "$ref": "#/$defs/title" },
+        "description": { "$ref": "#/$defs/description" },
+        "default": { "type": "string" },
+        "enum": {
+          "type": "array",
+          "description": "The choices of a drop-down list.",
+          "items": { "type": "string", "maxLength": 100 },
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true
+        },
+        "format": { "const": "color", "description": "A colour, written #rrggbb. The panel shows a colour picker." },
+        "minLength": { "type": "integer", "minimum": 0, "maximum": 20000 },
+        "maxLength": { "type": "integer", "minimum": 1, "maximum": 20000 }
+      }
+    },
+    "number": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["number", "integer"] },
+        "title": { "$ref": "#/$defs/title" },
+        "description": { "$ref": "#/$defs/description" },
+        "default": { "type": "number" },
+        "enum": { "type": "array", "items": { "type": "number" }, "minItems": 1, "maxItems": 50, "uniqueItems": true },
+        "minimum": { "type": "number" },
+        "maximum": { "type": "number" },
+        "exclusiveMinimum": { "type": "number" },
+        "exclusiveMaximum": { "type": "number" },
+        "multipleOf": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "flag": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "boolean" },
+        "title": { "$ref": "#/$defs/title" },
+        "description": { "$ref": "#/$defs/description" },
+        "default": { "type": "boolean" }
+      }
+    },
+    "list": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items", "maxItems"],
+      "properties": {
+        "type": { "const": "array" },
+        "title": { "$ref": "#/$defs/title" },
+        "description": { "$ref": "#/$defs/description" },
+        "default": { "type": "array", "maxItems": 100 },
+        "items": { "$ref": "#/$defs/entry" },
+        "minItems": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "maxItems": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "uniqueItems": { "type": "boolean" }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "description": "What a list holds: text, numbers, yes or no, or small objects of those.",
+      "required": ["type"],
+      "properties": { "type": { "enum": ["string", "number", "integer", "boolean", "object"] } },
+      "allOf": [
+        { "if": { "required": ["type"], "properties": { "type": { "const": "string" } } }, "then": { "$ref": "#/$defs/text" } },
+        { "if": { "required": ["type"], "properties": { "type": { "enum": ["number", "integer"] } } }, "then": { "$ref": "#/$defs/number" } },
+        { "if": { "required": ["type"], "properties": { "type": { "const": "boolean" } } }, "then": { "$ref": "#/$defs/flag" } },
+        { "if": { "required": ["type"], "properties": { "type": { "const": "object" } } }, "then": { "$ref": "#/$defs/group" } }
+      ]
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["additionalProperties", "properties"],
+      "properties": {
+        "type": { "const": "object" },
+        "title": { "$ref": "#/$defs/title" },
+        "description": { "$ref": "#/$defs/description" },
+        "additionalProperties": { "const": false },
+        "required": { "type": "array", "items": { "type": "string" }, "maxItems": 20, "uniqueItems": true },
+        "properties": {
+          "type": "object",
+          "maxProperties": 20,
+          "propertyNames": { "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,39}$" },
+          "additionalProperties": { "$ref": "#/$defs/member" }
+        }
+      }
+    },
+    "member": {
+      "type": "object",
+      "required": ["type"],
+      "properties": { "type": { "enum": ["string", "number", "integer", "boolean"] } },
+      "allOf": [
+        { "if": { "required": ["type"], "properties": { "type": { "const": "string" } } }, "then": { "$ref": "#/$defs/text" } },
+        { "if": { "required": ["type"], "properties": { "type": { "enum": ["number", "integer"] } } }, "then": { "$ref": "#/$defs/number" } },
+        { "if": { "required": ["type"], "properties": { "type": { "const": "boolean" } } }, "then": { "$ref": "#/$defs/flag" } }
+      ]
+    }
+  }
+}

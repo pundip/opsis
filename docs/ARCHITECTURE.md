@@ -59,8 +59,8 @@ Rules that keep this simple:
 
 - **One service layer.** REST routers, MCP tools and assistant tools are thin adapters over `opsis.services`. Permission checks, flag checks, validation and audit live there, once.
 - **One image.** `api` and `worker` run the same image with different commands. Local mode has no worker: jobs run in a background thread inside `api`.
-- **Postgres holds metadata only.** Analytical data lives as Parquet on the `opsisdata` volume and is queried by DuckDB in-process.
-- **Plugins are folders.** Connectors in `backend/opsis/connectors/<id>/` (or `plugins/connectors/<id>/`, or an entry point), visuals in `frontend/src/visuals/<id>/`. The Docker build copies visual manifests into the backend image so the API and MCP server can list and validate them.
+- **Postgres holds metadata only** (and the packages of imported visuals, at most 5 MB each). Analytical data lives as Parquet on the `opsisdata` volume and is queried by DuckDB in-process.
+- **Plugins are folders.** Connectors in `backend/opsis/connectors/<id>/` (or `plugins/connectors/<id>/`, or an entry point), visuals in `frontend/src/visuals/<id>/`. The Docker build copies visual manifests into the backend image so the API and MCP server can list and validate them. Imported visuals are packages, not folders (section 8).
 - **Flags are parsed once** by the settings module. Disabled features are not mounted (routes 404, MCP tools not registered); `GET /api/config` tells the frontend what to show.
 - **The user guide has one source,** `docs/guide`, copied into the image. The api renders a page when asked (`/api/guide`, signed-in people) and the app shows it at `/docs/guide` (ADR-029).
 
@@ -260,7 +260,33 @@ flowchart LR
 - Email is sent by the request or job that makes it (an invitation by the api, an emailed dashboard by the runner) and is never stored.
 - Restore is not a job: it is a command run while the api and worker are stopped (`python -m opsis restore <file> --yes`).
 
-## 8. Contracts to review
+## 8. Imported visuals (V5)
+
+A visual that an admin imports is somebody else's code, so it never runs in the page or on the server (ADR-034, ADR-042). How to write one is in `sdk/visuals/README.md`.
+
+```mermaid
+sequenceDiagram
+  participant P as Page (React)
+  participant A as api
+  participant F as Frame (sandbox, opaque origin)
+  P->>A: the tile's query, as for any visual (RLS applied)
+  A-->>P: rows
+  P->>F: iframe, sandbox="allow-scripts"
+  F->>A: GET /visual-frames/<id>/<version>?v=<revision>
+  A-->>F: runtime, libraries, code and CSS, under a policy that allows no network
+  F->>P: ready (postMessage)
+  P->>F: init, with one end of a MessageChannel
+  P->>F: update: the parts of data, options and context that changed
+  F->>P: rendered, or error
+  F->>P: select, tooltip, log, resize, drill
+```
+
+- **The package** (`opsis/visuals/package.py`): a zip that is checked against `spec/visual-package.schema.json` and `spec/visual-package.rules.json` when it is uploaded. `npx opsis-viz` reads the same two files. The code is read, never run.
+- **The frame page** (`opsis/visuals/frame.py`, `frame.js`): built from the package for each version, public because it holds no data, and the same for everyone. `frame.js` runs before the visual's code: it takes away what no content policy covers (WebRTC, hints, links, frames, and elements that are new in a browser), and elements can be made from text only through it. Change it with care, and run `visual-sandbox.spec.ts` afterwards: it holds the script against the attacks in `sandbox-attacks.ts`.
+- **The page's side** (`frontend/src/visuals/sandbox/`): `session.ts` checks every message from the frame, keeps the time limits, and passes on only selections of values the visual was given.
+- **Which visuals there are** (`services/visuals.py`): the built-in manifests and the installed packages in one catalogue, which the editor, the spec's validation, MCP and the assistant all read. A dashboard names the version it uses.
+
+## 9. Contracts to review
 
 | File | What it defines |
 |---|---|
@@ -269,5 +295,9 @@ flowchart LR
 | `spec/dashboard.schema.json` | The dashboard spec, referencing the shared definitions |
 | `spec/visual-manifest.schema.json` | A visual plugin manifest |
 | `frontend/src/visuals/bar/manifest.json` | Example manifest |
+| `spec/visual-package.schema.json` | The manifest of an imported visual, and the options one may have |
+| `spec/visual-package.rules.json` | The limits of a package, and what is looked for in its code |
+| `spec/visual-data.schema.json` | The data a visual is given, and the format of its sample data |
+| `sdk/visuals/opsis-visual.d.ts` | The contract between Opsis and an imported visual, as TypeScript types |
 | `backend/opsis/connectors/base.py` | `Connector` protocol and its data types |
 | `backend/opsis/query/engine.py` | `QueryEngine` protocol and its data types |

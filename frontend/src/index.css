@@ -26,6 +26,12 @@ body {
   font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
 }
 
+/* The frame of an imported visual would take the pointer from a tile that is dragged or
+   resized over it. */
+.opsis-canvas-editing:has(.react-draggable-dragging, .resizing) iframe {
+  pointer-events: none;
+}
+
 /* The handles of a slicer's range: two sliders, one over the other, of which only the
    handles take the pointer. Their colours come from the dashboard (Slider in
    components/dashboard/slicer/ranges.tsx). */
@@ -109,23 +115,53 @@ body {
   @apply inline-flex items-center rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs font-medium dark:border-zinc-700 dark:bg-zinc-900;
 }
 .rjsf-opsis .btn-add::after {
-  content: "Add a rule";
+  content: "Add";
 }
+/* Signs to look at only: the buttons' names come from their titles. */
 .rjsf-opsis .rjsf-array-item-remove::after {
-  content: "Remove";
+  content: "✕" / "";
 }
 .rjsf-opsis .rjsf-array-item-move-up::after {
-  content: "Move up";
+  content: "↑" / "";
 }
 .rjsf-opsis .rjsf-array-item-move-down::after {
-  content: "Move down";
+  content: "↓" / "";
 }
 .rjsf-opsis .rjsf-array-item-copy::after {
   content: "Copy";
 }
+.rjsf-opsis .btn:disabled {
+  @apply opacity-40;
+}
 .rjsf-opsis .row,
 .rjsf-opsis [class*="col-"] {
   @apply m-0 w-auto max-w-none p-0;
+}
+.rjsf-opsis .btn.btn-add {
+  @apply px-2 py-1;
+}
+.rjsf-opsis .form-control[type="color"] {
+  @apply h-8 w-16 cursor-pointer p-1;
+}
+/* A list of plain values has a line for each: its entries' labels ("Periods-1") are for
+   screen readers only. */
+.rjsf-opsis .rjsf-field-array:not(.rjsf-field-array-of-object) > .array-item-list > .rjsf-array-item {
+  @apply mb-1.5 gap-2 border-0 p-0;
+}
+.rjsf-opsis .rjsf-field-array:not(.rjsf-field-array-of-object) > .array-item-list > .rjsf-array-item > :first-child {
+  @apply min-w-0 flex-1;
+}
+.rjsf-opsis .rjsf-field-array:not(.rjsf-field-array-of-object) > .array-item-list .form-group {
+  @apply mb-0;
+}
+.rjsf-opsis .rjsf-field-array:not(.rjsf-field-array-of-object) > .array-item-list .control-label {
+  @apply sr-only;
+}
+.rjsf-opsis .rjsf-field-array:not(.rjsf-field-array-of-object) > .array-item-list .btn-group {
+  margin-top: 0 !important; /* the form library's own inline style */
+}
+.rjsf-opsis .field-description + .array-item-list {
+  @apply mt-1.5;
 }
 
 /* The user guide (pages/Guide.tsx): HTML rendered by the api from docs/guide. */

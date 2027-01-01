@@ -1,0 +1,12 @@
+/* Every colour of the theme is a variable, so dark mode needs nothing more here. */
+svg { display: block; outline: none; user-select: none; touch-action: pan-y; }
+svg:focus-visible { outline: 2px solid var(--opsis-palette-1); outline-offset: -2px; }
+text { font: 11px var(--opsis-font); fill: var(--opsis-muted); }
+.end { text-anchor: end; }
+.middle { text-anchor: middle; }
+.legend { fill: var(--opsis-ink-secondary); }
+.grid { stroke: var(--opsis-grid); shape-rendering: crispEdges; }
+.axis { stroke: var(--opsis-axis); shape-rendering: crispEdges; }
+.average { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.faded { opacity: 0.25; }
+.range { fill: var(--opsis-ink); opacity: 0.08; }

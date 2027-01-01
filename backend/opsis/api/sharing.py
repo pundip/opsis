@@ -15,7 +15,7 @@ from opsis.api.deps import client_ip, get_db, get_settings, require
 from opsis.auth import cookies
 from opsis.auth.principal import Permission, Principal
 from opsis.errors import ApiError
-from opsis.services import access, dashboards, datasets, links
+from opsis.services import access, dashboards, datasets, links, visuals
 from opsis.settings import Settings
 
 router = APIRouter(prefix="/api")
@@ -186,8 +186,14 @@ def open_link(
     if not links.unlocked(settings, link, cookies.cookie_values(request, links.cookie_name(link))):
         return {"needsPassword": True}
     spec = dashboards.read(db, settings, dashboards.published_spec(db, dashboard))
+    packages = visuals.used_by(spec, visuals.manifests(db, settings))
     links.count_view(db, link)
-    return {"needsPassword": False, "title": spec.get("title"), "spec": spec}
+    return {
+        "needsPassword": False,
+        "title": spec.get("title"),
+        "spec": spec,
+        "packages": packages,
+    }
 
 
 @public_router.post("/links/{token}/unlock")

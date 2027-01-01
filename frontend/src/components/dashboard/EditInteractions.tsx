@@ -1,10 +1,10 @@
 // Edit interactions: what a selection in one slicer or visual does to each of the
 // others. A row on top of each tile says it, and a note above the page whose it is.
 import type { ReactNode } from "react";
-import type { Effects, Item, Reaction, Spec } from "../../lib/dashboard";
+import { type Effects, type Item, type Reaction, type Spec, can } from "../../lib/dashboard";
 import { isSlicer, reactionOf, withinReach } from "../../lib/interactions";
 import { setReaction } from "../../lib/pages";
-import { manifests, visualList } from "../../visuals/registry";
+import { type Catalog, useCatalog } from "../../visuals/catalog";
 import { Button, ErrorNote } from "../ui";
 import { itemName } from "./itemName";
 
@@ -13,12 +13,11 @@ const REACTIONS: [Reaction, string, string][] = [
   ["highlight", "Highlight", "Keeps everything, and draws the selected part over it"],
   ["none", "None", "Does not change"],
 ];
-const can = (item: Item, what: "crossFilter" | "highlight") => Boolean(manifests[item.visual]?.capabilities?.[what]);
 
 /** Whether a selection in this item filters others: in any slicer, and where a click on a
  * value does (the dashboard says so) in the visuals that take one. */
-export const selects = (spec: Spec, item: Item): boolean =>
-  isSlicer(item) || (Boolean(spec.interactions?.crossFilter) && can(item, "crossFilter"));
+export const selects = (spec: Spec, item: Item, catalog: Catalog): boolean =>
+  isSlicer(item) || (Boolean(spec.interactions?.crossFilter) && can(catalog.of(item), "crossFilter"));
 
 interface BarProps {
   spec: Spec;
@@ -29,20 +28,21 @@ interface BarProps {
 }
 
 export function InteractionsBar({ spec, source, error, onSpec, onDone }: BarProps) {
+  const catalog = useCatalog();
   let text: ReactNode;
   let turnOn = false;
   if (!source) {
     text = "Choose a slicer or a visual on the page, to say what a selection in it does to the others.";
-  } else if (!isSlicer(source) && !can(source, "crossFilter")) {
-    const able = visualList.filter((visual) => visual.capabilities?.crossFilter).map((visual) => visual.name.toLowerCase());
-    text = `${itemName(source)} filters nothing: no value can be selected in it. Choose a slicer, or one of these: ${able.join(", ")}.`;
-  } else if (!selects(spec, source)) {
+  } else if (!isSlicer(source) && !can(catalog.of(source), "crossFilter")) {
+    const others = [...catalog.builtIn, ...catalog.imported].filter((visual) => can(visual, "crossFilter")).map((visual) => visual.name.toLowerCase());
+    text = `${itemName(source, catalog)} filters nothing: no value can be selected in it. Choose a slicer, or one of these: ${others.join(", ")}.`;
+  } else if (!selects(spec, source, catalog)) {
     text = "Clicking a value in a visual does not filter the others on this dashboard.";
     turnOn = true;
   } else {
     text = (
       <>
-        What a selection in <strong>{itemName(source)}</strong> does to each of the others. Choose another slicer or visual to set its own.
+        What a selection in <strong>{itemName(source, catalog)}</strong> does to each of the others. Choose another slicer or visual to set its own.
       </>
     );
   }
@@ -70,6 +70,8 @@ interface RowProps {
 
 /** The choices for one item, or why it has none. */
 export function ReactionRow({ spec, source, item, effects, onSpec }: RowProps) {
+  const catalog = useCatalog();
+  const highlights = can(catalog.of(item), "highlight");
   const found = effects?.[source.id];
   const related = found?.[item.id];
   const note = (text: string, title?: string) => (
@@ -78,7 +80,7 @@ export function ReactionRow({ spec, source, item, effects, onSpec }: RowProps) {
     </span>
   );
   const now = reactionOf(spec, source.id, item.id);
-  const current = now === "highlight" && !can(item, "highlight") ? "filter" : now;
+  const current = now === "highlight" && !highlights ? "filter" : now;
   let row: ReactNode;
   if (item.id === source.id) row = note("Selections are made here");
   else if (!found) row = note("...");
@@ -87,8 +89,8 @@ export function ReactionRow({ spec, source, item, effects, onSpec }: RowProps) {
     row = note("Not affected", withinReach(source, item) ? "A selection in the other one never changes this" : "It is not on a page that the other one filters");
   } else {
     row = (
-      <div role="group" aria-label={`${itemName(item)}: what a selection in ${itemName(source)} does`} className="flex gap-0.5">
-        {REACTIONS.filter(([how]) => how !== "highlight" || can(item, "highlight")).map(([how, label, title]) => (
+      <div role="group" aria-label={`${itemName(item, catalog)}: what a selection in ${itemName(source, catalog)} does`} className="flex gap-0.5">
+        {REACTIONS.filter(([how]) => how !== "highlight" || highlights).map(([how, label, title]) => (
           <button
             key={how}
             type="button"

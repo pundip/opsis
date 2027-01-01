@@ -2,7 +2,7 @@
 
 A self-hosted, AI-native business intelligence platform. Open source, Docker-based, and built so that a person and an AI agent edit the same dashboards.
 
-**Status:** version 1 is feature-complete and in its final install checks. You can connect to CSV or Excel files, PostgreSQL, MySQL, Google Sheets and Salesforce, pull tables into local storage on demand or on a schedule, define one model of your datasets (tables, measures, relationships, and row-level security that follows them), build dashboards of one or more pages with slicers in a drag-and-drop editor, let an AI agent do the same through the built-in MCP server or the assistant in the editor, and, on a server, sign in (local accounts and Google), share dashboards, publish read-only share links, have dashboards emailed, and take nightly backups. See [PROGRESS.md](PROGRESS.md).
+**Status:** version 1 is feature-complete and in its final install checks. You can connect to CSV or Excel files, PostgreSQL, MySQL, Google Sheets and Salesforce, pull tables into local storage on demand or on a schedule, define one model of your datasets (tables, measures, relationships, and row-level security that follows them), build dashboards of one or more pages with slicers in a drag-and-drop editor, import visuals that you or an AI have written, let an AI agent build dashboards too through the built-in MCP server or the assistant in the editor, and, on a server, sign in (local accounts and Google), share dashboards, publish read-only share links, have dashboards emailed, and take nightly backups. See [PROGRESS.md](PROGRESS.md).
 
 **How to use it:** the [user guide](docs/guide/README.md) walks through connections, datasets, joins, semantic models, dashboards, sharing, AI agents and running an install, with screenshots. A running Opsis shows it too: **Help** in the menu, at `<your address>/docs/guide` (for example http://localhost:8080/docs/guide). It works offline, and with sign-in on only signed-in people can read it.
 
@@ -150,7 +150,22 @@ Open **Dashboards**, name a new one, and you are in the editor:
 
 When viewing, click a bar, slice, point or table value to filter the other visuals by it, change the time grain on a time chart (year to day), and switch any chart to a table of the same data. The address keeps the page, filters and selections, so a reload or a copied link shows the same view. A tile shows "RLS bypassed" when row-level security rules exist on its data but do not apply to your role. With email on, **Email me** sends you the dashboard on a schedule (see Email below).
 
-The format is [spec/dashboard.schema.json](spec/dashboard.schema.json), now `specVersion` 2. Dashboards saved with version 1 open as they were: they are upgraded as they are read, and stored versions are never rewritten. Each visual declares its roles and options in `frontend/src/visuals/<id>/manifest.json`.
+The format is [spec/dashboard.schema.json](spec/dashboard.schema.json), now `specVersion` 2. Dashboards saved with version 1 open as they were: they are upgraded as they are read, and stored versions are never rewritten. Each built-in visual declares its roles and options in `frontend/src/visuals/<id>/manifest.json`.
+
+### Imported visuals
+
+An admin can add visuals that Opsis does not come with, without changing or rebuilding it. Open **Visuals**:
+
+1. Describe what you want under **The visual you want**, press **Copy the prompt**, and give it to any AI ([the prompt](sdk/visuals/AUTHORING_PROMPT.md) stands on its own). Or write one yourself, starting from [the visual SDK](sdk/visuals/README.md).
+2. Import what comes back: a package (`.opsisviz`), its separate files, or the AI's whole answer pasted as text. Opsis checks it and lists what is wrong; **Copy for the AI** takes that list back to the AI.
+3. Try it in the **playground**: with its sample data or one of your datasets, at any size, in light and dark, with its options and with values selected, beside everything it logs and everything the sandbox refused.
+4. **Install** it. It is then in the editor's toolbar under **Imported visuals**, with roles and options like any other, and AI agents can use it too.
+
+To see one work, import [the candlestick chart](sdk/visuals/examples/candlestick-1.0.0.opsisviz) and, as data for it, [made-up share prices](sdk/visuals/examples/stock-prices.csv) with [their model](sdk/visuals/examples/stock-prices.yml); [its steps](sdk/visuals/README.md#the-candlestick-example) are in the SDK.
+
+Versions stay side by side, and a dashboard keeps the one it was made with until someone presses **Use version ...** on the visual. A version can be switched off at any time; one that a dashboard uses cannot be removed.
+
+**What an imported visual can do.** It is somebody else's code, so each runs in a closed frame of its own in the browser: no network, no cookies or storage, nothing of the page around it, and only the rows of its own tile, after row-level security. One that crashes or takes too long shows an error in its tile, and the dashboard carries on. The exception is a visual stuck in an endless loop in Firefox or Safari: it freezes the page, and from the next visit on it is left undrawn until you press **Reload** (Chrome and Edge stop it by itself). So try a visual in the playground before installing it. The details are in ADR-042 in [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ### Working with an AI agent (MCP)
 
@@ -238,7 +253,7 @@ Filter values, cross-filters and drill levels are kept in the address bar, so a 
 ### Schedules and backups
 
 - **Refresh schedules** (`FEATURE_SCHEDULED_REFRESH=true`, on by default on a server): a dataset's page has a **Refresh schedule** card with presets (every hour, every day at 06:00, weekdays, Mondays, monthly) or a cron expression, and shows the next runs before you save. Times are in `WORKSPACE_TIMEZONE`, at most every 15 minutes. **Schedules** lists what runs on its own. A run missed while the stack was down is not made up; the next one runs as usual.
-- **Backups** (`FEATURE_BACKUPS=true`, on by default on a server): every night (`BACKUP_SCHEDULE`, 02:30) a backup file goes to the `backups` volume, holding the database, the uploaded files and each dataset's current data. The newest `BACKUP_RETENTION` (7) are kept. **Settings** lists them and has **Back up now**; so does `docker compose exec api python -m opsis backup`. Keep a copy of `.env` too: its `ENCRYPTION_KEY` is not in the backups, and without it saved connection passwords cannot be read.
+- **Backups** (`FEATURE_BACKUPS=true`, on by default on a server): every night (`BACKUP_SCHEDULE`, 02:30) a backup file goes to the `backups` volume, holding the database (imported visuals included), the uploaded files and each dataset's current data. The newest `BACKUP_RETENTION` (7) are kept. **Settings** lists them and has **Back up now**; so does `docker compose exec api python -m opsis backup`. Keep a copy of `.env` too: its `ENCRYPTION_KEY` is not in the backups, and without it saved connection passwords cannot be read.
 - **Restore** replaces everything with a backup. The previous data is moved aside, not deleted:
 
 ```
@@ -247,7 +262,7 @@ docker compose run --rm api restore opsis-20261124-023000.tar --yes
 docker compose up -d
 ```
 
-- A **clean-up job** runs every night and removes ended sessions, used password links, long-ended share links and old finished jobs. The audit log is kept.
+- A **clean-up job** runs every night and removes ended sessions, used password links, long-ended share links, old finished jobs, and visuals that were uploaded a week ago and never installed. The audit log is kept.
 
 ### Email
 
@@ -255,7 +270,7 @@ Set `FEATURE_EMAIL=true` and the `SMTP_*` values in `.env` (with sign-in on). Op
 
 ### Behind a reverse proxy at a sub-path
 
-Opsis can live at a path such as `https://example.com/opsis` next to other apps on the same domain. Set `PUBLIC_BASE_URL` to that address and `TRUSTED_PROXIES` to your proxy's IP. The proxy must forward the path unchanged (do not strip the prefix). [deploy/proxytest/nginx.conf](deploy/proxytest/nginx.conf) is a working nginx example with the settings needed for streaming and uploads.
+Opsis can live at a path such as `https://example.com/opsis` next to other apps on the same domain. Set `PUBLIC_BASE_URL` to that address and `TRUSTED_PROXIES` to your proxy's IP. The proxy must forward the path unchanged (do not strip the prefix). [deploy/proxytest/nginx.conf](deploy/proxytest/nginx.conf) is a working nginx example with the settings needed for streaming and uploads. Let the proxy pass on the security headers that Opsis sends, and add no `Content-Security-Policy` of its own: that would stop imported visuals.
 
 To try this on a laptop, put these in `.env` and open http://localhost:8088/opsis/:
 
@@ -357,16 +372,18 @@ The only tools needed on the host are Docker and Node.js (for the frontend tests
 | Command | What it does |
 |---|---|
 | `npm run dev` | Hot reload: API with auto-restart, Vite dev server on http://localhost:5173 |
-| `npm test` | The three below, then `npm run test:scripts` |
+| `npm test` | `test:backend`, `test:frontend`, `test:scripts` and `test:sdk`, one after the other |
 | `npm run test:backend` | pytest in the dev image, in a test stack of its own with its own Postgres and the sample MySQL. Arguments after `--` go to pytest |
 | `npm run lint:backend` | ruff and mypy (strict) |
 | `npm run test:frontend` | TypeScript, ESLint and Vitest |
 | `npm run test:scripts` | The guard that keeps tests off your stack (see below) |
+| `npm run test:sdk` | The [visual SDK](sdk/visuals/README.md): its command, the template, the examples and their types |
+| `npx opsis-viz validate <folder or package>` | Check a visual before importing it, as Opsis will. `npx opsis-viz pack <folder>` makes the package |
 | `npm run smoke` | Playwright browser tests at http://localhost:18080, then behind nginx at http://localhost:18088/opsis/, then in server mode at http://localhost:18089/opsis/ with sign-in, a fake Google, share links and access tokens. Add `-- --no-build` to skip the image rebuild, `-- --root`, `-- --subpath` or `-- --server` for one stage, or `-- --dry-run` to check the test stacks' settings and start nothing |
 | `npm run lock:backend` | Regenerate `backend/uv.lock` after editing `pyproject.toml` |
 | `node scripts/benchmark.mjs --rows 10000000` | Start a test stack of its own (http://localhost:18083), load a synthetic dataset, time ingestion, queries and a typical dashboard, then remove the stack. `--rule` times them again with a row-level security rule on the donors that reaches the gifts through their relationship; `--keep` leaves it running; `--remove` removes it later |
 
-Run `npm install` inside `frontend/` once before the frontend commands. The smoke tests install their own dependencies and a Chromium browser the first time (in `e2e/`).
+Run `npm install` inside `frontend/` once before the frontend commands. The smoke tests install their own dependencies the first time (in `e2e/`), and the browsers that are missing: Chromium for every test, and Firefox and WebKit (the engine of Safari) for the sandbox of imported visuals.
 
 **The tests never touch your own stack** (Compose project `opsis` on port 8080) **and never read your `.env`.** Each command above that needs containers starts a test stack of its own (`scripts/test-stack.mjs`): its own Compose project (`opsis-test`, `opsis-test-server`, `opsis-test-backend`, `opsis-test-bench`), an env file written for it from `.env.local.example` or `.env.server.example` with fresh random secrets, its own ports (the usual ones plus 10000) and its own image tag. It starts from nothing and is removed afterwards, data and all. A test stack that would use the project `opsis`, port 8080 or your `.env`, or that Compose would set up so it could reach your stack, is refused before anything starts, with the reason. Two settings change the defaults, for example in a second checkout whose tests must keep off this one's:
 
@@ -387,7 +404,8 @@ In the Claude desktop app, `.claude/launch.json` defines two launch configuratio
 - [BUILD_BRIEF.md](BUILD_BRIEF.md): the product spec and milestones
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, data flows, auth flows
 - [docs/DECISIONS.md](docs/DECISIONS.md): decision log
-- [spec/](spec): JSON Schemas for dashboards, semantic queries and visual manifests
+- [sdk/visuals/](sdk/visuals/README.md): the visual SDK, for writing visuals by hand or with an AI: the specification, types, a template, the checker and a candlestick chart
+- [spec/](spec): JSON Schemas for dashboards, semantic queries, the model, transforms and visuals
 
 ## Licence
 

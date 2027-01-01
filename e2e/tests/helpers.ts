@@ -1,6 +1,7 @@
 // Shared set-up for the smoke tests: a small CSV dataset created through the
 // REST API, and removal of everything a test made.
 import { expect, request, type APIResponse, type Browser, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
 import { SET_PASSWORD_LINK, fakeMailURL } from "../playwright.config";
 
 export const CSV = [
@@ -53,16 +54,60 @@ export async function api(page: Page, method: "GET" | "POST" | "PUT" | "PATCH" |
   return body(response, `${method} ${path}`);
 }
 
-/** Upload a CSV file. The answer's `file` goes in a file connection's settings. */
-export async function uploadCsv(page: Page, name: string, csv: string): Promise<{ file: string }> {
-  return body(
-    await page.request.post("api/uploads", {
-      headers: await csrf(page),
-      multipart: { file: { name, mimeType: "text/csv", buffer: Buffer.from(csv) } },
-    }),
-    "upload",
-  );
+/** Send a file to the API, as the form field `field`. */
+async function sendFile(page: Page, path: string, field: string, name: string, content: Buffer | string): Promise<any> {
+  const response = await page.request.post(path, {
+    headers: await csrf(page),
+    multipart: { [field]: { name, mimeType: "application/octet-stream", buffer: Buffer.from(content) } },
+  });
+  return body(response, `POST ${path} (${name})`);
 }
+
+/** Upload a CSV file. The answer's `file` goes in a file connection's settings. */
+export const uploadCsv = (page: Page, name: string, csv: string): Promise<{ file: string }> => sendFile(page, "api/uploads", "file", name, csv);
+
+/** Import a model file. It says which table it is for. */
+export const importModel = (page: Page, yaml: string): Promise<any> => sendFile(page, "api/model-files?dryRun=false", "files", "model.yml", yaml);
+
+// ---- imported visuals ---------------------------------------------------------------------
+
+/** The kit for writing visuals, whose own command makes the packages here. */
+export const KIT = new URL("../../sdk/visuals/", import.meta.url);
+type Files = Iterable<[string, Buffer]>;
+
+/** The files of a visual of the kit, such as "template" or "examples/candlestick". */
+export async function kitFiles(folder: string): Promise<Map<string, Buffer>> {
+  const kit = (await import(new URL("opsis-viz.mjs", KIT).href)) as { folder: (path: string) => Files };
+  return new Map(kit.folder(fileURLToPath(new URL(folder, KIT))));
+}
+
+/** A package with these files. An object is written as JSON. */
+export async function makePackage(files: Iterable<[string, Buffer | string | object]>): Promise<Buffer> {
+  const kit = (await import(new URL("opsis-viz.mjs", KIT).href)) as { zip: (files: Files) => Buffer };
+  const made = [...files].map(([name, content]): [string, Buffer] => [
+    name,
+    Buffer.isBuffer(content) ? content : Buffer.from(typeof content === "string" ? content : JSON.stringify(content)),
+  ]);
+  return kit.zip(new Map(made));
+}
+
+export const uploadPackage = (page: Page, file: Buffer): Promise<any> => sendFile(page, "api/visual-packages/uploads", "file", "v.opsisviz", file);
+
+export async function installPackage(page: Page, file: Buffer): Promise<any> {
+  return api(page, "POST", `api/visual-packages/uploads/${(await uploadPackage(page, file)).id}/install`);
+}
+
+/** Remove every version of a visual, and uploads of it. The dashboards with it go first. */
+export async function removeVisual(page: Page, visual: string): Promise<void> {
+  const { installed, uploads } = await api(page, "GET", "api/visual-packages");
+  const mine = (made: { visual: string }) => made.visual === visual;
+  for (const { version } of installed.filter(mine)) {
+    await api(page, "DELETE", `api/visual-packages/installed/${visual}/${version}`).catch(() => undefined);
+  }
+  for (const { id } of uploads.filter(mine)) await api(page, "DELETE", `api/visual-packages/uploads/${id}`).catch(() => undefined);
+}
+
+// ---- datasets and dashboards ------------------------------------------------------------------
 
 /** Queue a refresh of a dataset and wait until it has succeeded. */
 export async function refreshDataset(page: Page, datasetId: string): Promise<void> {
@@ -105,7 +150,8 @@ export const tiles = (page: Page) => page.locator("[data-item]");
 
 /** Add a visual from the toolbar, choose its dataset, and bind the first offered field to each named role. */
 export async function addVisual(page: Page, visual: string, dataset: string, roles: string[]): Promise<void> {
-  await page.getByRole("button", { name: visual, exact: true }).click();
+  // A tile has a button called Table too.
+  await page.getByRole("toolbar", { name: "Add a visual" }).getByRole("button", { name: visual, exact: true }).click();
   await page.getByLabel("Dataset", { exact: true }).selectOption(dataset);
   for (const role of roles) {
     await page.getByLabel(`Add a field to ${role}`, { exact: true }).selectOption({ index: 1 });

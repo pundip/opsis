@@ -10,7 +10,7 @@ from datetime import date
 from typing import Any, cast
 
 from opsis.dashboards import interactions, slicers
-from opsis.dashboards.manifests import Manifest
+from opsis.dashboards.manifests import Manifest, manifest_of, names
 from opsis.dashboards.slicers import Level
 from opsis.dashboards.tables import Tables, item_bases, item_blocks, table_of
 from opsis.semantic.calendar import CalendarConfig, Grain, parse_day, period_start
@@ -369,9 +369,7 @@ def check_matrix(add: Add, spec: Mapping[str, Any], manifests: Mapping[str, Mani
     items = {item["id"]: item for item in spec["items"]}
 
     def can(name: str) -> str:
-        return ", ".join(
-            sorted(v for v, m in manifests.items() if (m.get("capabilities") or {}).get(name))
-        )
+        return ", ".join(names(manifests, name))
 
     matrix = (spec.get("interactions") or {}).get("matrix") or {}
     for source, row in matrix.items():
@@ -406,17 +404,28 @@ def check_matrix(add: Add, spec: Mapping[str, Any], manifests: Mapping[str, Mani
 # ---- warnings ------------------------------------------------------------------------
 
 
+ON = {"enabled": True}  # the built-in visuals, which have no `package`
+
+
 def warnings(
     spec: Mapping[str, Any], manifests: Mapping[str, Manifest], tables: Tables
 ) -> list[Problem]:
-    """What can be saved but may not do what was meant: a filter or a slicer that the
-    model relates to nothing, a filter for no visual (the one it was for is gone), and
-    filter targets it does not relate."""
+    """What can be saved but may not do what was meant: an imported visual that is switched
+    off, a filter or a slicer that the model relates to nothing, a filter for no visual (the
+    one it was for is gone), and filter targets it does not relate."""
     found: list[Problem] = []
+    for index, item in enumerate(spec["items"]):
+        manifest = manifest_of(item, manifests)
+        if slicers.is_slicer(item) or (manifest and manifest.get("package", ON)["enabled"]):
+            continue
+        name = " ".join(filter(None, (item["visual"], item.get("visualVersion"))))
+        why = f"An admin has switched {name} off" if manifest else f"{name} is not installed"
+        path = f"/items/{index}/visual"
+        found.append({"path": path, "message": f"{why}, so {item['id']!r} shows nothing."})
     shown = {
         item["id"]: item_blocks(item, tables)
         for item in spec["items"]
-        if slicers.is_slicer(item) or (manifests.get(item["visual"]) or {}).get("roles")
+        if slicers.is_slicer(item) or (manifest_of(item, manifests) or {}).get("roles")
     }
     visuals = [item for item in spec["items"] if item["id"] in shown]
     for index, control in enumerate(spec.get("filters") or []):

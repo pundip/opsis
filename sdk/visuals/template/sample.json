@@ -1,0 +1,10 @@
+{
+  "fields": [
+    { "name": "gifts.fund", "label": "Fund", "type": "string", "role": "category" },
+    { "name": "gifts.total_amount", "label": "Total amount", "type": "decimal", "role": "value", "format": "currency_aud" }
+  ],
+  "columns": [
+    ["Scholarships", "Library", "Medical research", "Sport", "Student hardship and wellbeing fund", "Arts", null],
+    [184250, 121900.5, 97340, 64120, 41875.25, 18300, 2450]
+  ]
+}
