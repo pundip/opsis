@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import Depends
 from fastapi.testclient import TestClient
 
+from opsis import __version__
 from opsis.api.deps import require, require_feature
 from opsis.api.sse import SSE_HEADERS, sse_response, with_keepalive
 from opsis.auth.principal import Permission
@@ -175,7 +176,11 @@ def test_index_gets_base_href_and_config_block(client_for: ClientFor, tmp_path: 
             block = html.split('<script id="opsis-config" type="application/json">')[1]
             block = block.split("</script>")[0]
             assert "<" not in block
-            assert json.loads(block) == {"basePath": base, "appName": "A<b>&C", "version": "0.1.0"}
+            assert json.loads(block) == {
+                "basePath": base,
+                "appName": "A<b>&C",
+                "version": __version__,
+            }
         # API and unknown API paths never fall back to the SPA.
         assert client.get("/api/nope").status_code == 404
         assert client.get("/mcp/anything").status_code == 404

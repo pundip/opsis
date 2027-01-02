@@ -1,7 +1,14 @@
 // The dashboard smoke test: build, save, reload, restore, publish.
 // It makes its own small dataset and removes everything afterwards.
 import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { addVisual, createDataset, dashboardIdFrom, removeFixture, tiles, watchPage, type Fixture } from "./helpers";
+
+test("the menu shows the version of the code", async ({ page }) => {
+  const code = readFileSync(new URL("../../backend/opsis/__init__.py", import.meta.url), "utf8");
+  await page.goto("dashboards");
+  await expect(page.getByText(` · v${/__version__ = "(.+)"/.exec(code)![1]}`)).toBeVisible();
+});
 
 test("build a dashboard, save, reload, restore and publish", async ({ page }) => {
   const problems = watchPage(page);
