@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-02 (v2: V7 built, waiting for your review; your stack runs V6)
+Last updated: 2027-01-02 (v2: V7 built, waiting for your review; your stack runs it, as version 2.0.0)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -15,11 +15,11 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V4 Slicers | Done, reviewed (ADR-041 accepted); your stack upgraded, no result changed |
 | V5 Visual SDK | Done, reviewed (ADR-042 accepted); your stack upgraded, no result changed |
 | V6 Mobile | Done, reviewed (ADR-043 accepted); your stack upgraded, the fixed names included, no result changed |
-| V7 Export | Built, waiting for your review (ADR-044 proposed); your stack is not upgraded |
+| V7 Export | Built, waiting for your review (ADR-044 proposed); your stack upgraded, no result changed |
 
 ## v2, V7: export (built, waiting for your review)
 
-V7 saves a dashboard as a file: an interactive one that works without Opsis and without a network, a PDF, or a picture (BUILD_BRIEF_V2 section 8, on ADR-035). The choices made while building it, and the places it differs from the plan, are in ADR-044, proposed. It adds no database migration. Your stack is untouched and runs V6.
+V7 saves a dashboard as a file: an interactive one that works without Opsis and without a network, a PDF, or a picture (BUILD_BRIEF_V2 section 8, on ADR-035). The choices made while building it, and the places it differs from the plan, are in ADR-044, proposed. It adds no database migration. Your stack runs V7 since the upgrade below.
 
 ### How to run it
 
@@ -31,7 +31,7 @@ A demo on made-up data runs beside your stack at **http://localhost:24080/** (Co
 - **The limit, and interactive files on or off:** the card **Exported files** under **Settings**.
 - **Not in the demo:** who may export is set under **Users**, **Export**, and that page is there with sign-in only. The tests in server mode use it.
 
-On your own stack, interactive files work after the upgrade without any setting. PDF and PNG also need `FEATURE_STATIC_EXPORT=true` and `render` in `COMPOSE_PROFILES` in your `.env`, and an image of 1.4 GB (README, "Exporting a dashboard").
+On your own stack interactive files work. PDF and PNG are not switched on there: they need `FEATURE_STATIC_EXPORT=true` and `render` in `COMPOSE_PROFILES` in your `.env`, and an image of 1.4 GB (README, "Exporting a dashboard").
 
 ### What V7 built
 
@@ -70,7 +70,7 @@ On your own stack, interactive files work after the upgrade without any setting.
 ### To report at the review
 
 - **Single values in line and area charts now have a dot,** in the app too, so some of your charts will look different. A line goes from one value to the next, so a value with none beside it was not drawn at all: only the tooltip and the table told of it, and on paper there is no tooltip. On your own dashboards that concerns one chart above all, which my message for the review names. This is as old as the charts (M4). The demo has an example, **Single values (V7)**.
-- **A phone held sideways did not get V6's phone layout in full:** titles, margins and some buttons stayed those of a computer. **Your stack has this fault** until it is upgraded. Now there is a test for it.
+- **A phone held sideways did not get V6's phone layout in full:** titles, margins and some buttons stayed those of a computer. Your stack had this fault until its upgrade to V7. Now there is a test for it.
 - **Amounts of exactly half a cent are now rounded up everywhere,** in the app too. An average of exactly $955.565 was shown as $955.56 and is now $955.57. The numbers behind it did not change.
 - **Differences from the plan** (all in ADR-044): the size is measured and not estimated; "by month when dates are too big" was left out, as keeping the date filter does the same; the renderer runs as root with two rights, so that its browser can run as a user who has none; and its Chromium is the newest at the time the image is built, and not a pinned one.
 - **Limits:**
@@ -80,13 +80,29 @@ On your own stack, interactive files work after the upgrade without any setting.
   - A table in a PDF has the rows of its first page. A picture of a very long page is less sharp, and a PDF is better for it.
   - Large files open slowly on a phone. The panel warns from 10 MB.
 
+### Your stack upgraded to V7 (2027-01-02)
+
+Done at your go-ahead, before the review of V7 itself.
+
+- **The version number** went from 0.1.0 to **2.0.0** with it, as you asked: V7 completes v2, and the number had never been changed. It is at the bottom of the menu, and in the log, backups, exported files and what agents are told. Nothing depends on it: a backup made by 0.1.0 is restored as before (tried). All tests ran again with it: 736 in the backend, 307 in the frontend, 70 of the visual SDK, 16 of the scripts, and the browser tests in all three places (43 at the root, 43 under `/opsis`, 48 in server mode; one is new and checks the number in the menu).
+- **Before:** no job was running, and the database was at revision 0016, the one V7 uses. `python -m opsis backup` wrote `/backups/opsis-20270102-173127.tar` (16.3 MB) into your `opsis_backups` volume; a copy with the same SHA-256 (`67f1b679...a39094`) is in `C:\Users\prakashm\opsis-backups\pre-v7\`. `python -m opsis results-digest` then recorded what every dashboard shows on V6, in `/data/upgrade/results-digest-20270102-063136.json`.
+- **Rebuilt** from `main` at 8c28d73: `docker compose build api` while V6 kept running, then `docker compose up -d --no-build --wait api`. The image has the same layers as the build that was tested. There was no migration to run, and the stack was away for 8.6 seconds. Only the api and config-check containers were recreated; Postgres and proxytest kept running, and sample-mysql stays stopped, as it was. New is a small empty volume, `opsis_render`, which only the renderer would use. The log has no errors.
+- **`results-digest --compare`:** "No result changed" for all 25 results, against that digest, and for the 23 that are also in the one from before V2 (2026-11-28). Kept beside the digests: `results-compared-20270102-063237.json` and `results-compared-v7-with-20261128.json`, each with its `.md`.
+- **Opened read-only through the API:** all 6 dashboards, with no warning, and all 21 saved versions. Each dashboard would be an interactive file of 1.1 to 1.2 MB (measured only, nothing was exported). The MCP server answers.
+- **Going back to V6:** the V6 image is kept as `opsis/app:pre-v7`, and there is no migration to undo. Tried on a copy restored from a backup and removed afterwards: V7 exported and saved every dashboard there, and V6 then opened all of them, saved them again, and showed the same results.
+
+```
+docker tag opsis/app:pre-v7 opsis/app:dev
+docker compose up -d --no-build --wait api
+```
+
 ## v2, V6: Opsis on a phone (reviewed)
 
-V6 makes every dashboard usable on a phone, with fingers, and adds a phone layout to the editor (BUILD_BRIEF_V2 section 7, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-043, accepted at the review. It adds no database migration. Your stack runs V6 since the upgrade below.
+V6 makes every dashboard usable on a phone, with fingers, and adds a phone layout to the editor (BUILD_BRIEF_V2 section 7, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-043, accepted at the review. It adds no database migration. Your stack was upgraded to V6 as described below.
 
 ### How to run it
 
-Your stack at http://localhost:8080 runs V6.
+Your stack at http://localhost:8080 has it.
 
 - **As a phone:** in Chrome or Edge press F12, then Ctrl+Shift+M, and choose a phone in the list at the top; then reload the page. The mouse is now a finger. Or make the window narrower than half a screen: that gives the phone's layout, with a mouse.
 - **Phone layout:** open a dashboard in the editor, and choose it in the toolbar.
@@ -926,7 +942,7 @@ From v1, still open:
 
 ## Exact next step
 
-1. **V7 (export)** is built and waits for your review: ADR-044, and the points under "To report at the review". After your approval I upgrade your stack, with a backup and a comparison as before. PDF and PNG there need two lines in your `.env`, which I leave to you. V7 is the last milestone of v2.
+1. **V7 (export)** is built and waits for your review: ADR-044, and the points under "To report at the review". Your stack runs it since 2027-01-02. PDF and PNG are not switched on there: that needs two lines in your `.env` and the renderer's image. V7 is the last milestone of v2.
 2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
 3. **Still yours from M8**, unchanged: the three steps below.
 
