@@ -651,6 +651,12 @@ def test_a_replacement_rule_is_checked_audited_warned_about_and_goes_stale(
     assert note["rule"] == "rule 1 of gifts: region IN {{ user.attributes.regions }}"
     assert note["reason"] and note["replacedBy"] == [] and note["staleReplacements"] == []
 
+    # A table with more columns than the model takes is beside it, and is no reason to refuse.
+    columns = ", ".join(f"c{n} integer" for n in range(501))
+    world.conn.execute(f"CREATE TABLE v3.wide ({columns})")
+    make_dataset(world.admin, world.connection, "v3.wide", name="wide")
+    run_jobs(world.admin)
+
     # Would it show anyone more? vic's own rows make Arts 180; the built table says 420.
     replacement = {"filter": "fund IN {{ user.attributes.funds }}", "replaces": {"table": "gifts"}}
     body = {"table": "by_fund", "rule": replacement}

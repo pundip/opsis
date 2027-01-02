@@ -34,6 +34,7 @@ DIMENSION_TYPE = {
     "decimal": "number", "boolean": "boolean", "date": "time", "timestamp": "time",
 }  # fmt: skip
 NUMERIC = {"integer", "float", "decimal"}
+LABEL_LENGTH = 200  # the most that the model's schemas allow
 
 Problem = dict[str, str]  # {"path": "/dimensions/x/column", "message": "..."}
 
@@ -493,6 +494,13 @@ def _identifier(text: str, taken: set[str]) -> str:
     return name
 
 
+def _as_label(text: str) -> str:
+    """A source's own wording as a label: on one line, and no longer than a label may be
+    (a heading in a spreadsheet can be a whole note)."""
+    line = " ".join(text.split())
+    return line if len(line) <= LABEL_LENGTH else f"{line[: LABEL_LENGTH - 3].rstrip()}..."
+
+
 def starter_definition(
     label: str, columns: Mapping[str, str], primary_key: tuple[str, ...] = ()
 ) -> dict[str, Any]:
@@ -504,7 +512,7 @@ def starter_definition(
         name = _identifier(column, taken)
         entry: dict[str, Any] = {"column": column, "type": DIMENSION_TYPE.get(ctype, "string")}
         if column != name:
-            entry["label"] = column  # keep the source's own wording, for example "Gift Date"
+            entry["label"] = _as_label(column)  # the source's own wording, like "Gift Date"
         dimensions[name] = entry
     measures: dict[str, Any] = {_identifier("row_count", taken): {"agg": "count", "label": "Rows"}}
     for column, ctype in columns.items():
@@ -512,5 +520,5 @@ def starter_definition(
         is_key = column in primary_key or lowered == "id" or lowered.endswith(("_id", " id"))
         if ctype in NUMERIC and not is_key:
             name = _identifier(f"total_{column}", taken)
-            measures[name] = {"agg": "sum", "column": column, "label": f"Total {column}"}
+            measures[name] = {"agg": "sum", "column": column, "label": _as_label(f"Total {column}")}
     return {"label": label, "dimensions": dimensions, "measures": measures}

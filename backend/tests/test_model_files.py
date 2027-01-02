@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.test_ingestion import ok
+from tests.test_ingestion import connect, make_dataset, ok, run_jobs, upload
 from tests.test_query_api import MODEL_YAML, load
 from tests.test_query_api import source as source  # noqa: F401  (fixture)
 
@@ -25,6 +25,53 @@ def post(client: TestClient, files: list[tuple[str, bytes]], dry_run: bool = Fal
         files=[("files", (name, content, YAML)) for name, content in files],
     )
     return ok(response)
+
+
+def test_a_table_that_opsis_generated_never_stops_a_save(
+    client_for: ClientFor,
+    source: dict[str, Any],  # noqa: F811
+) -> None:
+    """A save stores the tables that somebody wrote, so nothing about the generated ones
+    may refuse it: not a heading that is a whole note, and not more columns than a table
+    of the model may have (500)."""
+    client = client_for()
+    load(client, source)
+    note = "Note on closed accounts:\n1. Their orders stay.\n2. " + "They stay closed. " * 11
+    for name, headings in {"noted": ["id", note], "wide": [f"c{n}" for n in range(501)]}.items():
+        rows = (",".join(f'"{h}"' for h in headings), ",".join("1" for _ in headings))
+        file = upload(client, f"{name}.csv", "\n".join(rows).encode())["file"]
+        make_dataset(client, connect(client, "file", {"file": file}, name=name), name, name=name)
+    run_jobs(client)
+
+    def generated() -> set[str]:
+        return {t["name"] for t in ok(client.get("/api/model"))["tables"] if t["generated"]}
+
+    def change(path: str, value: str, status: int = 200) -> Any:
+        body = {
+            "ops": [{"op": "replace", "path": path, "value": value}],
+            "baseVersion": ok(client.get("/api/model"))["version"],
+        }
+        return ok(client.patch("/api/model", json=body), status)
+
+    assert {"noted", "wide"} <= generated()
+    report = post(client, [("donors.yml", b"table: donors\nlabel: Givers\n")])
+    assert report["applied"] is True, report
+    change("/tables/donors/label", "People who give")
+    # The whole model as YAML, generated tables included, as the YAML tab sends it.
+    whole = ok(client.get("/api/model"))["yaml"].replace("People who give", "Donors")
+    checked = ok(client.post("/api/model/validate", json={"yaml": whole}))
+    assert checked["valid"] and checked["problems"] == checked["existing"] == []
+    assert ok(client.put("/api/model", json={"yaml": whole}))["document"]["tables"]["donors"][
+        "label"
+    ].startswith("Donors")
+    assert {"noted", "wide"} <= generated()
+
+    # One that somebody changes is stored from then on, so it has to fit.
+    change("/tables/noted/label", "Closed accounts")
+    refused = change("/tables/wide/label", "Wide", status=422)
+    too_many = {"/tables/wide/dimensions", "/tables/wide/measures"}  # a total for each number
+    assert {p["path"] for p in refused["error"]["details"]} == too_many
+    assert "noted" not in generated() and "wide" in generated()
 
 
 def test_models_folder_export_and_import(client_for: ClientFor, source: dict[str, Any]) -> None:  # noqa: F811

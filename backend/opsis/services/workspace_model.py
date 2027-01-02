@@ -368,9 +368,19 @@ def _same(a: Any, b: Any) -> bool:
     return json.dumps(a) == json.dumps(b)
 
 
-def schema_check(settings: Settings, document: Any) -> list[semantic.Problem]:
+def schema_check(
+    settings: Settings, document: Any, state: State | None = None
+) -> list[semantic.Problem]:
+    """What is wrong with the structure of a document. One that people work with has the
+    generated tables in it too: with the `state`, those that nobody changed are left
+    out. A save does not store them, so nothing about them may refuse it, for example
+    that a file has more columns than a table of the model may have."""
     if not isinstance(document, dict):
         return [{"path": "/", "message": "The workspace model must be a mapping."}]
+    tables = document.get("tables")
+    if state is not None and isinstance(tables, dict):
+        written = {n: t for n, t in tables.items() if not ws.is_generated(n, t, state.datasets)}
+        document = {**document, "tables": written}
     validator = semantic.schema_validator(settings.spec_dir, ws.SCHEMA)
     return semantic.schema_problems(validator, document)
 
@@ -443,7 +453,7 @@ def plan(
         raise ApiError(422, "invalid_request", "Send either a document or JSON Patch `ops`.")
     layout = None
     if document is not None:
-        found = schema_check(settings, document)
+        found = schema_check(settings, document, state)
         if found:
             raise _invalid(found)
         layout = document.get("layout")
@@ -471,7 +481,7 @@ def plan(
         edited = patches.apply(visible, list(ops or [])) if ops else visible
         if isinstance(edited, dict) and "layout" in edited:
             layout = edited["layout"]
-    found = schema_check(settings, edited)
+    found = schema_check(settings, edited, state)
     if found:
         raise _invalid(found)
     edited = ws.definition_of(edited)

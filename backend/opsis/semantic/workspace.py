@@ -106,6 +106,11 @@ def starter_table(data: TableData) -> dict[str, Any]:
     }
 
 
+def is_generated(name: str, entry: Any, datasets: Mapping[str, TableData]) -> bool:
+    """Whether a table is, to the letter, the one generated for its dataset."""
+    return name in datasets and entry == starter_table(datasets[name])
+
+
 def effective(
     document: Mapping[str, Any], datasets: Mapping[str, TableData]
 ) -> tuple[dict[str, Any], set[str]]:
@@ -132,7 +137,7 @@ def normalise(
     kept = previous.get("tables") or {}
     tables = {}
     for name, entry in result["tables"].items():
-        if name not in kept and name in datasets and entry == starter_table(datasets[name]):
+        if name not in kept and is_generated(name, entry, datasets):
             continue
         tables[name] = entry
     result["tables"] = tables

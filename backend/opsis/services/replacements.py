@@ -382,7 +382,7 @@ def wider_access(
         *(entry.get("rls") or []),
         {**copy.deepcopy(dict(rule)), "replaces": {"table": replaces}},
     ]
-    found = workspace_model.schema_check(settings, document)
+    found = workspace_model.schema_check(settings, document, state)
     if found:
         raise ApiError(422, "invalid_model", "The rule is not valid.", found)
     document = _stamped(settings, state, document, [(table, len(entry["rls"]) - 1)])

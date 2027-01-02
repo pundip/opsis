@@ -943,6 +943,24 @@ def test_model_structure_is_checked_first() -> None:
     assert model_problems({"dataset": "gifts"}) == {}
 
 
+def test_a_heading_that_is_a_whole_note_gives_a_label_that_fits() -> None:
+    """A spreadsheet's heading can be a note of several lines. Its text stays the
+    column's name, but as a label it has to fit: a model with a label of more than 200
+    characters is refused."""
+    note = "Note on closed accounts:\n1. Their orders stay.\n2. " + "They stay closed. " * 11
+    assert 200 < len(note) < 290
+    columns = {note: "string", f"{note}(AUD)": "decimal", "Gift\r\nDate": "date"}
+    starter = semantic.starter_definition("Notes", columns)
+    assert semantic.validate(SPEC, "g", starter, columns, {}) == []
+    assert [d["column"] for d in starter["dimensions"].values()] == list(columns)
+    text, amount, when = (d["label"] for d in starter["dimensions"].values())
+    assert text.startswith("Note on closed accounts: 1. Their orders stay. 2. They stay closed.")
+    assert text.endswith("...") and amount.endswith("...") and when == "Gift Date"
+    total = starter["measures"][next(n for n in starter["measures"] if n != "row_count")]
+    assert total["label"].startswith("Total Note on closed accounts: 1. Their orders stay.")
+    assert all(len(label) <= 200 for label in (text, amount, total["label"]))
+
+
 def test_starter_model_is_valid_and_queryable(tmp_path: Path) -> None:
     columns = {"id": "integer", "Donor ID": "integer", "Gift Date": "date", "amount": "decimal",
                "2024 total": "float", "Fund": "string", "FUND 2": "string", "paid": "boolean", "meta": "json"}  # fmt: skip
