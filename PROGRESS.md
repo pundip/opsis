@@ -1,8 +1,39 @@
 # Progress
 
-Last updated: 2027-01-02 (v2 is complete: V7 reviewed; your stack runs version 2.0.1, which fixes a fault in saving the model)
+Last updated: 2027-01-02 (v3 started on the branch `v3-lakehouse`; `main` and your stack are at 2.0.1)
 
-Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
+Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.md` (v2, V0 to V7, done) and `BUILD_BRIEF_V3.md` (v3, L0 to L9). A fresh session resumes v3 from this file, `BUILD_BRIEF_V3.md` and ADR-045 onwards in `docs/DECISIONS.md`. The detail behind v2 is in `docs/V2_DESIGN.md`.
+
+## v3 milestone status
+
+| Milestone | Status |
+|---|---|
+| L0 Plan and proof | Done, waiting for your review |
+| L1 Python scripts | In progress |
+| L2 Raw data, and editing a dataset | Open |
+| L3 Growing tables | Open |
+| L4 Tables for other tools | Open |
+| L5 History | Open |
+| L6 Sensitive datasets and secure erase | Open (one thing to settle first, see L0) |
+| L7 Google Drive and S3-type storage | Open |
+| L8 Many-to-many relationships | Open |
+| L9 Large tables and release | Open |
+
+## How the v3 run works (agreed on 2027-01-02)
+
+- Everything is on the branch `v3-lakehouse`, in the folder `.claude/worktrees/v3-lakehouse`, pushed after each milestone. `main`, your stack on port 8080, your `.env` and the user guide's branch are not touched.
+- The milestones follow each other without a stop, until the work is done or 90% of the week's limit is used. Each has its own commit, so you can review them one by one.
+- Tests in this folder run with `OPSIS_TEST_PROJECT=opsis-v3` and `OPSIS_TEST_PORT_OFFSET=20000`, which keeps them off the other folder's.
+
+## v3, L0: plan and proof (waiting for your review)
+
+`BUILD_BRIEF_V3.md` is the plan as you approved it. ADR-045 to ADR-048 hold the main choices. Three trials ran in throwaway containers, nothing of which is left:
+
+- **The server's processor:** everything Opsis needs works on an emulated processor without AVX2, the packages for scripts included. DuckDB 2.0.1 crashes there, as expected. So v3 is built on DuckDB 1.5 (ADR-045).
+- **What a script can reach:** a network of its own is not enough. A container on one Docker network reached a published port of a container on another, and the laptop's own ports. With the routes blocked before the script starts, only the internet is left, and the script cannot undo it (ADR-046).
+- **Encrypted files** can be queried through the locked connection, but not reliably when PyArrow wrote them: queries with filters fail. DuckDB can write them itself with its `httpfs` extension, which Opsis does not have today. That needs your yes and a trial of its own before L6 (ADR-047).
+
+No code changed in L0. The 738 backend tests passed in this folder before the first change, which is the baseline for everything that follows.
 
 ## v2 milestone status
 

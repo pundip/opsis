@@ -939,3 +939,61 @@ V7 builds ADR-035 and `V2_DESIGN.md` section 6. These are the choices those left
 - **Exact halves round up everywhere.** An average of exactly 955.565 arrived as 955.5649999 and was $955.56 on the screen; the file had $955.57. What is shown now ignores such a hair, so both say $955.57. The numbers the API gives are unchanged.
 - **A value without a neighbour in a line or area chart has a dot.** A line goes from one value to the next, so such a value was not drawn at all, and only the tooltip told of it. On paper there is none. Now it has the dot it used to get when it was pointed at, in the app as well.
 - **A phone on its side** did not get V6's rules for phones, as the short form of a Tailwind variant drops what comes after a comma (`frontend/src/index.css`). Now it does, and a test holds it there.
+
+## ADR-045: Opsis extends its own storage; no outside table format
+- **Status:** agreed in the planning conversation for v3 (2027-01-02).
+
+**Decision:** tables stay what they are: unchangeable snapshots of plain Parquet files, with Postgres knowing which files make up a table. V3 adds to that storage: raw data, kept versions, merges that replace only some files, places for copies. Other tools read tables over HTTPS, through Opsis.
+
+**Why**
+- **Nothing is rewritten, so no result can change.**
+- **The locked connection stays.** Every query reads an exact list of files on a connection without extensions (ADR-032, gate 4). A table format inside DuckDB needs an extension and `ATTACH` there.
+- **The server's processor has no AVX2.** DuckDB 2.0.0 and 2.0.1 crash on it with "Illegal instruction" (tried, below), and DuckDB has announced no fix ([issue 27691](https://github.com/duckdb/duckdb/issues/27691)). What has to work there has to work with DuckDB 1.5.
+- **The readers that were named do not need a format.** Python reads Parquet. Power BI, Excel and Apps Script read CSV or JSON from a web address.
+
+**Not chosen**
+- **DuckLake** has snapshots and merges, and can keep its catalog in Postgres. But [version 1.1 goes with DuckDB 2](https://ducklake.select/2026/10/21/ducklake-11/), so the server would stay on 1.0, and the format's fate would hang on DuckDB's version.
+- **Apache Iceberg through DuckDB** can only be [written through a REST catalog with object storage](https://duckdb.org/docs/2.0/core_extensions/iceberg/writing_to_iceberg.html): two more services.
+- **Apache Iceberg through PyIceberg** needs neither, and can register Parquet files that exist already. That is the door kept open: should a tool need it, tables can be published that way without loading anything again.
+
+**Cost:** Opsis maintains its own merges, clean-up and versions. And [DuckDB 1.5 is supported until March 2027](https://duckdb.org/release_calendar). After that it still works, without fixes, unless version 2 can be built for that processor (L9).
+
+**Tried (L0), on an emulated Ivy Bridge processor** (QEMU, in a container that was thrown away): DuckDB 1.5.6 and pyarrow 26.0.1 as Opsis has them, and the packages for scripts (NumPy 2.6, pandas 3.1, lxml 6.2, pyarrow 27), all work. DuckDB 2.0.1 ends with signal 4, "Illegal instruction", which also shows that the emulation catches it.
+
+## ADR-046: Python scripts run in a container of their own
+- **Status:** proposed; only admins write scripts, as agreed on 2027-01-02. Updated when L1 is built.
+
+**Decision:** a service `scriptrunner` (Compose profile `scripts`, flag `FEATURE_SCRIPTS`, off by default) runs scripts. Opsis hands it the code, the script's own keys and what it remembers, over a Unix socket in a small volume, as with the renderer (ADR-044). It hands back the log and Parquet files.
+
+**What a script can reach** was tried in L0, with Docker 29 on a laptop:
+
+| From the script's container | A network of its own | With routes blocked and all rights dropped |
+|---|---|---|
+| A container on another network, port not published (Postgres) | blocked | blocked |
+| A container on another network, port published (Opsis) | **reached** | blocked |
+| `host.docker.internal`, a port bound to 127.0.0.1 (Opsis on a laptop) | **reached** | blocked |
+| The internet | reached | reached |
+
+So a network of its own is not enough, above all on a laptop, where Opsis asks nobody to sign in. The container therefore starts with the right to change routes, sends Docker's own networks, the computer it runs on and link-local addresses nowhere, and gives that right up before it runs anything. A script could not take the routes back ("Operation not permitted"). Before each run Opsis also names its own addresses, and a run only starts when none of them answers.
+
+**Not chosen:** running scripts in the worker (they would have the database password, every key and all files); a proxy for outgoing traffic (only web traffic could pass it, and one more service).
+
+## ADR-047: Erasing by destroying a key
+- **Status:** proposed, for L6. Sensitive datasets are left out of backups, as agreed on 2027-01-02.
+
+**Decision:** a sensitive dataset is encrypted with a key of its own from its first byte, with Parquet's own encryption. Erasing destroys the key, then the files. Overwriting alone proves nothing on SSDs, on file systems that copy on write, or inside Docker's disk image.
+
+**Tried (L0):**
+- **Reading works.** DuckDB 1.5.6 reads an encrypted file on the locked connection when its key is added before the lock. No function shows the key, the query names the key and never holds it, and the file shows neither values nor column names.
+- **Files written by PyArrow are not safe to use.** Plain totals were right, but with several pages in a column, or a filter in the query, DuckDB stopped with "Computed AES tag differs from read AES tag".
+- **DuckDB can write such files itself only with its `httpfs` extension loaded**, which brings OpenSSL. So L6 would put that extension into the image, load it only on the connection that writes, and never on the one that runs queries. That has to be tried first. Until then this decision is open.
+
+## ADR-048: Other tools read through Opsis, not from its files
+- **Status:** proposed, for L4.
+
+**Decision:** tables are offered over HTTPS, and every request goes through the secured scan of all other queries. Files on disk, or a share of them, would pass by row-level security, restrictions and the audit log.
+
+**What the tools can do** (their documentation, January 2027):
+- **Power BI and Excel:** the [Parquet connector](https://learn.microsoft.com/en-us/power-query/connectors/parquet) supports local files and Azure storage only. So they get CSV, a basic sign-in with the token as the password, and a query text that sets the column types.
+- **Apps Script** can send a token in a header, and takes [50 MB a call](https://developers.google.com/apps-script/guides/services/quotas). So large tables are paged.
+- **`IMPORTDATA` in Google Sheets** takes an address and nothing else. It would need the token in the address, where logs keep it, so it is not offered.
