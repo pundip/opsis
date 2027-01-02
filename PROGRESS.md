@@ -198,7 +198,7 @@ V5 lets an admin add visuals that Opsis does not come with, written by hand or b
 
 ### How to run it
 
-Your stack at http://localhost:8080 has **Visuals** in the menu, with none installed yet. "The candlestick example" in `sdk/visuals/README.md` says how to get the candlestick dashboard there. The demo on made-up data that stood beside it for the review is removed.
+Your stack at http://localhost:8080 has **Visuals** in the menu, and the candlestick chart installed since 2027-01-02, at your request: version 1.0.0, with its made-up share prices as the dataset `stock_prices` and a draft dashboard, **Share prices (sample)**. Clicking a candle and dragging over several were tried there, and no other result changed. The model file of the share prices is not imported yet (see the fault under "Exact next step"), so the dashboard adds prices up when no company is chosen. The demo on made-up data that stood beside it for the review is removed.
 
 ### What V5 built
 
@@ -503,7 +503,7 @@ The in-app guide (`docs/guide`) is not edited in v2 runs (brief v2, rule 7). Wha
 | M5 MCP | Done, reviewed |
 | M6 Auth and sharing | Done, reviewed |
 | M7 In-app assistant | Done, reviewed |
-| M8 More connectors and hardening | Done, awaiting review. Still to do: your part of the install check (Proxmox, real Google sign-in), and real Salesforce and Google Sheets runs with your credentials |
+| M8 More connectors and hardening | Done, awaiting review. Still to do: your part of the install check (Proxmox, real Google sign-in), and a real Salesforce run with your credentials. Google Sheets works with the real service (your own connection, 2026-11-24) |
 | After M8: legacy data | Done, awaiting review |
 | After M8: leaving the editor | Done, awaiting review |
 | After M8: join warnings | Done, awaiting review |
@@ -948,10 +948,11 @@ From v1, still open:
 
 1. **The in-app guide** (`docs/guide`) still describes v1. The brief leaves it to a run of its own, when you ask for it; what each milestone made out of date is under "Docs to update".
 2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
-3. **Still yours from M8**, unchanged: the three steps below.
+3. **Still yours from M8:** steps 1 and 3 below. Step 2 is done but for one thing.
+4. **A fault to fix (found 2027-01-02, not fixed yet): one long column heading stops every save of the model.** Opsis makes a field's label from the column's heading as it is, up to 300 characters, while a label may have 200 (`starter_definition` in `backend/opsis/semantic/model.py`, and the limit in `spec/workspace-model.schema.json`). Every save checks the whole model, so all of them are refused, whatever was changed, with a message about that label. One dataset on your stack has such a heading. Nothing is lost, dashboards work, and giving that field a shorter label on the Model page clears it. The fix: make the label short enough, on one line. Then import `stock-prices.yml` on your stack and give the sample dashboard the kit's measures.
 
 Your part of M8, then the M8 review:
 
 1. **Salesforce, Developer Edition only.** In your Developer Edition org, create an External Client App as the README's Salesforce section describes (OAuth with the `api` scope, the Client Credentials Flow, running as a user who can read Account, Contact and Opportunity). Then add a **Salesforce** connection yourself in Opsis at http://localhost:8080 with the My Domain URL, the consumer key and the consumer secret, press **Test** (it should name a Developer Edition org), save it, and tell me its name. I will confirm the edition before reading anything, then test discovery, a full refresh and a merge refresh. I will not type the key or the secret myself.
-2. **Google Sheets with your own Google account.** No service account is needed. In the Google Cloud project of the OAuth client your Python scripts use, enable the Google Sheets API and the Google Drive API. Then add a **Google Sheets** connection in Opsis at http://localhost:8080: sign in with **My Google account (OAuth)**, load your `credentials.json`, save, and choose **Connect**. Google comes straight back to Opsis on the laptop. Pick a spreadsheet (a few tabs, with numbers, dates and text is best) and tell me the connection's name. I will then test discovery, the column types, a refresh and a reconnect. If your OAuth app is in Testing status, its sign-in will last 7 days.
+2. **Google Sheets with your own Google account: done, apart from a reconnect.** Your own connection has signed in with Google, listed its sheets and loaded them since 2026-11-24, which this list had missed. Not tried: connecting again after the sign-in has ended. How it was to be done: No service account is needed. In the Google Cloud project of the OAuth client your Python scripts use, enable the Google Sheets API and the Google Drive API. Then add a **Google Sheets** connection in Opsis at http://localhost:8080: sign in with **My Google account (OAuth)**, load your `credentials.json`, save, and choose **Connect**. Google comes straight back to Opsis on the laptop. Pick a spreadsheet (a few tabs, with numbers, dates and text is best) and tell me the connection's name. I will then test discovery, the column types, a refresh and a reconnect. If your OAuth app is in Testing status, its sign-in will last 7 days.
 3. **The install check on Proxmox:** follow `deploy/proxmox/README.md` from section 1, then its section 11 checklist, which includes the Google sign-in checklist in section 3. Tell me anything that fails, and which address the audit log shows for your sign-in.
