@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { DatasetAccessPanel } from "../components/DatasetAccessPanel";
+import { HistoryPanel } from "../components/dataset/History";
 import { OtherTools } from "../components/dataset/OtherTools";
 import { LeaveGuard } from "../components/LeaveGuard";
 import { AgentPanel } from "../components/sql/AgentPanel";
@@ -277,7 +278,7 @@ function LineagePanel({ name }: { name: string }) {
   );
 }
 
-type Tab = "agent" | "data" | "versions" | "builds" | "lineage" | "tools" | "access";
+type Tab = "agent" | "data" | "versions" | "builds" | "history" | "lineage" | "tools" | "access";
 
 export function TransformEditor({ config, me }: { config: AppConfig; me: Me }) {
   const { id = "new" } = useParams();
@@ -680,6 +681,7 @@ function Editor({ config, me, saved }: { config: AppConfig; me: Me; saved: Trans
                   ["data", "Data", Boolean(saved?.snapshot)],
                   ["versions", "Versions", Boolean(saved)],
                   ["builds", "Builds", Boolean(saved)],
+                  ["history", "History", Boolean(saved?.snapshot)],
                   ["lineage", "Lineage", Boolean(saved)],
                   ["tools", "Use in other tools", config.features.tableApi && Boolean(saved?.snapshot)],
                   ["access", "Who may use it", Boolean(saved) && config.authMode !== "none" && (me.role === "admin" || saved?.createdBy === me.id)],
@@ -722,6 +724,17 @@ function Editor({ config, me, saved }: { config: AppConfig; me: Me; saved: Trans
               )}
               {tab === "versions" && saved && <Versions transform={saved} onRestored={onSaved} />}
               {tab === "builds" && saved && <Builds transform={saved} timezone={timezone} />}
+              {tab === "history" && saved && (
+                <HistoryPanel
+                  datasetId={saved.id}
+                  name={saved.name}
+                  label={saved.label}
+                  snapshotId={saved.snapshot?.id}
+                  primaryKey={[]}
+                  busy={false}
+                  timezone={timezone}
+                />
+              )}
               {tab === "lineage" && saved && <LineagePanel name={saved.name} />}
               {tab === "tools" && saved && <OtherTools name={saved.name} snapshotId={saved.snapshot?.id} config={config} />}
               {tab === "access" && saved && <DatasetAccessPanel datasetId={saved.id} />}

@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-03 (v3 L4 is built on the branch `v3-lakehouse`; `main` and your stack are at 2.0.1)
+Last updated: 2027-01-03 (v3 L5 is built on the branch `v3-lakehouse`; `main` and your stack are at 2.0.1)
 
 Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.md` (v2, V0 to V7, done) and `BUILD_BRIEF_V3.md` (v3, L0 to L9). A fresh session resumes v3 from this file, `BUILD_BRIEF_V3.md` and ADR-045 onwards in `docs/DECISIONS.md`. The detail behind v2 is in `docs/V2_DESIGN.md`.
 
@@ -13,7 +13,7 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 | L2 Raw data, and editing a dataset | Done, waiting for your review |
 | L3 Growing tables | Done, waiting for your review |
 | L4 Tables for other tools | Done, waiting for your review |
-| L5 History | Open |
+| L5 History | Done, waiting for your review |
 | L6 Sensitive datasets and secure erase | Open (one thing to settle first, see L0) |
 | L7 Google Drive and S3-type storage | Open |
 | L8 Many-to-many relationships | Open |
@@ -24,6 +24,41 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 - Everything is on the branch `v3-lakehouse`, in the folder `.claude/worktrees/v3-lakehouse`, pushed after each milestone. `main`, your stack on port 8080, your `.env` and the user guide's branch are not touched.
 - The milestones follow each other without a stop, until the work is done or 90% of the week's limit is used. Each has its own commit, so you can review them one by one.
 - Tests in this folder run with `OPSIS_TEST_PROJECT=opsis-v3` and `OPSIS_TEST_PORT_OFFSET=20000`, which keeps them off the other folder's.
+
+## v3, L5: history (waiting for your review)
+
+Opsis can keep earlier versions of a table, for as long as you choose for each dataset (BUILD_BRIEF_V3 section 7, ADR-051). It adds one database migration (0021).
+
+### What L5 built
+
+- **History** on a dataset's page, and as a tab for a transform. It is off until you switch it on. You choose for how long every version stays, the last one of each day, and the last one of each month. It suggests one a day for 30 days and one a month for 24 months.
+- **Keep this one** keeps a version under a name, whatever the choice above says.
+- **Look at it** shows a version's rows, with search, filters and order.
+- **Compare two versions** says how many rows are new, gone or changed, shows up to 50 of each, and names columns that came or went.
+- **Bring back** makes an earlier version the newest. Nothing is deleted. The next refresh replaces it with what the source has then.
+- **In SQL and transforms**, `history.gifts` has the rows of each day that is kept, with the day in `version_date`, for trends over time.
+- **Backups** hold the versions that are kept.
+
+### How L5 was checked
+
+- **The brief's "done when":**
+  - A version that was brought back gave the same results digest as on its day, for every chart and every viewer, also for somebody with row-level security.
+  - Three loads a day over two and a half years of made-up dates, with clock changes, left exactly the right 57 versions: 31 days, 23 month-ends before them, the newest few, and one with a name. Random choices on random dates were checked against a second, plainer way of working it out.
+- **Row-level security:** a rule that was made later holds for earlier versions, also one that comes from another table, in the rows, in the comparison and in what a transform makes of the history. A version without the column that a rule needs, or with another type of it, is refused to those whom the rule limits.
+- **Comparing** was tried with new, gone and changed rows, empty keys, rows that repeat, numbers stored in another width, and columns that came, went or changed their type. Two versions of 10 million rows took 4 to 8 seconds.
+- **Do the tests notice mistakes?** I broke the code on purpose in 17 ways, one at a time: which versions stay, whose rows of an old version are shown, who may use history, what a transform makes of it, bringing back, and backups. Sixteen were noticed. For the last one, a key of your choice that repeats in a file which both versions share, I wrote a test, and now all 17 are.
+- **A fault found and fixed on the way:** a page could show a load as finished beside the table from before it, when the load ended at the very moment the page asked, and it then stayed that way until you opened the page again. It was rare, and older than history. There is a test for it now.
+- **Tests:** all 853 backend tests (18 of them new), 335 in the frontend (5 new), and the browser tests in all three places (53 at the root, 53 under `/opsis`, 58 in server mode; 1 new).
+
+### What to look at in the review
+
+- The words on the **History** part of a dataset's page.
+- Whether history should be on from the start for some of your datasets. Each version of a table that is replaced each time takes as much disk space as the table.
+- **Good to know:** switching history off, or making it shorter, deletes at once what no longer stays, after a question that says how many versions that is.
+
+### Docs to update (the user guide, after the review)
+
+- "Datasets": **History** in place of "Snapshots kept". "Transforms": the **History** tab. "SQL Lab": `history.gifts`. "Backups": earlier versions are in them.
 
 ## v3, L4: tables for other tools (waiting for your review)
 

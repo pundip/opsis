@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -187,13 +187,14 @@ def run_raw(
     limit: int,
     *,
     numbers: bool = False,
+    also: Sequence[Source] = (),
 ) -> list[list[Any]]:
-    """Run SQL built over `secured_select` and return JSON-safe rows.
-    With `numbers`, decimals become floats (for statistics) instead of text."""
+    """Run SQL built over `secured_select` and return JSON-safe rows. `also`: other sources
+    that it reads. With `numbers`, decimals become floats (for statistics) instead of text."""
     compiled = CompiledQuery(
         sql=sql,
         params=(),
-        tables=(source.table,),
+        tables=(source.table, *[other.table for other in also]),
         row_limit=limit,
         timeout_s=settings.query_timeout_seconds,
     )

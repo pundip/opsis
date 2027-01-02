@@ -35,6 +35,7 @@ from opsis.db.models import AssistantUsage, UserApiKey
 from opsis.errors import ApiError
 from opsis.mcp import tools
 from opsis.services import audit, sql_lab, transforms
+from opsis.services.history import DATE_COLUMN
 
 log = logging.getLogger("opsis.assistant")
 T = TypeVar("T")
@@ -225,6 +226,11 @@ class Helper:
                 lines.append(
                     f"- raw.{table['name']} (raw data): what each load of {table['name']} brought, "
                     "as its source gave it, before Opsis cleaned it"
+                )
+            if table["history"]:
+                lines.append(
+                    f"- history.{table['name']} (history): the rows of {table['name']} as they "
+                    f"were at the end of each day that is kept, with that day in {DATE_COLUMN}"
                 )
         if len(listed) > MAX_TABLES:
             lines.append(f"- ... and {len(listed) - MAX_TABLES} more tables.")

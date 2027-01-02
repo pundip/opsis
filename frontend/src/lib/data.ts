@@ -122,6 +122,8 @@ export interface Job {
   full: boolean;
   /** The table is made again from its raw data, without asking the source. */
   fromRaw?: boolean;
+  /** An earlier version is brought back. */
+  restored?: boolean;
   attempts: number;
   error: string | null;
   result: {
@@ -196,7 +198,7 @@ export interface Snapshot {
   id: string;
   rowCount: number;
   sizeBytes: number;
-  mode: RefreshMode | "rebuilt";
+  mode: RefreshMode | "rebuilt" | "restored";
   columns: Column[];
   /** Values the refresh stored as NULL because they did not fit their column. */
   emptiedValues?: number;
@@ -355,13 +357,6 @@ export function usePreview(id: string, snapshotId: string | undefined) {
     queryKey: ["datasets", id, "preview", snapshotId],
     queryFn: () => apiGet<Preview>(`/api/datasets/${id}/preview?limit=100`),
     enabled: snapshotId !== undefined,
-  });
-}
-
-export function useSnapshots(id: string, snapshotId: string | undefined) {
-  return useQuery({
-    queryKey: ["datasets", id, "snapshots", snapshotId],
-    queryFn: () => apiGet<Snapshot[]>(`/api/datasets/${id}/snapshots`),
   });
 }
 

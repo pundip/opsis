@@ -72,8 +72,8 @@ SOURCES = (exp.Table, exp.Subquery, exp.Values, exp.Lateral)
 def bind(tree: exp.Expr, inputs: Collection[str], prev: str | None = None) -> exp.Query:
     """Gate 2's first half: a copy of `tree` in which each dataset or transform it reads
     is the CTE of that input (`inputs`), and `prev` the CTE named `prev`. A table keeps
-    its name as its alias, so `gifts.amount` still means what it did. So does raw data:
-    `FROM raw.gifts` is called `gifts` too."""
+    its name as its alias, so `gifts.amount` still means what it did. So do raw data and
+    history: `FROM raw.gifts` is called `gifts` too."""
     if not isinstance(tree, exp.Select | exp.SetOperation):
         raise _refuse("Only SELECT queries can run here.")
     bound = tree.copy()
@@ -86,12 +86,12 @@ def bind(tree: exp.Expr, inputs: Collection[str], prev: str | None = None) -> ex
     for table in list(bound.find_all(exp.Table)):
         if not isinstance(table.this, exp.Identifier):
             raise _refuse(f"This cannot be read as a table: {table.sql(dialect=DIALECT)[:80]}.")
-        raw = bool(table.args.get("db"))
-        if table.args.get("catalog") or (raw and table.db.lower() != gates.RAW):
+        schema = table.db.lower()
+        if table.args.get("catalog") or (schema and schema not in gates.SCHEMAS):
             raise _refuse(f"A table may not name a schema or database: {table.sql()[:80]}.")
         lower = table.name.lower()
-        if raw:
-            lower = gates.raw_name(lower)
+        if schema:
+            lower = f"{schema}.{lower}"
         elif lower in gates.with_names(table):
             continue
         if lower == PREV and prev is not None:

@@ -1082,3 +1082,28 @@ So a network of its own is not enough, above all on a laptop, where Opsis asks n
 - **Comparing keys by default:** for a large table it reads far more than the new rows, and some people want to keep what the source throws away.
 - **Marking rows as deleted** instead of removing them: every dashboard would have to know about the mark. History (L5) will show what was there before.
 - **One set of files per uploaded file:** quicker for hundreds of large files, but a type that widens in one would still mean writing all of them.
+
+## ADR-051: History is the snapshots that stay
+- **Status:** built in L5, for your review.
+
+**Decision:** every load already makes a new snapshot and leaves the one before as it was (ADR-045), and a growing table shares its unchanged files between them (ADR-050). History only says which of them stay, for each dataset. There is no second store, and no other format.
+
+**As built:**
+- **How long what stays:** every version for some days, the last one of each day for some days, and the last one of each month for some months. History is off unless somebody switches it on, and then starts with no more than one a day for 30 days and one a month for 24 months. Days and months are those of the workspace's time zone. The newest few always stay (`SNAPSHOT_RETENTION`), and so does a version that has a name.
+- **Deleting** happens after each load, and at once when the choice changes, after Opsis says how many versions go.
+- **Today's rules hold for old versions:** restrictions, row-level security and relationships. Where a version does not have a column that a rule needs, or has it with another type, those whom the rule limits do not see that version. A transform's version inherits by the way in which it was built.
+- **Comparing:** rows are told apart by the key that the table is loaded by, or by a column of your choice, and the rest of each row by one number that stands for it. The same number in a wider type is the same value. Without a key, a row that changed counts as one that is gone and one that is new. A key whose values repeat is refused. Files that both versions share are left out, unless the key is one of your choice.
+- **Bringing one back** makes a new snapshot with second names for its files, so it is quick and deletes nothing. A table that grows is then loaded afresh the next time, because what changed since that version would be missing. Until then it is not made again from its raw data, as it does not come from that.
+- **In SQL** `history.gifts` has the last version of each day, with the day in `version_date`. A column that a version does not have is empty in its rows. What a transform makes of it inherits the dataset's rules, by columns that every version has with today's type. Otherwise those whom the rules limit see nothing of it. They cannot read `history.gifts` itself either, as with raw data (ADR-049), but they have their own rows of each version on the page.
+- **Backups** hold the versions of datasets with history and those with a name. A file that versions share is in the backup once.
+
+**Cost:** comparing two versions of 10 million rows and 8 columns took 3.5 seconds by a number and 8 seconds by a text, within the memory limit for queries (1 GB). On the disk, a version of a table that is replaced each time takes as much as the table. With the suggested choice that is up to 56 times its size after two years, so for a very large table keep fewer, or let it grow instead.
+
+**Good to know**
+- A version says what Opsis had loaded by then, not when something changed in the source. Of a day without a load there is no version: the one before is what Opsis showed.
+- A transform that reads `history.gifts` reads all of its versions again with each build.
+
+**Not chosen**
+- **One table in which each row says from when to when it held.** It is smaller when little changes, but it needs a key, and every old version would have to be put together from it first.
+- **Bringing back a transform's table:** the next build would replace it. Its definition has versions of its own, which can be brought back.
+- **The rules of that day for old versions:** somebody who may no longer see a region would still see it in them.

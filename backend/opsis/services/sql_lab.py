@@ -55,8 +55,8 @@ def run(
         return result
     workspace = queries.load_workspace(db, settings)
     user = queries.user_context(principal, preview_as, db=db)
-    raw = transforms.pinned_raw(db, settings, checked.inputs)
-    person = transforms.person_inputs(workspace, user, checked.inputs, raw)
+    kept = transforms.pinned_kept(db, settings, checked.inputs)
+    person = transforms.person_inputs(workspace, user, checked.inputs, kept)
     db.rollback()  # no transaction open while the query runs
     try:
         query, used = compile.chain([checked], person.inputs)
@@ -157,6 +157,7 @@ def schema(db: Session, principal: Principal) -> list[dict[str, Any]]:
             "kind": dataset.kind,
             "hasData": snapshot is not None,
             "raw": gates.raw_name(dataset.name) in names,
+            "history": gates.history_name(dataset.name) in names,
             "columns": [
                 {"name": c["name"], "type": c["type"]}
                 for c in (snapshot.columns if snapshot else [])

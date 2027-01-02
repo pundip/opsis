@@ -54,6 +54,7 @@ from opsis.services import visuals as catalogue
 from opsis.services import workspace_model as wm
 from opsis.services.query import QueryRuntime
 from opsis.settings import Settings
+from opsis.transforms import gates
 
 MAX_QUERY_ROWS = 1000
 MAX_PREVIEW_ROWS = 100
@@ -424,6 +425,8 @@ def describe_dataset(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any
     raw_name = (detail.get("raw") or {}).get("sqlName")
     if raw_name and not restricted:
         result["rawData"] = raw_name
+    if dataset.history and not restricted:
+        result["history"] = gates.history_name(dataset.name)
     if sample_note:
         result["sampleValuesNote"] = sample_note
     quality = _data_quality(snapshot.get("report"), detail.get("columnOverrides") or {}, restricted)
@@ -2221,7 +2224,9 @@ TOOLS: tuple[Tool, ...] = (
         "at most 1,000 rows (100 unless `limit` says more). It reads only the rows you may "
         "see. For totals by fields of the model, run_query is usually better. Where "
         "describe_dataset names `rawData`, such as raw.gifts, that reads what each load of the "
-        "dataset brought, before Opsis cleaned it. "
+        "dataset brought, before Opsis cleaned it. Where it names `history`, such as "
+        "history.gifts, that has the rows as they were at the end of each day that is kept, with "
+        "that day in version_date: for trends over time. "
         'Example input: {"sql": "SELECT fund, COUNT(*) AS gifts FROM gifts GROUP BY fund '
         'ORDER BY gifts DESC", "limit": 50}',
         _schema(

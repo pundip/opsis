@@ -42,6 +42,7 @@ LISTED = 10  # on the dataset's page
 # load since the last full one of a table that grows.
 REPLACED, GROWING = 3, 1
 REBUILT = "rebuilt"  # Snapshot.mode of a table that was made again from its raw data
+RESTORED = "restored"  # and of an earlier version that was brought back (services/history.py)
 
 
 def default_keep(connector_id: str, mode: str) -> int:
@@ -83,7 +84,10 @@ def _keys_read_as(dataset: Dataset) -> dict[str, Any]:
 
 def start(db: Session, settings: Settings, dataset: Dataset) -> RawLoad | None:
     """The newest load that started the table, if the table can be made again from it and from
-    those that added to it since."""
+    those that added to it since. An earlier version that was brought back is not made of them."""
+    current = db.get(Snapshot, dataset.current_snapshot_id) if dataset.current_snapshot_id else None
+    if current is not None and current.mode == RESTORED:
+        return None
     found = db.scalars(_newest_first(dataset.id).where(RawLoad.starts).limit(1)).first()
     if found is None or found.about.get("of", _of(dataset)) != _of(dataset):
         return None

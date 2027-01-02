@@ -28,13 +28,15 @@ interface Props {
   datasetId: string;
   /** The data's snapshot: a new one reloads the rows. */
   snapshotId?: string;
+  /** An earlier version, whose rows these are. Its columns have no profile. */
+  version?: string;
   label: string;
   /** Quick actions, when they may be used here: each writes a transform step. */
   onQuickAction?: (action: QuickAction, columns: GridColumn[]) => Promise<void>;
   quickActionHint?: string;
 }
 
-export function TableView({ datasetId, snapshotId, label, onQuickAction, quickActionHint }: Props) {
+export function TableView({ datasetId, snapshotId, version, label, onQuickAction, quickActionHint }: Props) {
   const [sort, setSort] = useState<{ column: string; desc: boolean } | null>(null);
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
@@ -64,8 +66,8 @@ export function TableView({ datasetId, snapshotId, label, onQuickAction, quickAc
   const pages = useMemo(() => (wanted.signature === signature ? wanted.pages : [0]), [wanted, signature]);
   const results = useQueries({
     queries: pages.map((page) => ({
-      queryKey: ["datasets", datasetId, "rows", snapshotId, signature, page],
-      queryFn: () => rowsPage(datasetId, query, page),
+      queryKey: ["datasets", datasetId, "rows", version ?? snapshotId, signature, page],
+      queryFn: () => rowsPage(datasetId, query, page, version),
       staleTime: 60_000,
       placeholderData: page === 0 ? keepPreviousData : undefined,
       retry: false,
@@ -106,7 +108,7 @@ export function TableView({ datasetId, snapshotId, label, onQuickAction, quickAc
   const filtering = filters.length > 0 || query.search !== "";
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+    <div className={version ? "grid" : "grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]"}>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-3 border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
           <Input
@@ -142,11 +144,11 @@ export function TableView({ datasetId, snapshotId, label, onQuickAction, quickAc
             filterErrors={errors}
             onFilter={(name, text) => setTexts({ ...texts, [name]: text })}
             selected={selected}
-            onSelect={(name) => setSelected(selected === name ? null : name)}
+            onSelect={version ? undefined : (name) => setSelected(selected === name ? null : name)}
           />
         )}
       </div>
-      <aside aria-label="Column" className="space-y-4 border-t border-zinc-200 p-3 lg:border-t-0 lg:border-l dark:border-zinc-800">
+      {!version && <aside aria-label="Column" className="space-y-4 border-t border-zinc-200 p-3 lg:border-t-0 lg:border-l dark:border-zinc-800">
         {column ? (
           <>
             <ColumnProfile datasetId={datasetId} column={column.name} snapshotId={snapshotId} />
@@ -163,7 +165,7 @@ export function TableView({ datasetId, snapshotId, label, onQuickAction, quickAc
         ) : (
           <p className="text-sm text-zinc-500">Choose a column&apos;s name to see its profile{onQuickAction ? " and quick actions" : ""}.</p>
         )}
-      </aside>
+      </aside>}
     </div>
   );
 }

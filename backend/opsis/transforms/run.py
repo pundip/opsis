@@ -288,9 +288,9 @@ def diagnose(
     made: set[str] = set()
     for name, item in inputs.items():
         shape = f"SELECT * FROM ({compile.sql_of(item.scan)}) AS __opsis_shape LIMIT 0"
-        if gates.is_raw(name):
-            session.execute(f"CREATE SCHEMA IF NOT EXISTS {gates.RAW}")
-            table = f"{gates.RAW}.{_quoted(gates.base_name(name))}"
+        if schema := gates.schema_of(name):
+            session.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+            table = f"{schema}.{_quoted(gates.base_name(name))}"
             session.execute(f"CREATE TABLE {table} AS {shape}")
         else:
             session.execute(f"CREATE TEMP TABLE {_quoted(name)} AS {shape}")

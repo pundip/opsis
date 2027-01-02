@@ -208,6 +208,7 @@ def job_dict(
         "script": job.payload.get("script") if script else None,
         "full": bool(job.payload.get("full") or job.payload.get("fromStart")),
         "fromRaw": bool(job.payload.get("fromRaw")),
+        "restored": bool(job.payload.get("restore")),
         "attempts": job.attempts,
         "error": job.error,
         "result": result,
@@ -351,8 +352,11 @@ def detail(
     """A dataset with its newest job. With a principal, a failed build's details show
     only what they may see (job_dict); without one, only what anyone may."""
     connection = db.get(Connection, dataset.connection_id) if dataset.connection_id else None
-    current = db.get(Snapshot, dataset.current_snapshot_id) if dataset.current_snapshot_id else None
+    # The job first, and then the table as it is now. The other way round, a job that ends in
+    # between would be shown as done beside the old table, and the page would stop asking.
     job = _latest_jobs(db, [dataset.id]).get(str(dataset.id))
+    current_id = db.scalar(select(Dataset.current_snapshot_id).where(Dataset.id == dataset.id))
+    current = db.get(Snapshot, current_id) if current_id else None
     hidden: set[str] | None = None
     blocked: set[str] | None = None
     if job is not None and settings is not None and principal is not None:

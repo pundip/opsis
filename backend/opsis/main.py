@@ -27,6 +27,7 @@ from opsis.api import (
     connection_auth,
     dashboards,
     exports,
+    history,
     ingestion,
     operations,
     scripts,
@@ -141,6 +142,7 @@ def register_feature_routers(api: APIRouter, settings: Settings) -> None:
     """Every feature router is included here, under the base path. Routes of a
     mode or feature that is off are not registered at all, so they answer 404."""
     api.include_router(ingestion.router)
+    api.include_router(history.router)
     api.include_router(connection_auth.router)
     api.include_router(semantic.router)
     api.include_router(workspace_model.router)

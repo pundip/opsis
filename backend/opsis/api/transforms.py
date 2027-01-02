@@ -297,6 +297,7 @@ class RowsIn(BaseModel):
     sort: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
     filters: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
     search: str | None = Field(default=None, max_length=200)
+    version: str | None = None  # an earlier version of the table (services/history.py)
 
 
 @router.post("/datasets/{dataset_id}/rows")
@@ -321,6 +322,7 @@ def dataset_rows(
         sort=body.sort,
         filters=body.filters,
         search=body.search,
+        version=body.version,
     )
 
 

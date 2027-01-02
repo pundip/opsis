@@ -85,9 +85,11 @@ SELECT_ARGS = {
     "limit", "offset", "distinct", "with_", "windows", "sample", "laterals",
 }  # fmt: skip
 TABLE_ARGS = {"this", "alias", "sample", "db"}
-# raw.gifts: the rows of gifts as they came from its source (opsis.storage.raw). The one schema
-# that SQL may name; what it reads counts as gifts in every rule.
-RAW = "raw"
+# raw.gifts: the rows of gifts as they came from its source (opsis.storage.raw). history.gifts:
+# its rows as they were on each day that is kept (services/history.py). The only schemas that
+# SQL may name; what they read counts as gifts in every rule.
+RAW, HISTORY = "raw", "history"
+SCHEMAS = (RAW, HISTORY)
 SET_ARGS = {"this", "expression", "distinct", "by_name", "with_", "order", "limit", "offset"}
 
 
@@ -235,14 +237,20 @@ def raw_name(dataset: str) -> str:
     return f"{RAW}.{dataset}"
 
 
-def is_raw(name: str) -> bool:
-    """Whether an input is raw data. The name of a dataset has no dot in it."""
-    return name.startswith(f"{RAW}.")
+def history_name(dataset: str) -> str:
+    return f"{HISTORY}.{dataset}"
+
+
+def schema_of(name: str) -> str:
+    """ "raw" or "history" when an input is that of a dataset, and "" when it is a dataset or
+    transform itself. The name of a dataset has no dot in it."""
+    schema, dot, _ = name.partition(".")
+    return schema if dot and schema in SCHEMAS else ""
 
 
 def base_name(name: str) -> str:
-    """The dataset or transform that an input is, or is the raw data of."""
-    return name.removeprefix(f"{RAW}.")
+    """The dataset or transform that an input is, or is the raw data or history of."""
+    return name.partition(".")[2] if schema_of(name) else name
 
 
 def base_names(names: Iterable[str]) -> tuple[str, ...]:
@@ -258,11 +266,11 @@ def _table_function_message(node: exp.Expr) -> str:
 
 
 def _check_table(table: exp.Table, usable: dict[str, str], prev: bool) -> str | None:
-    """Which name a table reference reads: a dataset or transform (its name), the raw data of
-    a dataset (raw.gifts), `prev`, or one of the query's own WITH names (None)."""
+    """Which name a table reference reads: a dataset or transform (its name), the raw data or
+    the history of a dataset (raw.gifts), `prev`, or one of the query's own WITH names (None)."""
     if not isinstance(table.this, exp.Identifier):
         raise _refuse(_table_function_message(table.this))
-    if table.args.get("catalog") or (table.args.get("db") and table.db.lower() != RAW):
+    if table.args.get("catalog") or (table.args.get("db") and table.db.lower() not in SCHEMAS):
         raise _refuse(
             "Name datasets and transforms on their own, with no schema or database: "
             f"{_short(table)}."
@@ -273,7 +281,12 @@ def _check_table(table: exp.Table, usable: dict[str, str], prev: bool) -> str | 
     name = table.name
     lower = name.lower()
     if table.args.get("db"):
-        found = usable.get(raw_name(lower))
+        found = usable.get(f"{table.db.lower()}.{lower}")
+        if found is None and lower in usable and table.db.lower() == HISTORY:
+            raise _refuse(
+                f"There is no history of {usable[lower]} to read. It is there when somebody has "
+                "switched it on on the page of that dataset."
+            )
         if found is None and lower in usable:
             raise _refuse(
                 f"There is no raw data of {usable[lower]} to read. A dataset keeps it when that "
@@ -380,9 +393,9 @@ class _Reader:
         if kind == "BASE_TABLE":
             name = str(ref.get("table_name", ""))
             schema = str(ref.get("schema_name") or "")
-            if ref.get("catalog_name") or (schema and schema.lower() != RAW):
+            if ref.get("catalog_name") or (schema and schema.lower() not in SCHEMAS):
                 raise _gate3(f"A table may not name a schema or database: {name!r}.")
-            name = raw_name(name) if schema else name
+            name = f"{schema.lower()}.{name}" if schema else name
             if name.lower() not in visible:
                 raise _gate3(f"{name!r} is not a table this query may read.")
             self.walk({k: v for k, v in ref.items() if k != "type"}, visible)

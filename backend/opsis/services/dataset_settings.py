@@ -20,6 +20,7 @@ from opsis.errors import ApiError
 from opsis.services import audit, column_use, connections, datasets, raw_data
 from opsis.settings import Settings
 from opsis.storage.snapshots import distinct_names
+from opsis.transforms import gates
 
 FULL = RefreshMode.FULL.value
 
@@ -175,7 +176,7 @@ def plan(
         "columnsNew": made.new,
         # Raw data that is deleted at once, in bytes, and the transforms that read it.
         "rawDeleted": kept["sizeBytes"] if gone else 0,
-        "rawUsedBy": column_use.raw_data_uses(db, principal, dataset) if gone else None,
+        "rawUsedBy": column_use.readers_of(db, principal, dataset, gates.RAW) if gone else None,
         "rawKeep": made.choice.raw_keep,
         "canRebuild": kept["canRebuild"],
     }

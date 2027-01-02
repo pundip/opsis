@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from opsis.connectors.registry import ConnectorRegistry
 from opsis.db.models import AuditLog, Connection, Job
 from opsis.jobs import queue, worker
-from opsis.services import crypto
+from opsis.services import crypto, datasets
 from opsis.settings import Settings
 from opsis.storage import snapshots
 from tests.conftest import make_settings
@@ -727,3 +727,24 @@ def test_inline_runner_runs_jobs_inside_the_api(client_for: ClientFor) -> None:
     app: Any = client.app
     with sessionmaker(app.state.session_factory.kw["bind"])() as session:
         assert session.scalar(select(Job.locked_by)).startswith("inline:")
+
+
+def test_a_job_that_has_just_ended_is_shown_with_its_table(
+    client_for: ClientFor, pg_source: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when it ends while the page's data is being read."""
+    client = client_for()
+    connection = connect(client, "postgres", pg_source["config"])
+    dataset = make_dataset(client, connection, "src.orders", name="orders")["id"]
+    run_jobs(client)
+    ok(client.post(f"/api/datasets/{dataset}/refresh", json={}), 202)
+    read = datasets._latest_jobs
+
+    def ending(*args: Any) -> Any:
+        run_jobs(client)
+        return read(*args)
+
+    monkeypatch.setattr(datasets, "_latest_jobs", ending)
+    shown = ok(client.get(f"/api/datasets/{dataset}"))
+    assert shown["lastJob"]["status"] == "succeeded"
+    assert shown["snapshot"]["id"] == shown["lastJob"]["result"]["snapshotId"]

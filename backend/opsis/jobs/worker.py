@@ -159,7 +159,7 @@ def _script_lane(
 
 
 def _loop(settings: Settings, worker_id: str, stop: threading.Event, idle_seconds: float) -> None:
-    from opsis.services import raw_data, schedules
+    from opsis.services import history, raw_data, schedules
     from opsis.services.scripts import RUN_JOB
 
     engine = create_engine(settings.sqlalchemy_url, pool_pre_ping=True)
@@ -172,6 +172,7 @@ def _loop(settings: Settings, worker_id: str, stop: threading.Event, idle_second
             stale = queue.fail_stale(db)
             schedules.ensure_system(db, settings)
             raw_data.forget_missing(db, settings)
+            history.forget_missing(db, settings)
         if stale:
             log.warning("Marked %d interrupted job(s) as failed", stale)
         snapshots.sweep_temp(settings)

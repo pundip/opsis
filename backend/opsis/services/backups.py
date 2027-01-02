@@ -9,6 +9,8 @@ temporary name and renamed when complete:
 - uploads/: the uploaded CSV and Excel files;
 - datasets/<id>/<snapshot>/: each dataset's current snapshot, so dashboards work
   straight after a restore, before any source is reached;
+- earlier versions in the same place, of datasets with history and those kept by hand. Files
+  that versions share are in the backup once;
 - raw/<id>/<load>/: the raw data that the current table can be made from again, for
   datasets that keep any.
 
@@ -51,7 +53,7 @@ from opsis import __version__
 from opsis.db import locks
 from opsis.db.models import Dataset, Job
 from opsis.errors import JobError
-from opsis.services import raw_data
+from opsis.services import history, raw_data
 from opsis.services.connections import uploads_dir
 from opsis.settings import Settings
 from opsis.storage import raw, snapshots
@@ -180,7 +182,7 @@ def create(db: Session, settings: Settings) -> dict[str, Any]:
             f"datasets/{dataset_id}/{snapshot_id}": snapshots.snapshot_dir(
                 settings, dataset_id, snapshot_id
             )
-            for dataset_id, snapshot_id in current
+            for dataset_id, snapshot_id in [*current, *history.for_backup(db)]
             if snapshot_id is not None
         } | {
             f"raw/{dataset_id}/{load_id}": raw.load_dir(settings, dataset_id, load_id)

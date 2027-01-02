@@ -158,10 +158,17 @@ def where(
 
 
 def own_rows(
-    db: Session, settings: Settings, principal: Principal, dataset: Dataset
+    db: Session,
+    settings: Settings,
+    principal: Principal,
+    dataset: Dataset,
+    *,
+    version: str | None = None,
 ) -> tuple[Any, Any, bool]:
-    """The table's source and the person's rows of it, as a FROM clause."""
-    from opsis.services import query as queries  # avoids an import cycle
+    """The table's source and the person's rows of it, as a FROM clause. With a `version`, the
+    table as it was then, by the rules of today."""
+    from opsis.services import history  # avoids an import cycle
+    from opsis.services import query as queries
 
     access.require_datasets(db, principal, {dataset.name})
     workspace = queries.load_workspace(db, settings)
@@ -171,8 +178,18 @@ def own_rows(
             409, "no_data", f"{dataset.name} has no data yet. Wait for its refresh or build."
         )
     user = queries.user_context(principal, None)
-    limited = queries.rls_applies(workspace, source, user)
-    return source, queries.secured_select(workspace, source, user), limited
+    if version is None or version == source.table.snapshot_id:
+        limited = queries.rls_applies(workspace, source, user)
+        return source, queries.secured_select(workspace, source, user), limited
+    then = history.source_at(settings, source, dataset, history.find(db, dataset, version))
+    try:
+        conditions, _ = workspace.security.conditions(then, user)
+        secured = queries.secured_select(workspace, then, user)
+    except ApiError as exc:  # a rule needs a column that is not there
+        raise history.hidden(dataset) from exc
+    if any(history.unlike(source, then, condition.columns) for condition in conditions):
+        raise history.hidden(dataset)
+    return then, secured, bool(conditions)
 
 
 def rows(
@@ -187,11 +204,12 @@ def rows(
     sort: Sequence[Mapping[str, Any]] | None = None,
     filters: Sequence[Mapping[str, Any]] | None = None,
     search: str | None = None,
+    version: str | None = None,
 ) -> dict[str, Any]:
     """One page of the person's rows, and how many rows match."""
     from opsis.services import query as queries
 
-    source, secured, limited = own_rows(db, settings, principal, dataset)
+    source, secured, limited = own_rows(db, settings, principal, dataset, version=version)
     db.rollback()
     columns = dict(source.columns)
     limit = max(1, min(int(limit), MAX_PAGE))

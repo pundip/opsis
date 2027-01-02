@@ -447,6 +447,34 @@ def column_info(field: pa.Field) -> dict[str, str]:
     return info
 
 
+def again(
+    settings: Settings, dataset_id: uuid.UUID, version: uuid.UUID, columns: list[dict[str, str]]
+) -> BuiltSnapshot:
+    """A new snapshot with the files of an earlier one, under second names."""
+    source = snapshot_dir(settings, dataset_id, version)
+    if not source.is_dir():
+        raise SnapshotError("The files of that version are not there any more.")
+    snapshot_id = uuid.uuid4()
+    final = snapshot_dir(settings, dataset_id, snapshot_id)
+    tmp = final.with_name(f"{final.name}.tmp")
+    tmp.mkdir(parents=True)
+    try:
+        for file in parts(source):
+            parquet.link_or_copy(file, tmp / file.name)
+        written = parts(tmp)
+        os.replace(tmp, final)
+    except OSError as exc:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise SnapshotError(f"That version could not be brought back: {exc.strerror}.") from exc
+    return BuiltSnapshot(
+        snapshot_id=snapshot_id,
+        path=final,
+        row_count=sum(parquet.row_count(final / file.name) for file in written),
+        size_bytes=sum((final / file.name).stat().st_size for file in written),
+        columns=columns,
+    )
+
+
 def remove_snapshot(settings: Settings, dataset_id: uuid.UUID, snapshot_id: uuid.UUID) -> None:
     shutil.rmtree(snapshot_dir(settings, dataset_id, snapshot_id), ignore_errors=True)
 

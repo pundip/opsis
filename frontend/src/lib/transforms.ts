@@ -238,6 +238,8 @@ export interface SchemaTable {
   hasData: boolean;
   /** SQL can read what its loads brought, as raw.<name>. */
   raw?: boolean;
+  /** SQL can read the versions that are kept, as history.<name>. */
+  history?: boolean;
   columns: { name: string; type: string }[];
 }
 
@@ -322,13 +324,15 @@ export interface RowsPage {
 
 export const PAGE_ROWS = 200;
 
-export function rowsPage(datasetId: string, query: RowsQuery, page: number) {
+/** `version`: an earlier version of the table. */
+export function rowsPage(datasetId: string, query: RowsQuery, page: number, version?: string) {
   return apiPost<RowsPage>(`/api/datasets/${datasetId}/rows`, {
     offset: page * PAGE_ROWS,
     limit: PAGE_ROWS,
     sort: query.sort,
     filters: query.filters,
     search: query.search || undefined,
+    version,
   });
 }
 
@@ -606,7 +610,7 @@ export function sqlAliases(sql: string, tables: Iterable<string>): Map<string, s
   // alias part must not take it, or the table after it would be missed.
   const reserved = "on|where|join|left|right|inner|outer|full|cross|group|order|limit|union|using|natural|having|window|qualify|semi|anti|positional|asof";
   const pattern = new RegExp(
-    `\\b(?:from|join)\\s+(?:raw\\.)?("?)([a-z_][a-z0-9_]*)\\1(?:\\s+(?:as\\s+)?(?!(?:${reserved})\\b)("?)([a-z_][a-z0-9_]*)\\3)?`,
+    `\\b(?:from|join)\\s+(?:(?:raw|history)\\.)?("?)([a-z_][a-z0-9_]*)\\1(?:\\s+(?:as\\s+)?(?!(?:${reserved})\\b)("?)([a-z_][a-z0-9_]*)\\3)?`,
     "gi",
   );
   for (const match of sql.matchAll(pattern)) {
@@ -628,9 +632,12 @@ export interface Suggestion {
 
 const quoteName = (name: string) => (IDENTIFIER.test(name) ? name : `"${name.replaceAll('"', '""')}"`);
 
+/** What the rows of raw.gifts and history.gifts are. */
+const KEPT = { raw: "as its source gave it", history: "as it was on each day" };
+
 /**
- * What to offer at the cursor. After "alias." the columns of that table, and after "raw." the
- * datasets that keep raw data. Otherwise the tables, the columns of the tables the SQL reads
+ * What to offer at the cursor. After "alias." the columns of that table, and after "raw." or
+ * "history." the datasets that keep that. Otherwise the tables, the columns of the tables the SQL reads
  * (and of `prev`), and SQL keywords.
  */
 export function suggestionsAt(
@@ -644,10 +651,12 @@ export function suggestionsAt(
     table === "prev" ? prevColumns : (byName.get(table)?.columns ?? []);
   const aliases = sqlAliases(sql, byName.keys());
   const dotted = /([a-z_][a-z0-9_]*)\.\w*$/i.exec(before);
-  if (dotted?.[1]!.toLowerCase() === "raw" && !byName.has("raw") && !aliases.has("raw")) {
-    return schema
-      .filter((table) => table.raw)
-      .map((table) => ({ label: table.name, kind: "table", detail: `${table.label}, as its source gave it`, insert: table.name }));
+  for (const kind of ["raw", "history"] as const) {
+    if (dotted?.[1]!.toLowerCase() === kind && !byName.has(kind) && !aliases.has(kind)) {
+      return schema
+        .filter((table) => table[kind])
+        .map((table) => ({ label: table.name, kind: "table", detail: `${table.label}, ${KEPT[kind]}`, insert: table.name }));
+    }
   }
   if (dotted) {
     const table = aliases.get(dotted[1]!.toLowerCase()) ?? dotted[1]!.toLowerCase();
@@ -664,9 +673,11 @@ export function suggestionsAt(
     detail: `${table.kind === "transform" ? "Transform" : "Dataset"}: ${table.label}`,
     insert: table.name,
   }));
-  for (const table of schema.filter((found) => found.raw)) {
-    const name = `raw.${table.name}`;
-    tables.push({ label: name, kind: "table", detail: `${table.label}, as its source gave it`, insert: name });
+  for (const kind of ["raw", "history"] as const) {
+    for (const table of schema.filter((found) => found[kind])) {
+      const name = `${kind}.${table.name}`;
+      tables.push({ label: name, kind: "table", detail: `${table.label}, ${KEPT[kind]}`, insert: name });
+    }
   }
   if (prevColumns.length) tables.push({ label: "prev", kind: "table", detail: "The step before", insert: "prev" });
   const read = new Set(aliases.values());

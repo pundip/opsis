@@ -7,6 +7,7 @@ import { ScheduleCard } from "../components/ScheduleCard";
 import { ColumnChangesCard } from "../components/dataset/ColumnChanges";
 import { EditDataset } from "../components/dataset/EditDataset";
 import { FilesCard } from "../components/dataset/Files";
+import { HistoryCard } from "../components/dataset/History";
 import { OtherToolsCard } from "../components/dataset/OtherTools";
 import { RawDataCard } from "../components/dataset/RawData";
 import type { GridColumn } from "../components/table/DataGrid";
@@ -19,12 +20,11 @@ import {
   useDeleteDataset,
   useJobs,
   useRefreshDataset,
-  useSnapshots,
 } from "../lib/data";
 import { formatBytes, formatDateTime, formatDuration, formatNumber, timeAgo } from "../lib/format";
 import { type QuickAction, type TransformStep, quickStep } from "../lib/transforms";
 import {
-  Badge, Button, Card, Empty, ErrorNote, PageHeader, ROW, StatusBadge, TD, TH,
+  Button, Card, Empty, ErrorNote, PageHeader, ROW, StatusBadge, TD, TH,
 } from "../components/ui";
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
@@ -46,6 +46,7 @@ export function JobRow({ job, timezone, name }: { job: Job; timezone: string; na
           <span className="ml-1 text-xs text-zinc-500">{job.scriptId ? "from the beginning" : "full rebuild"}</span>
         )}
         {job.fromRaw && <span className="ml-1 text-xs text-zinc-500">from raw data</span>}
+        {job.restored && <span className="ml-1 text-xs text-zinc-500">an earlier version</span>}
       </td>
       <td className={TD}>
         <span title={timeAgo(job.createdAt)}>{formatDateTime(job.createdAt, timezone)}</span>
@@ -74,7 +75,6 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
   const client = useQueryClient();
   const dataset = useDataset(id);
   const snapshotId = dataset.data?.snapshot?.id;
-  const snapshots = useSnapshots(id, snapshotId);
   const jobs = useJobs(id);
   const refresh = useRefreshDataset();
   const remove = useDeleteDataset();
@@ -267,72 +267,41 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
 
       {data.connectorId !== "date" && <RawDataCard dataset={data} timezone={timezone} />}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
-        <div className="lg:col-span-3">
-          <h2 className="mb-2 text-base font-semibold">Refresh history</h2>
-          <Card>
-            {jobs.data?.length ? (
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead>
-                    <tr>
-                      <th className={TH}>Status</th>
-                      <th className={TH}>Requested</th>
-                      <th className={TH}>Took</th>
-                      <th className={`${TH} text-right`}>Rows</th>
-                      <th className={TH}>Error</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {jobs.data.map((job) => (
-                      <JobRow key={job.id} job={job} timezone={timezone} />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <Empty>No refreshes yet.</Empty>
-            )}
-          </Card>
-        </div>
-        <div className="lg:col-span-2">
-          <h2 className="mb-2 text-base font-semibold">Snapshots kept</h2>
-          <Card>
-            {snapshots.data?.length ? (
-              <table className="w-full">
-                <thead>
-                  <tr>
-                    <th className={TH}>Created</th>
-                    <th className={`${TH} text-right`}>Rows</th>
-                    <th className={`${TH} text-right`}>Size</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {snapshots.data.map((snapshot) => (
-                    <tr key={snapshot.id} className={ROW}>
-                      <td className={TD}>
-                        {formatDateTime(snapshot.createdAt, timezone)}{" "}
-                        {snapshot.current && <Badge tone="good">Current</Badge>}
-                        <span className="block text-xs text-zinc-500">
-                          {snapshot.mode === "rebuilt" ? "from raw data" : snapshot.mode}
-                        </span>
-                      </td>
-                      <td className={`${TD} text-right tabular-nums`}>
-                        {formatNumber(snapshot.rowCount)}
-                      </td>
-                      <td className={`${TD} text-right tabular-nums`}>
-                        {formatBytes(snapshot.sizeBytes)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <Empty>None yet.</Empty>
-            )}
-          </Card>
-        </div>
-      </div>
+      <HistoryCard
+        datasetId={id}
+        name={data.name}
+        label={data.label}
+        snapshotId={snapshotId}
+        primaryKey={data.primaryKey}
+        busy={busy}
+        timezone={timezone}
+      />
+
+      <h2 className="mb-2 text-base font-semibold">Refreshes</h2>
+      <Card>
+        {jobs.data?.length ? (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <th className={TH}>Status</th>
+                  <th className={TH}>Requested</th>
+                  <th className={TH}>Took</th>
+                  <th className={`${TH} text-right`}>Rows</th>
+                  <th className={TH}>Error</th>
+                </tr>
+              </thead>
+              <tbody>
+                {jobs.data.map((job) => (
+                  <JobRow key={job.id} job={job} timezone={timezone} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty>No refreshes yet.</Empty>
+        )}
+      </Card>
     </div>
   );
 }

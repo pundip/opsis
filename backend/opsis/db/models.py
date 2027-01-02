@@ -173,6 +173,9 @@ class Dataset(Base):
     # How much raw data is kept (services/raw_data.py): 0 none, N the newest N full loads
     # with what was added to each since, -1 all.
     raw_keep: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # For how long earlier versions of the table stay (services/history.py): {"every": days,
+    # "daily": days, "monthly": months}. NULL: history is off, and only the newest few stay.
+    history: Mapped[dict[str, int] | None] = mapped_column(JSONB)
     # A merge also removes the rows that the source has deleted (services/refresh.py).
     remove_deleted: Mapped[bool] = mapped_column(default=False, server_default=false())
 
@@ -234,6 +237,8 @@ class Snapshot(Base):
     # A transform's build: {"transformVersion": n, "inputs": {name: {"snapshot": id,
     # "columns": [...]}}, "analysis": how its inputs' rules carry onto it (R3)}.
     provenance: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # The name under which somebody keeps this version, for as long as it has one.
+    kept_as: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

@@ -192,6 +192,11 @@ export function SqlLab({ config }: { config: AppConfig }) {
                             <span className="font-mono">raw.{table.name}</span> has what its loads brought, as the source gave it.
                           </p>
                         )}
+                        {table.history && (
+                          <p className="mt-1 ml-4 text-xs text-zinc-500">
+                            <span className="font-mono">history.{table.name}</span> has its rows as they were on each day that is kept.
+                          </p>
+                        )}
                         <ul className="mt-1 ml-4 space-y-0.5 text-xs">
                           {table.columns.map((column) => (
                             <li key={column.name}>

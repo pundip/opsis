@@ -33,7 +33,7 @@ from opsis.connectors.convert import Conversion
 from opsis.db import locks
 from opsis.db.models import Connection, Dataset, Job, Snapshot
 from opsis.errors import JobError
-from opsis.services import column_changes, connections, raw_data
+from opsis.services import column_changes, connections, history, raw_data
 from opsis.settings import Settings
 from opsis.storage import raw, snapshots
 
@@ -94,6 +94,8 @@ class _Deletions:
 def run_refresh(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
     if job.payload.get("fromRaw"):
         return raw_data.rebuild(db, job, settings)
+    if job.payload.get("restore"):
+        return history.restore(db, job, settings)
     started, began = time.monotonic(), datetime.now(UTC)
     dataset_id = uuid.UUID(str(job.payload["dataset_id"]))
     dataset = db.get(Dataset, dataset_id)
@@ -268,20 +270,10 @@ def prune_snapshots(db: Session, job: Job, settings: Settings) -> None:
 
 
 def prune(db: Session, dataset_id: uuid.UUID, settings: Settings) -> None:
-    """Keep the newest SNAPSHOT_RETENTION snapshots of the dataset, delete the rest."""
+    """Keep the newest versions of the dataset and those that its history holds, and as much
+    raw data as it says. Delete the rest."""
     dataset = db.get(Dataset, dataset_id)
     if dataset is None:
         return
-    rows = db.scalars(
-        select(Snapshot)
-        .where(Snapshot.dataset_id == dataset_id)
-        .order_by(Snapshot.created_at.desc())
-    ).all()
-    for old in rows[settings.snapshot_retention :]:
-        if old.id == dataset.current_snapshot_id:
-            continue
-        db.delete(old)
-        db.commit()  # row first: a directory without a row is harmless, the reverse is not
-        snapshots.remove_snapshot(settings, dataset_id, old.id)
-        log.info("Pruned snapshot %s of dataset %s", old.id, dataset.name)
+    history.prune(db, settings, dataset, datetime.now(UTC))
     raw_data.prune(db, settings, dataset_id)

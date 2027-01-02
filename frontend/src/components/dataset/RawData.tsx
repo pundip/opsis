@@ -46,7 +46,9 @@ function Stand({ dataset }: { dataset: Dataset }) {
                 SQL reads the rows as <code className="font-mono">{raw.sqlName}</code>.
               </>
             )
-          : " They are from before the dataset was changed, so its table cannot be made from them."}
+          : dataset.snapshot?.mode === "restored"
+            ? " The table is an earlier version now, which was not made from them. The next refresh makes one that is."
+            : " They are from before the dataset was changed, so its table cannot be made from them."}
       </>
     );
   }

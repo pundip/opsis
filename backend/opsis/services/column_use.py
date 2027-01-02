@@ -37,13 +37,13 @@ def _named(text: Any) -> set[str]:
     return {column.name.lower() for column in tree.find_all(exp.Column) if column.name}
 
 
-def _raw_tables(text: Any) -> set[str]:
-    """The datasets whose raw data a query reads (raw.gifts), in lower case."""
+def _tables_in(text: Any, schema: str) -> set[str]:
+    """The datasets whose raw data or history a query reads (raw.gifts), in lower case."""
     try:
         tree = sqlglot.parse_one(str(text), dialect=gates.DIALECT)
     except SqlglotError:
         return set()
-    return {t.name.lower() for t in tree.find_all(exp.Table) if t.db.lower() == gates.RAW}
+    return {t.name.lower() for t in tree.find_all(exp.Table) if t.db.lower() == schema}
 
 
 def _of_field(entry: Any) -> set[str]:
@@ -89,11 +89,11 @@ def _readers(
             yield reader, [step.sql for step in steps], name not in blocked
 
 
-def raw_data_uses(db: Session, principal: Principal, dataset: Dataset) -> dict[str, Any]:
-    """The transforms that read the dataset's raw data, in the form of `uses`."""
+def readers_of(db: Session, principal: Principal, dataset: Dataset, schema: str) -> dict[str, Any]:
+    """The transforms that read the dataset's raw data or its history, in the form of `uses`."""
     found: dict[str, Any] = {"uses": [], "hidden": 0}
     for reader, queries, seen in _readers(db, principal, dataset):
-        if not any(dataset.name in _raw_tables(query) for query in queries):
+        if not any(dataset.name in _tables_in(query, schema) for query in queries):
             continue
         if seen:
             found["uses"].append({"kind": "transform", "name": reader.label, "id": str(reader.id)})

@@ -95,7 +95,8 @@ export function DataGrid({
                   <button
                     type="button"
                     className="min-w-0 flex-1 truncate text-left"
-                    title={`${column.name} (${column.type}): show its profile and quick actions`}
+                    disabled={!onSelect}
+                    title={onSelect ? `${column.name} (${column.type}): show its profile and quick actions` : column.name}
                     aria-label={`Column ${column.name}`}
                     aria-pressed={selected === column.name}
                     onClick={() => onSelect?.(column.name)}

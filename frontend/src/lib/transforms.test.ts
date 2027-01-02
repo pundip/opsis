@@ -108,6 +108,10 @@ describe("SQL suggestions", () => {
     expect(suggestionsAt("SELECT * FROM raw.g", "SELECT * FROM raw.g", kept).map((s) => s.insert)).toEqual(["gifts"]);
     expect(suggestionsAt("SELECT * FROM ", "SELECT * FROM ", kept).map((s) => s.insert)).toContain("raw.gifts");
     expect(suggestionsAt("SELECT * FROM ", "SELECT * FROM ", schema).map((s) => s.insert)).not.toContain("raw.gifts");
+    const old = schema.map((table) => ({ ...table, history: table.name === "gifts" }));
+    expect(suggestionsAt("SELECT * FROM history.", "SELECT * FROM history.", old).map((s) => s.insert)).toEqual(["gifts"]);
+    expect(suggestionsAt("SELECT * FROM ", "SELECT * FROM ", old).map((s) => s.insert)).toContain("history.gifts");
+    expect([...sqlAliases("SELECT * FROM history.gifts h", ["gifts"]).entries()]).toContainEqual(["h", "gifts"]);
     // A query of raw data knows its columns, by its name and by another one.
     for (const [before, sql] of [["SELECT gifts.", "SELECT gifts. FROM raw.gifts"], ["SELECT r.", "SELECT r. FROM raw.gifts AS r"]] as const) {
       expect(suggestionsAt(before, sql, kept).map((s) => s.label)).toEqual(["amount", "code"]);

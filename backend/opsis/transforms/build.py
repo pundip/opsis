@@ -51,15 +51,17 @@ class Pinned:
     snapshot_id: uuid.UUID
     files: tuple[str, ...]
     columns: tuple[str, ...]
-    # Of raw data, the columns (in lower case) that came as another type than the table has
-    # them in. A rule of the table says nothing about their values.
+    # Of raw data and history, the columns (in lower case) that are there with another type
+    # than the table has them in, or not everywhere. No rule of the table can go by them.
     unlike: frozenset[str] = frozenset()
+    # Of history, the files of each version with its date. Its first column has that date.
+    versions: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 def full_scan(name: str, files: Sequence[str]) -> exp.Select:
     """`SELECT * FROM read_parquet([...]) AS "<name>"`: every row of a snapshot, or of raw
     data, whose files may differ in their columns."""
-    by_name = ", union_by_name = true" if gates.is_raw(name) else ""
+    by_name = ", union_by_name = true" if gates.schema_of(name) == gates.RAW else ""
     scan = sqlglot.parse_one(f"SELECT * FROM read_parquet('x'{by_name})", read=DIALECT)
     literal, table = scan.find(exp.Literal), scan.find(exp.Table)
     assert isinstance(scan, exp.Select) and literal is not None and table is not None
@@ -68,11 +70,35 @@ def full_scan(name: str, files: Sequence[str]) -> exp.Select:
     return scan
 
 
+def history_scan(item: Pinned) -> exp.Query:
+    """Every row of each version, with the version's date. What a version does not have is
+    empty in its rows."""
+    dated = [
+        exp.select(
+            exp.alias_(
+                exp.Cast(this=exp.Literal.string(day), to=exp.DataType.build("DATE")),
+                item.columns[0],
+                quoted=True,
+            ),
+            exp.Star(),
+        ).from_(full_scan(item.name, files).subquery("v"))
+        for day, files in item.versions
+    ]
+    found: exp.Query = dated[0]
+    for version in dated[1:]:
+        found = exp.union(found, version, distinct=False, copy=False)
+        found.set("by_name", True)
+    return found
+
+
+def whole(item: Pinned) -> compile.Input:
+    """An input with all of its rows."""
+    scan = history_scan(item) if item.versions else full_scan(item.name, item.files)
+    return compile.Input(item.name, scan, item.files)
+
+
 def full_inputs(pinned: Mapping[str, Pinned]) -> dict[str, compile.Input]:
-    return {
-        name: compile.Input(name, full_scan(name, item.files), item.files)
-        for name, item in pinned.items()
-    }
+    return {name: whole(item) for name, item in pinned.items()}
 
 
 @dataclass(frozen=True)
@@ -159,12 +185,13 @@ def without_converted(analysis: dict[str, Any], converted: Sequence[str]) -> dic
 
 
 def of_tables(analysis: dict[str, Any], pinned: Mapping[str, Pinned]) -> dict[str, Any]:
-    """The analysis, in which raw data counts as the dataset that it belongs to, so that the
-    dataset's rules carry over. They do so only by columns that hold the table's own values."""
+    """The analysis, in which raw data and history count as the dataset that they belong to, so
+    that the dataset's rules carry over. They do so only by columns that hold the table's own
+    values."""
     occurrences = []
     for occurrence in analysis.get("occurrences") or []:
         item = pinned[occurrence["input"]]
-        if gates.is_raw(item.name):
+        if gates.schema_of(item.name):
             columns = {
                 source: outputs
                 for source, outputs in (occurrence.get("columns") or {}).items()

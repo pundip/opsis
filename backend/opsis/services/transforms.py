@@ -39,7 +39,7 @@ from opsis.jobs import queue
 from opsis.semantic import security
 from opsis.semantic.security import UserContext
 from opsis.semantic.workspace import Workspace
-from opsis.services import access, audit, datasets, raw_data, refresh
+from opsis.services import access, audit, datasets, history, raw_data, refresh
 from opsis.settings import Settings
 from opsis.storage import snapshots
 from opsis.transforms import build, compile, definition, gates
@@ -153,11 +153,11 @@ def all_names(db: Session) -> set[str]:
 
 def usable_names(db: Session, principal: Principal | None) -> set[str]:
     """The datasets and transforms this person may read in SQL (None: a build, which may read
-    every one), and the raw data of those that keep any."""
+    every one), and the raw data and the history of those that keep any."""
     names = all_names(db)
     if principal is not None:
         names -= access.blocked_datasets(db, principal)
-    return names | raw_data.sql_names(db, names)
+    return names | raw_data.sql_names(db, names) | history.sql_names(db, names)
 
 
 # ---- serializing ---------------------------------------------------------------------
@@ -352,8 +352,8 @@ def save(
 def pin(
     db: Session, settings: Settings, names: Iterable[str]
 ) -> tuple[dict[str, build.Pinned], list[str]]:
-    """Each input's current snapshot, or the raw data that it was made from, and the inputs
-    with no data yet."""
+    """Each input's current snapshot, or the raw data that it was made from, or its history,
+    and the inputs with no data yet."""
     wanted = list(dict.fromkeys(names))
     rows = db.execute(
         select(Dataset, Snapshot)
@@ -383,12 +383,25 @@ def pin(
                     tuple(columns),
                     frozenset(unlike),
                 )
+        history_name = gates.history_name(dataset.name)
+        if history_name in wanted:
+            dated, columns, unlike = history.for_sql(db, settings, dataset, path)
+            versions = tuple((day, tuple(map(str, files))) for day, files in dated)
+            pinned[history_name] = build.Pinned(
+                history_name,
+                dataset.id,
+                snapshot.id,
+                tuple(file for _, files in versions for file in files),
+                tuple(columns),
+                frozenset(unlike),
+                versions,
+            )
     return pinned, [name for name in wanted if name not in pinned]
 
 
-def pinned_raw(db: Session, settings: Settings, names: Iterable[str]) -> dict[str, build.Pinned]:
-    """Of these inputs, those that are raw data, for `person_inputs`."""
-    return pin(db, settings, [name for name in names if gates.is_raw(name)])[0]
+def pinned_kept(db: Session, settings: Settings, names: Iterable[str]) -> dict[str, build.Pinned]:
+    """Of these inputs, those that are raw data or history, for `person_inputs`."""
+    return pin(db, settings, [name for name in names if gates.schema_of(name)])[0]
 
 
 def check_and_build(
@@ -738,17 +751,18 @@ def person_inputs(
     workspace: Workspace,
     user: UserContext,
     names: Iterable[str],
-    raw: Mapping[str, build.Pinned],
+    kept: Mapping[str, build.Pinned],
 ) -> AsPerson:
     """Each input as `user` may read it: every row, or (when rules limit them) their
-    rows, put in a table before the query runs. Raw data (`raw`, from `pinned_raw`) is for
-    those whom no rule limits: the rules are about the table, whose values may differ."""
+    rows, put in a table before the query runs. Raw data and history (`kept`, from
+    `pinned_kept`) are for those whom no rule limits: the rules are about the table as it is
+    now, and other values or columns may have been there before."""
     inputs: dict[str, compile.Input] = {}
     limited: list[str] = []
     bypassed = False
     for name in names:
         source = workspace.sources.get(gates.base_name(name))
-        if source is None or (gates.is_raw(name) and name not in raw):
+        if source is None or (gates.schema_of(name) and name not in kept):
             raise ApiError(
                 409,
                 "no_data",
@@ -756,16 +770,16 @@ def person_inputs(
             )
         scan, passed_over = workspace.security.scan(source, user)
         bypassed = bypassed or passed_over
-        if gates.is_raw(name):
+        if schema := gates.schema_of(name):
             if workspace.security.restricts(source, user):
+                what = "raw data" if schema == gates.RAW else "history in SQL"
                 raise ApiError(
                     403,
-                    "raw_data_limited",
+                    f"{'raw_data' if schema == gates.RAW else schema}_limited",
                     f"Row-level security shows you only some rows of {gates.base_name(name)}, so "
-                    "you cannot read its raw data. Read the table itself instead.",
+                    f"you cannot read its {what}. Read the table itself instead.",
                 )
-            files = raw[name].files
-            inputs[name] = compile.Input(name, build.full_scan(name, files), files)
+            inputs[name] = build.whole(kept[name])
         elif workspace.security.restricts(source, user):
             limited.append(name)
             inputs[name] = compile.Input(name, scan, compile.scan_files(scan), materialized=True)
@@ -896,7 +910,7 @@ def preview_step(
             reads.setdefault(name)
     workspace = queries.load_workspace(db, settings)
     user = user or queries.user_context(principal, None)
-    person = person_inputs(workspace, user, reads, pinned_raw(db, settings, reads))
+    person = person_inputs(workspace, user, reads, pinned_kept(db, settings, reads))
     db.rollback()  # no transaction open while the query runs
     try:
         query, used = compile.chain(checked.steps, person.inputs, upto=position)
