@@ -11,5 +11,5 @@ export function Cartesian({ kind, ...props }: RenderProps & { kind: "bar" | "lin
     () => cartesianOption(kind, { data, item, config, theme, calendar }),
     [kind, data, item, config, theme, calendar],
   );
-  return <EChart option={result.option} label={`${item.title ?? kind} chart`} choiceAt={choicesOf(result, props)} />;
+  return <EChart option={result.fit ?? result.option} label={`${item.title ?? kind} chart`} choiceAt={choicesOf(result, props)} />;
 }

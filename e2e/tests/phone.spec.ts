@@ -3,10 +3,10 @@
 // order of a phone layout, what loads first, the menu, the list and every other page;
 // and with sign-in, signing in, an invitation and a share link.
 // It runs in two browsers: Chromium as on Android, and WebKit as on an iPhone.
-import { type Browser, type Locator, type Page, expect, request, test } from "@playwright/test";
+import { type Browser, type Locator, type Page, expect, request } from "@playwright/test";
 import { SET_PASSWORD_LINK, fakeMailURL, serverMode } from "../playwright.config";
 import { type Fixture, api, createDataset, installPackage, kitFiles, makePackage, removeFixture, removeVisual, watchPage } from "./helpers";
-import { expectToFit, fingers, picture, smallTargets, tapAt, tooWide, within } from "./touch";
+import { expectToFit, fingers, picture, smallTargets, tapAt, test, tooWide, within } from "./touch";
 
 const tile = (page: Page, title: string): Locator =>
   page.locator("[data-item]").filter({ has: page.getByRole("heading", { name: title }) });

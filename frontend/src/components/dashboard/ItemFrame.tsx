@@ -223,14 +223,15 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
     );
   } else if (view === "phone") {
     header = (title || data.data?.rlsBypassed) && (
-      <div className="mb-1 flex min-h-5 items-center gap-2">
+      <div className={`flex min-h-5 items-center gap-2 ${canOpen ? "mb-4" : "mb-1"}`}>
         <h3 className="mr-auto min-w-0 flex-1 text-sm font-medium" style={{ color: theme.inkSecondary }}>
           {canOpen ? (
             <button
               type="button"
               aria-label={`${title}: full screen`}
               aria-haspopup="dialog"
-              className="-mt-3 flex min-h-11 w-full items-center gap-2 text-left"
+              // Its place to tap is larger than its text, by as much above as below.
+              className="-my-3 flex min-h-11 w-full items-center gap-2 py-3 text-left"
               onClick={() => setOpen(true)}
             >
               <span className="mr-auto line-clamp-3">{title}</span>

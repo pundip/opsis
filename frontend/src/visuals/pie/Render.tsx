@@ -10,5 +10,5 @@ export default function Render(props: RenderProps) {
     () => pieOption({ data, item, config, theme, calendar }),
     [data, item, config, theme, calendar],
   );
-  return <EChart option={result.option} label={`${item.title ?? "Pie"} chart`} choiceAt={choicesOf(result, props)} />;
+  return <EChart option={result.fit ?? result.option} label={`${item.title ?? "Pie"} chart`} choiceAt={choicesOf(result, props)} />;
 }

@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { STATE } from "../global-setup";
 import { baseURL } from "../playwright.config";
-import { type Fixture, api, createDataset, installPackage, makePackage, removeFixture, removeVisual, tiles, uploadPackage } from "./helpers";
+import { type Fixture, api, createDataset, draws, installPackage, makePackage, removeFixture, removeVisual, tiles, uploadPackage } from "./helpers";
 import { ATTACKS, TOOLS } from "./sandbox-attacks";
 
 // ---- a server outside Opsis -------------------------------------------------------------------
@@ -363,17 +363,13 @@ async function start(name: string, prefs: Record<string, boolean>): Promise<{ co
   };
 }
 
-/** A tab of its own for each step. Playwright's WebKit for Windows now and then never paints a
- * tab, whatever page is in it, and a visual is drawn once its tile has a size on the screen:
- * then another tab. */
+/** A tab of its own for each step, and another one where the browser does not draw it: a visual
+ * is drawn once its tile has a size on the screen. */
 async function open(context: BrowserContext, address: string): Promise<Page> {
   for (let tries = 1; ; tries++) {
     const page = await context.newPage();
     await page.goto(address);
-    const painted = await page.evaluate(() =>
-      Promise.race([new Promise((yes) => requestAnimationFrame(() => yes(true))), new Promise((no) => setTimeout(() => no(false), 2000))]),
-    );
-    if (painted || tries === 4) return page;
+    if ((await draws(page)) || tries === 4) return page;
     await page.close();
   }
 }

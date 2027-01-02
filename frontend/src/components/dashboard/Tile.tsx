@@ -35,7 +35,7 @@ export function RlsBadge() {
   const id = useId();
   return (
     <>
-      <button type="button" popoverTarget={id} title={BYPASSED} className="rgl-no-drag shrink-0 cursor-help">
+      <button type="button" popoverTarget={id} title={BYPASSED} className="rgl-no-drag flex shrink-0 cursor-help">
         <Badge tone="bad">RLS bypassed</Badge>
       </button>
       <span

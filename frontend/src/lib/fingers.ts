@@ -16,6 +16,20 @@ export interface Choice {
 /** How far a finger may move, in pixels, and still tap. */
 const STILL = 10;
 
+/** A browser makes a click of a tap, a moment after it. What the tap selected may have moved
+ * the page by then (the first selection can add the row of filters), and the click would
+ * press what has come under the finger. */
+function noClickAt({ clientX, clientY }: PointerEvent): void {
+  const over = new AbortController();
+  const ignore = (event: MouseEvent) => {
+    if (Math.hypot(event.clientX - clientX, event.clientY - clientY) > STILL) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  for (const type of ["mousedown", "click"] as const) document.addEventListener(type, ignore, { capture: true, signal: over.signal });
+  setTimeout(() => over.abort(), 500);
+}
+
 export function followFingers(root: HTMLElement, chart: ECharts, choiceAt: (index: number) => Choice | undefined) {
   const stopping = new AbortController();
   const options = { capture: true, passive: true, signal: stopping.signal };
@@ -105,9 +119,13 @@ export function followFingers(root: HTMLElement, chart: ECharts, choiceAt: (inde
       const tapped = !down.slid;
       down = null;
       if (!tapped) return;
-      if (onTooltip(event)) return look()?.choose(); // it says "Tap again", so it may be tapped
+      const choose = (choice: Choice | undefined) => {
+        noClickAt(event);
+        choice?.choose();
+      };
+      if (onTooltip(event)) return choose(look()); // it says "Tap again", so it may be tapped
       const choice = show(event);
-      if (choice && choice.key === shown.key) choice.choose();
+      if (choice && choice.key === shown.key) choose(choice);
       shown.key = choice?.key;
     },
     options,

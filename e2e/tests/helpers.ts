@@ -37,6 +37,17 @@ export function watchPage(page: Page): string[] {
   return problems;
 }
 
+/** Whether a tab is drawn at all. Playwright's WebKit for Windows does not draw its first
+ * tab or two after about one start in ten, whatever page is in them: scripts run on, but
+ * no frame comes for 15 seconds. The tabs after them are fine. */
+export const draws = (page: Page): Promise<boolean> =>
+  page.evaluate(() =>
+    Promise.race([
+      new Promise<boolean>((yes) => requestAnimationFrame(() => yes(true))),
+      new Promise<boolean>((no) => setTimeout(() => no(false), 2000)),
+    ]),
+  );
+
 async function csrf(page: Page): Promise<Record<string, string>> {
   let token: string | undefined;
   // The built app sends it with the page. With the dev server the first call to the API does.

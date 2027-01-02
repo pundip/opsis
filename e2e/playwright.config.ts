@@ -51,8 +51,8 @@ export default defineConfig({
   },
   projects: [
     { name: "computer", testIgnore: /(phone|tablet)\.spec\.ts/, use: { browserName: "chromium", viewport: { width: 1500, height: 950 } } },
-    { name: "phone", testMatch: /phone\.spec\.ts/, use: { ...phone, ...chromium } },
-    { name: "iphone", testMatch: /phone\.spec\.ts/, use: { ...phone, browserName: "webkit" } },
+    { name: "phone", testMatch: /(phone|chart-names)\.spec\.ts/, use: { ...phone, ...chromium } },
+    { name: "iphone", testMatch: /(phone|chart-names)\.spec\.ts/, use: { ...phone, browserName: "webkit" } },
     { name: "tablet", testMatch: /tablet\.spec\.ts/, use: { ...fingers, ...chromium, viewport: { width: 820, height: 1180 } } },
   ],
 });

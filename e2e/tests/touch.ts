@@ -1,6 +1,23 @@
 // For the tests on a phone and a tablet: fingers, what fits the screen, what is large
 // enough to press, and pictures to look at.
-import { type Locator, type Page, expect, test } from "@playwright/test";
+import { type Locator, type Page, test as base, expect } from "@playwright/test";
+import { draws } from "./helpers";
+
+/** For tests that run in WebKit as well: they get their tabs once it draws one. */
+export const test = base.extend({
+  browser: [
+    async ({ browser, browserName }, use) => {
+      for (let tries = 1; browserName === "webkit" && tries <= 5; tries++) {
+        const page = await browser.newPage();
+        const drawn = await draws(page);
+        await page.close();
+        if (drawn) break;
+      }
+      await use(browser);
+    },
+    { scope: "worker" },
+  ],
+});
 import { RUN } from "../global-setup";
 
 type Point = [x: number, y: number];

@@ -123,12 +123,21 @@ describe("cartesianOption", () => {
 });
 
 describe("pieOption and scatterOption", () => {
-  it("keeps the largest slices and sums the rest", () => {
-    const rows = [["a", 5], ["b", 50], ["c", 20], ["d", 1], ["e", 0], ["f", -3]];
+  const pie = (rows: unknown[][]) => {
     const result = pieOption({ data: data([column("g.fund", "dimension"), column("g.total", "measure")], rows), item: item("pie", { category: ["g.fund"], value: ["g.total"] }), config: { maxSlices: 3 }, theme, calendar });
-    const slices = (result.option as { series: { data: { name: string; value: number }[] }[] }).series[0]!.data;
-    expect(slices.map((s) => [s.name, s.value])).toEqual([["b", 50], ["c", 20], [OTHER, 6]]);
-    expect(result.categories).toEqual(["b", "c", undefined]);
+    return { ...result, slices: (result.option as { series: { data: { name: string; value: number }[] }[] }).series[0]!.data.map((s) => [s.name, s.value]) };
+  };
+
+  it("keeps the largest slices and sums the rest", () => {
+    const { slices, categories } = pie([["a", 5], ["b", 50], ["c", 20], ["d", 1], ["e", 0], ["f", -3]]);
+    expect(slices).toEqual([["b", 50], ["c", 20], [OTHER, 6]]);
+    expect(categories).toEqual(["b", "c", undefined]);
+  });
+
+  it("names the rest so that it is told from a value called Other", () => {
+    const { slices, categories } = pie([["a", 5], ["b", 50], [OTHER, 20], ["d", 1]]);
+    expect(slices).toEqual([["b", 50], [OTHER, 20], ["All others", 6]]);
+    expect(categories).toEqual(["b", OTHER, undefined]);
   });
 
   it("limits scatter colours to three groups plus Other", () => {

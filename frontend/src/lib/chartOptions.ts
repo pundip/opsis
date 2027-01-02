@@ -8,6 +8,10 @@
 // selection, the rest of each mark is faded (lib/highlight.ts).
 import type { EChartsCoreOption } from "echarts/core";
 import { periodLabel } from "./calendar";
+import {
+  cut, fitted, FONT, LABEL_LINE, MARK, MARK_GAP, type Names, PIE_RADIUS, placeNames, placeSlices, type Room,
+  SHARE_GAP, SLICE_FONT, SLICE_LINE, type SliceList,
+} from "./chartRoom";
 import type { AppConfig } from "./config";
 import { type Item, type ItemData, bindingAxis, bindingField, bound } from "./dashboard";
 import { formatMeasure } from "./format";
@@ -28,6 +32,8 @@ export interface ChartInput {
 
 export interface ChartResult {
   option: EChartsCoreOption;
+  /** The same for the room there is, where the names in the chart depend on it. */
+  fit?: (room: Room) => EChartsCoreOption;
   /** For click handling: the field on the category axis and its raw values, in axis order. */
   categoryField?: string;
   categories?: unknown[];
@@ -63,7 +69,7 @@ function selectedOf(selected: number | null, whole: number | null, column: Resul
 function chrome(theme: ChartTheme) {
   const axisLabel = { color: theme.muted, fontSize: 11 };
   return {
-    text: { fontFamily: "ui-sans-serif, system-ui, 'Segoe UI', sans-serif" },
+    text: { fontFamily: FONT },
     tooltip: {
       backgroundColor: theme.surface,
       borderColor: theme.grid,
@@ -287,7 +293,20 @@ export function cartesianOption(kind: "bar" | "line" | "area" | "combo", input: 
       }];
     }),
   };
-  return { option, categoryField: categoryRef, categories, selectable: categoryColumn.role === "dimension" };
+  const underAxis = (names: Names | null): EChartsCoreOption => {
+    if (!names) return option;
+    // They are cut to their room already, so they have no width of their own.
+    const written = { interval: 0, rotate: names.turn, width: undefined, lineHeight: 13, formatter: (_: string, at: number) => names.lines[at] ?? "" };
+    return { ...option, xAxis: { ...categoryAxis, axisLabel: { ...categoryAxis.axisLabel, ...written } } };
+  };
+  return {
+    option,
+    // Of periods a few are enough, as the others can be told from them.
+    fit: horizontal || categoryColumn.role === "time" ? undefined : fitted((room) => placeNames(room, labels, dual ? 2 : 1), underAxis),
+    categoryField: categoryRef,
+    categories,
+    selectable: categoryColumn.role === "dimension",
+  };
 }
 
 /** Pie and donut: the largest slices, with the rest folded into Other. */
@@ -316,7 +335,8 @@ export function pieOption(input: ChartInput): ChartResult {
   if (folded.length > 0) {
     slices.push({
       raw: undefined,
-      name: OTHER,
+      // The data can have an "Other" of its own.
+      name: kept.some((slice) => slice.name === OTHER) ? "All others" : OTHER,
       value: folded.reduce((sum, slice) => sum + slice.value, 0),
       selected: folded.reduce<number | null>((sum, slice) => (slice.selected === null ? sum : (sum ?? 0) + slice.selected), null),
       color: theme.other,
@@ -334,52 +354,86 @@ export function pieOption(input: ChartInput): ChartResult {
     ].filter((mark) => mark.value > 0);
   });
   const c = chrome(theme);
-  return {
-    option: {
-      textStyle: c.text,
-      animationDuration: 250,
-      aria: { enabled: true },
-      tooltip: {
-        ...c.tooltip,
-        trigger: "item",
-        valueFormatter: (v: unknown) => formatMeasure(v, column.format),
-        formatter: picked
-          ? ({ marker, dataIndex }: { marker: string; dataIndex: number }) => {
-              const { slice } = marks[dataIndex]!;
-              return `${marker}${escapeHtml(slice.name)}: ${selectedOf(slice.selected, slice.value, column)}`;
-            }
-          : undefined,
-      },
-      series: [
-        {
-          type: "pie",
-          radius: config.donut === false ? "70%" : ["48%", "70%"],
-          center: ["50%", "52%"],
-          // The two parts of a slice that highlights a selection have one label between them.
-          data: marks.map(({ slice, value, itemStyle, named }) => ({
-            name: slice.name,
-            value,
-            itemStyle,
-            ...(named ? {} : { label: { show: false }, labelLine: { show: false } }),
-          })),
-          itemStyle: { borderColor: theme.surface, borderWidth: 2 },
-          // Opaque on a faded part too.
-          label: {
-            color: theme.inkSecondary,
-            opacity: 1,
-            fontSize: 12,
-            formatter: picked
-              ? ({ dataIndex }: { dataIndex: number }) => {
-                  const { slice } = marks[dataIndex]!;
-                  return `${slice.name}\n${Number(((100 * slice.value) / total).toFixed(2))}%`;
-                }
-              : "{b}\n{d}%",
-          },
-          labelLine: { lineStyle: { color: theme.axis, opacity: 1 } },
-          emphasis: { scale: true, scaleSize: 4 },
-        },
-      ],
+  const shareOf = (value: number) => `${Number(((100 * value) / total).toFixed(2))}%`;
+  const hole = config.donut === false ? 0 : 0.48 / PIE_RADIUS;
+  const percent = (share: number) => `${Math.round(100 * share)}%`;
+  const ink = { color: theme.inkSecondary, fontSize: SLICE_FONT };
+  const besideSlices = {
+    radius: [percent(hole * PIE_RADIUS), percent(PIE_RADIUS)],
+    center: ["50%", "52%"],
+    label: {
+      ...ink,
+      opacity: 1, // on a faded part too
+      formatter: picked ? ({ dataIndex }: { dataIndex: number }) => `${marks[dataIndex]!.slice.name}\n${shareOf(marks[dataIndex]!.slice.value)}` : "{b}\n{d}%",
     },
+    labelLine: { ...LABEL_LINE, lineStyle: { color: theme.axis, opacity: 1 } },
+    labelLayout: {},
+  };
+  // Each row is the label of its slice, moved into a list: it answers to a pointer and a tap.
+  const inList = (list: SliceList) => ({
+    radius: [hole * list.radius, list.radius],
+    center: list.center,
+    label: {
+      ...ink,
+      opacity: 1,
+      position: "inside",
+      formatter: ({ dataIndex, percent: part }: { dataIndex: number; percent: number }) => {
+        const { slice } = marks[dataIndex]!;
+        // A closing brace would end the name's column.
+        const name = cut(slice.name, SLICE_FONT, list.name).replaceAll("}", "\uff5d");
+        return `{mark|}{name|${name}}{share|${picked ? shareOf(slice.value) : `${part}%`}}`;
+      },
+      backgroundColor: "transparent", // the gaps in a row are part of it
+      padding: [(list.row - SLICE_LINE) / 2, 0],
+      rich: {
+        mark: { width: MARK, height: MARK, borderRadius: 2, backgroundColor: "inherit" },
+        name: { ...ink, lineHeight: SLICE_LINE, width: list.name, padding: [0, SHARE_GAP, 0, MARK_GAP] },
+        share: { ...ink, lineHeight: SLICE_LINE, width: list.share, align: "right" },
+      },
+    },
+    labelLine: { show: false },
+    labelLayout: ({ dataIndex }: { dataIndex: number }) => ({
+      x: list.left,
+      y: list.top + (slices.indexOf(marks[dataIndex]!.slice) + 0.5) * list.row,
+      align: "left",
+      verticalAlign: "middle",
+    }),
+  });
+  const build = (list: SliceList | null): EChartsCoreOption => ({
+    textStyle: c.text,
+    animationDuration: 250,
+    aria: { enabled: true },
+    tooltip: {
+      ...c.tooltip,
+      trigger: "item",
+      valueFormatter: (v: unknown) => formatMeasure(v, column.format),
+      formatter: picked
+        ? ({ marker, dataIndex }: { marker: string; dataIndex: number }) => {
+            const { slice } = marks[dataIndex]!;
+            return `${marker}${escapeHtml(slice.name)}: ${selectedOf(slice.selected, slice.value, column)}`;
+          }
+        : undefined,
+    },
+    series: [
+      {
+        type: "pie",
+        ...(list ? inList(list) : besideSlices),
+        // The two parts of a slice that highlights a selection have one label between them.
+        data: marks.map(({ slice, value, itemStyle, named }) => ({
+          name: slice.name,
+          value,
+          itemStyle,
+          ...(named ? {} : { label: { show: false }, labelLine: { show: false } }),
+        })),
+        itemStyle: { borderColor: theme.surface, borderWidth: 2 },
+        emphasis: { scale: true, scaleSize: 4 },
+      },
+    ],
+  });
+  const texts = slices.map(({ name, value }) => ({ name, share: shareOf(value), part: value / total }));
+  return {
+    option: build(null),
+    fit: fitted((room) => placeSlices(room, texts), build),
     categoryField: categoryRef,
     categories: marks.map((mark) => mark.slice.raw),
     selectable: data.columns[ci]!.role === "dimension",
