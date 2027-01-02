@@ -833,7 +833,7 @@ V5 builds section 6 of BUILD_BRIEF_V2 on ADR-034 and `V2_DESIGN.md` section 5. T
 **Risks that stay,** with admins as the gate: a visual sees the rows of its own tile; the freeze in Firefox and Safari above, once in each browser; and in a Chrome or Edge from before version 152, a visual that sends its own frame to another server is stopped before anything is asked for, but the browser has connected by then, so that the host's name can carry data. Real Safari on a Mac or an iPhone has not been tried: WebKit here is Playwright's build for Windows, which does not act on hints.
 
 ## ADR-043: Opsis on a phone, as built in V6
-- **Status:** proposed in V6 (2027-01-02), for the V6 review.
+- **Status:** accepted at the V6 review (2027-01-02).
 
 V6 builds section 7 of BUILD_BRIEF_V2 on the phone layout of ADR-033 and `V2_DESIGN.md` section 4.4. These are the choices those left open, and the places it differs from them.
 

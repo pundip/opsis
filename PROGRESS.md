@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-02 (v2: V6 built, the names in its charts fixed, ready for review; your stack runs it)
+Last updated: 2027-01-02 (v2: V6 reviewed; V7 in progress; your stack runs V6)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -14,27 +14,21 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V3 Data prep | Done, reviewed (ADR-040 accepted); no result changed on your stack |
 | V4 Slicers | Done, reviewed (ADR-041 accepted); your stack upgraded, no result changed |
 | V5 Visual SDK | Done, reviewed (ADR-042 accepted); your stack upgraded, no result changed |
-| V6 Mobile | Built, awaiting review (ADR-043 proposed); your stack upgraded, the fixed names included, no result changed |
-| V7 Export | Not started |
+| V6 Mobile | Done, reviewed (ADR-043 accepted); your stack upgraded, the fixed names included, no result changed |
+| V7 Export | In progress |
 
-## v2, V6: Opsis on a phone (ready for review)
+## v2, V6: Opsis on a phone (reviewed)
 
-V6 makes every dashboard usable on a phone, with fingers, and adds a phone layout to the editor (BUILD_BRIEF_V2 section 7, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-043, proposed for this review. It adds no database migration. Your stack runs V6 since the upgrade below.
+V6 makes every dashboard usable on a phone, with fingers, and adds a phone layout to the editor (BUILD_BRIEF_V2 section 7, on ADR-033). The choices made while building it, and the places it differs from the plan, are in ADR-043, accepted at the review. It adds no database migration. Your stack runs V6 since the upgrade below.
 
 ### How to run it
 
-Your stack at http://localhost:8080 runs V6. Reload any page of it that was open before the upgrade.
+Your stack at http://localhost:8080 runs V6. The demo on made-up data that stood beside it for the review is removed.
 
-A demo on made-up data runs at http://localhost:24080 (Compose project `opsis-v6-demo`, reachable from this computer only):
-
-- **"Giving overview (demo)"** is the demo dashboard, now with three slicers.
-- **"Every visual (V6)"** has each kind of visual and slicer on two pages.
 - **As a phone:** in Chrome or Edge press F12, then Ctrl+Shift+M, and choose a phone in the list at the top; then reload the page. The mouse is now a finger. Or make the window narrower than half a screen: that gives the phone's layout, with a mouse.
 - **Phone layout:** open a dashboard in the editor, and choose it in the toolbar.
 
-To remove the demo after the review: `docker compose -p opsis-v6-demo down -v`.
-
-A real phone cannot open either of them: a laptop install answers on this computer only, and has no sign-in. That comes with the server install (Proxmox).
+A real phone cannot open it: a laptop install answers on this computer only, and has no sign-in. That comes with the server install (Proxmox).
 
 **Pictures to look at,** of the demo dashboard on both phones and the tablet, are in `e2e/screenshots/` after `npm run smoke` (not in git). This review's are in the message that came with it.
 
@@ -88,7 +82,7 @@ A real phone cannot open either of them: a laptop install answers on this comput
 
 ### Your stack upgraded to V6 (2027-01-02)
 
-Done at your go-ahead. The review of V6 itself (ADR-043) is still open.
+Done at your go-ahead, before the review of V6 itself.
 
 - **Before:** no job was running, and the database was at revision 0016, the one V6 uses. `python -m opsis backup` wrote `/backups/opsis-20270102-094935.tar` (16.3 MB) into your `opsis_backups` volume; a copy with the same SHA-256 (`c48f3ce3...e26662`) is in `C:\Users\prakashm\opsis-backups\pre-v6\`. The data files in it are the same as in the backup that V6 was tested on. `python -m opsis results-digest` then recorded what every dashboard shows on V5, in `/data/upgrade/results-digest-20270101-224955.json`.
 - **Rebuilt** from `main` at 1b6d58e: `docker compose build api` while V5 kept running, then `docker compose up -d --no-build --wait api`. The image has the same layers as the build that was tested. There was no migration to run, and the stack was away for 16 seconds. Only the api and config-check containers were recreated; Postgres and proxytest kept running, and sample-mysql stays stopped, as it was. The log has no errors.
@@ -596,6 +590,7 @@ M3.5 benchmark, in one line: 5 million rows on this laptop, typical queries 77 t
 
 ## Review outcomes so far
 
+- **V6 (Opsis on a phone):** approved as built, ADR-043 accepted, and your stack upgraded first (no result changed). Found after that upgrade and fixed at your request: names that narrow charts cut short. Your stack runs the fix too.
 - **V5 (imported visuals and the visual SDK):** approved as built, ADR-042 accepted, and your stack upgraded first (no result changed).
 - **V4 (pages, slicers and Edit interactions):** approved as built, ADR-041 accepted, and your stack upgraded first (no result changed). V4-Q1, a fixed order for visuals with no sort, was not answered: nothing changes until it is, and it stays under "Questions for review".
 - **V3 (data prep):** approved as built, ADR-040 accepted. V3-Q1: the assistant proposing transforms goes to the backlog. Before V4: a fresh backup of your stack. At the start of V4, two gaps found while checking what earlier reviews asked for: the server limits what a model proposal by the assistant may change (measures, relationships, and table and field properties), and a replacement rule that gives wider access warns wherever it is saved from (the YAML tab and MCP too, not only the Model page's form) and says so in the audit log.
@@ -799,7 +794,7 @@ Not verified:
 - **v2, agreed at the V2 step 1 review (ADR-038):** the upgrade check runs as every active person and every live share link, not only the people who have attributes (`V2_DESIGN.md` section 1.4), since a rule can also use the role or the email; a loop of relationships is refused when a rule is on it or reachable from it (V2-Q1).
 - **v2, proposed in V2 (ADR-039):** a table's page shows the workspace versions in which that table changed; the v1 per-dataset history stays in the database, unchanged, but is no longer shown (the drafts README said it would stay readable; V2-Q2). The in-app assistant gets `get_workspace_model` and `suggest_relationships` but not `patch_workspace_model`, and keeps v1's `patch_semantic_model` for one table. The per-table pages stay, at `/models`, beside the Model view. The YAML tab highlights YAML but leaves checking to the server's Check (no YAML language worker).
 - **v2, approved at the V5 review (ADR-042):** imported visuals are kept in the metadata database, not in `/data/visual-packages`, so that every backup has them; the contract has two additions to "nothing else" (`host.lib` for ECharts or D3, as decided in V0, and `context.canSelect`); an AI's whole answer can be pasted as text, beside importing files; a visual cannot have links.
-- **v2, proposed in V6 (ADR-043):** on a phone, slicers are buttons at the top of the page and not tiles; what is off the screen loads after what is on it, and not only when it comes near; a phone on its side counts as a phone too. Added: compressed files that the browser keeps, and slicers in the demo dashboard.
+- **v2, approved at the V6 review (ADR-043):** on a phone, slicers are buttons at the top of the page and not tiles; what is off the screen loads after what is on it, and not only when it comes near; a phone on its side counts as a phone too. Added: compressed files that the browser keeps, and slicers in the demo dashboard.
 
 ## Open issues and notes
 
@@ -855,7 +850,7 @@ From v1, still open:
 
 ## Exact next step
 
-1. **Your review of V6** (ADR-043, "To report at the review" above, and the demo at http://localhost:24080). Your stack runs it already, the fixed names included. Then V7 (export).
+1. **V7 (export)** is being built, on ADR-035 and `docs/V2_DESIGN.md` section 6. Then your review. It is the last milestone of v2.
 2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
 3. **Still yours from M8**, unchanged: the three steps below.
 
