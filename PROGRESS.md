@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-02 (v2: V7 built, waiting for your review; your stack runs it, as version 2.0.0)
+Last updated: 2027-01-02 (v2 is complete: V7 reviewed; your stack runs it, as version 2.0.0)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -15,21 +15,21 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V4 Slicers | Done, reviewed (ADR-041 accepted); your stack upgraded, no result changed |
 | V5 Visual SDK | Done, reviewed (ADR-042 accepted); your stack upgraded, no result changed |
 | V6 Mobile | Done, reviewed (ADR-043 accepted); your stack upgraded, the fixed names included, no result changed |
-| V7 Export | Built, waiting for your review (ADR-044 proposed); your stack upgraded, no result changed |
+| V7 Export | Done, reviewed (ADR-044 accepted); your stack upgraded, with PDF and PNG, no result changed |
 
-## v2, V7: export (built, waiting for your review)
+## v2, V7: export (reviewed)
 
-V7 saves a dashboard as a file: an interactive one that works without Opsis and without a network, a PDF, or a picture (BUILD_BRIEF_V2 section 8, on ADR-035). The choices made while building it, and the places it differs from the plan, are in ADR-044, proposed. It adds no database migration. Your stack runs V7 since the upgrade below.
+V7 saves a dashboard as a file: an interactive one that works without Opsis and without a network, a PDF, or a picture (BUILD_BRIEF_V2 section 8, on ADR-035). The choices made while building it, and the places it differs from the plan, are in ADR-044, accepted at the review. It adds no database migration. Your stack runs V7 since the upgrade below.
 
 ### How to run it
 
-A demo on made-up data runs beside your stack at **http://localhost:24080/** (Compose project `opsis-v7-demo`, no sign-in, PDF and PNG on). To remove it, with its data: `docker compose -p opsis-v7-demo down -v --remove-orphans`.
+Your stack at http://localhost:8080 runs it. The demo on made-up data that stood beside it for the review is removed.
 
-- **Interactive file:** open **Giving overview (demo)**, choose something in its slicers, and press **Export** above the dashboard, then **Export** in the panel. Open the saved file with a double-click, with the network off if you like. It starts with what you had chosen; slicers, bars, tables and **Reset filters** work.
+- **Interactive file:** open **Giving overview (demo)**, choose something in its filters, and press **Export** above the dashboard, then **Export** in the panel. Open the saved file with a double-click, with the network off if you like. It starts with what you had chosen; slicers, bars, tables and **Reset filters** work.
 - **A smaller file:** in the panel, **Keep parts as they are now** lists what makes the file large and what can stay as it is.
-- **PDF and picture:** the same panel, also **As a phone shows it**. The dashboard **Every visual (V7)** has each kind of visual and slicer.
+- **PDF and picture:** the same panel, also **As a phone shows it**.
 - **The limit, and interactive files on or off:** the card **Exported files** under **Settings**.
-- **Not in the demo:** who may export is set under **Users**, **Export**, and that page is there with sign-in only. The tests in server mode use it.
+- **Who may export** is set under **Users**, **Export**. That page is there with sign-in only, so not on your laptop. The tests in server mode use it.
 
 On your own stack all three formats work: PDF and PNG were switched on after its upgrade (below).
 
@@ -69,7 +69,7 @@ On your own stack all three formats work: PDF and PNG were switched on after its
 
 ### To report at the review
 
-- **Single values in line and area charts now have a dot,** in the app too, so some of your charts will look different. A line goes from one value to the next, so a value with none beside it was not drawn at all: only the tooltip and the table told of it, and on paper there is no tooltip. On your own dashboards that concerns one chart above all, which my message for the review names. This is as old as the charts (M4). The demo has an example, **Single values (V7)**.
+- **Single values in line and area charts now have a dot,** in the app too, so some of your charts will look different. A line goes from one value to the next, so a value with none beside it was not drawn at all: only the tooltip and the table told of it, and on paper there is no tooltip. On your own dashboards that concerns one chart above all, which my message for the review names. This is as old as the charts (M4).
 - **A phone held sideways did not get V6's phone layout in full:** titles, margins and some buttons stayed those of a computer. Your stack had this fault until its upgrade to V7. Now there is a test for it.
 - **Amounts of exactly half a cent are now rounded up everywhere,** in the app too. An average of exactly $955.565 was shown as $955.56 and is now $955.57. The numbers behind it did not change.
 - **Differences from the plan** (all in ADR-044): the size is measured and not estimated; "by month when dates are too big" was left out, as keeping the date filter does the same; the renderer runs as root with two rights, so that its browser can run as a user who has none; and its Chromium is the newest at the time the image is built, and not a pinned one.
@@ -670,6 +670,7 @@ M3.5 benchmark, in one line: 5 million rows on this laptop, typical queries 77 t
 
 ## Review outcomes so far
 
+- **V7 (export):** approved as built, ADR-044 accepted, and your stack upgraded first (no result changed), as version 2.0.0. PDF and PNG were switched on there at your request.
 - **V6 (Opsis on a phone):** approved as built, ADR-043 accepted, and your stack upgraded first (no result changed). Found after that upgrade and fixed at your request: names that narrow charts cut short. Your stack runs the fix too.
 - **V5 (imported visuals and the visual SDK):** approved as built, ADR-042 accepted, and your stack upgraded first (no result changed).
 - **V4 (pages, slicers and Edit interactions):** approved as built, ADR-041 accepted, and your stack upgraded first (no result changed). V4-Q1, a fixed order for visuals with no sort, was not answered: nothing changes until it is, and it stays under "Questions for review".
@@ -883,7 +884,7 @@ Not verified:
 - **v2, proposed in V2 (ADR-039):** a table's page shows the workspace versions in which that table changed; the v1 per-dataset history stays in the database, unchanged, but is no longer shown (the drafts README said it would stay readable; V2-Q2). The in-app assistant gets `get_workspace_model` and `suggest_relationships` but not `patch_workspace_model`, and keeps v1's `patch_semantic_model` for one table. The per-table pages stay, at `/models`, beside the Model view. The YAML tab highlights YAML but leaves checking to the server's Check (no YAML language worker).
 - **v2, approved at the V5 review (ADR-042):** imported visuals are kept in the metadata database, not in `/data/visual-packages`, so that every backup has them; the contract has two additions to "nothing else" (`host.lib` for ECharts or D3, as decided in V0, and `context.canSelect`); an AI's whole answer can be pasted as text, beside importing files; a visual cannot have links.
 - **v2, approved at the V6 review (ADR-043):** on a phone, slicers are buttons at the top of the page and not tiles; what is off the screen loads after what is on it, and not only when it comes near; a phone on its side counts as a phone too. Added: compressed files that the browser keeps, and slicers in the demo dashboard.
-- **v2, proposed in V7 (ADR-044):** the Export panel shows the size as measured and not an estimate; a dashboard whose dates take too much room is made smaller by keeping its date filter, and not by month; some tiles (formulas with text or dates) stay as they were in a file, and say so; the renderer's Chromium is the one that Debian has when its image is built. Changed in the app as well: exact halves are rounded up everywhere, and single values in line and area charts have a dot.
+- **v2, approved at the V7 review (ADR-044):** the Export panel shows the size as measured and not an estimate; a dashboard whose dates take too much room is made smaller by keeping its date filter, and not by month; some tiles (formulas with text or dates) stay as they were in a file, and say so; the renderer's Chromium is the one that Debian has when its image is built. Changed in the app as well: exact halves are rounded up everywhere, and single values in line and area charts have a dot.
 
 ## Open issues and notes
 
@@ -943,7 +944,9 @@ From v1, still open:
 
 ## Exact next step
 
-1. **V7 (export)** is built and waits for your review: ADR-044, and the points under "To report at the review". Your stack runs it since 2027-01-02, with PDF and PNG. V7 is the last milestone of v2.
+**v2 is complete:** V0 to V7 are built and reviewed, and your stack runs them. Nothing is in progress. What is left:
+
+1. **The in-app guide** (`docs/guide`) still describes v1. The brief leaves it to a run of its own, when you ask for it; what each milestone made out of date is under "Docs to update".
 2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
 3. **Still yours from M8**, unchanged: the three steps below.
 

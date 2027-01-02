@@ -889,7 +889,7 @@ V6 builds section 7 of BUILD_BRIEF_V2 on the phone layout of ADR-033 and `V2_DES
 - Chromium's phone mode draws only a part of a frame that has a process of its own, as imported visuals have in Chrome on a computer. The tests switch that off, which is how Chrome on Android runs them.
 
 ## ADR-044: Export, as built in V7
-- **Status:** proposed, for the V7 review.
+- **Status:** accepted at the V7 review (2027-01-02).
 
 V7 builds ADR-035 and `V2_DESIGN.md` section 6. These are the choices those left open, and the places it differs from them.
 
