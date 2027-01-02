@@ -187,6 +187,11 @@ export function SqlLab({ config }: { config: AppConfig }) {
                           <span className="font-mono">{table.name}</span>{" "}
                           <span className="text-xs text-zinc-500">{table.kind === "transform" ? "transform" : "dataset"}{table.hasData ? "" : ", no data yet"}</span>
                         </summary>
+                        {table.raw && (
+                          <p className="mt-1 ml-4 text-xs text-zinc-500">
+                            <span className="font-mono">raw.{table.name}</span> has what its loads brought, as the source gave it.
+                          </p>
+                        )}
                         <ul className="mt-1 ml-4 space-y-0.5 text-xs">
                           {table.columns.map((column) => (
                             <li key={column.name}>

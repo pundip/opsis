@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from opsis.auth.principal import Principal
 from opsis.db.models import Dataset, Snapshot, SqlLabQuery
 from opsis.errors import ApiError
-from opsis.services import access, transforms
+from opsis.services import transforms
 from opsis.settings import Settings
 from opsis.transforms import compile, definition, gates
 from opsis.transforms.gates import Refused
@@ -55,7 +55,8 @@ def run(
         return result
     workspace = queries.load_workspace(db, settings)
     user = queries.user_context(principal, preview_as, db=db)
-    person = transforms.person_inputs(workspace, user, checked.inputs)
+    raw = transforms.pinned_raw(db, settings, checked.inputs)
+    person = transforms.person_inputs(workspace, user, checked.inputs, raw)
     db.rollback()  # no transaction open while the query runs
     try:
         query, used = compile.chain([checked], person.inputs)
@@ -143,7 +144,7 @@ def forget(db: Session, principal: Principal, entry_id: uuid.UUID | None) -> Non
 def schema(db: Session, principal: Principal) -> list[dict[str, Any]]:
     """The datasets and transforms the person may read in SQL, with their columns
     (for the editor's autocomplete)."""
-    blocked = access.blocked_datasets(db, principal)
+    names = transforms.usable_names(db, principal)
     rows = db.execute(
         select(Dataset, Snapshot)
         .outerjoin(Snapshot, Snapshot.id == Dataset.current_snapshot_id)
@@ -155,13 +156,14 @@ def schema(db: Session, principal: Principal) -> list[dict[str, Any]]:
             "label": dataset.label,
             "kind": dataset.kind,
             "hasData": snapshot is not None,
+            "raw": gates.raw_name(dataset.name) in names,
             "columns": [
                 {"name": c["name"], "type": c["type"]}
                 for c in (snapshot.columns if snapshot else [])
             ],
         }
         for dataset, snapshot in rows
-        if dataset.name not in blocked
+        if dataset.name in names
     ]
 
 

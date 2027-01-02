@@ -39,7 +39,7 @@ from opsis.jobs import queue
 from opsis.semantic import security
 from opsis.semantic.security import UserContext
 from opsis.semantic.workspace import Workspace
-from opsis.services import access, audit, datasets, refresh
+from opsis.services import access, audit, datasets, raw_data, refresh
 from opsis.settings import Settings
 from opsis.storage import snapshots
 from opsis.transforms import build, compile, definition, gates
@@ -151,9 +151,13 @@ def all_names(db: Session) -> set[str]:
     return set(db.scalars(select(Dataset.name)).all())
 
 
-def usable_names(db: Session, principal: Principal) -> set[str]:
-    """The datasets and transforms this person may read in SQL."""
-    return all_names(db) - access.blocked_datasets(db, principal)
+def usable_names(db: Session, principal: Principal | None) -> set[str]:
+    """The datasets and transforms this person may read in SQL (None: a build, which may read
+    every one), and the raw data of those that keep any."""
+    names = all_names(db)
+    if principal is not None:
+        names -= access.blocked_datasets(db, principal)
+    return names | raw_data.sql_names(db, names)
 
 
 # ---- serializing ---------------------------------------------------------------------
@@ -227,8 +231,7 @@ def _invalid(problems: list[dict[str, Any]]) -> ApiError:
 def checked_for(db: Session, principal: Principal | None, document: Mapping[str, Any]) -> Checked:
     """A schema-valid definition through gate 1, for `principal` (None: a build, which
     may read every dataset)."""
-    names = all_names(db) if principal is None else usable_names(db, principal)
-    return definition.check(definition.parse(document), names)
+    return definition.check(definition.parse(document), usable_names(db, principal))
 
 
 def validate(
@@ -261,7 +264,7 @@ def validate(
     checked = checked_for(db, principal, document)
     if checked.problems:
         raise _invalid([p.as_problem(checked.definition.mode) for p in checked.problems])
-    loop = cycle(graph(db), name, checked.inputs)
+    loop = cycle(graph(db), name, gates.base_names(checked.inputs))
     if loop is not None:
         raise ApiError(
             422,
@@ -320,7 +323,7 @@ def save(
             dataset_id=dataset.id,
             version=number,
             definition=definition.as_document(document),
-            inputs=list(checked.inputs),
+            inputs=list(gates.base_names(checked.inputs)),  # raw.gifts is gifts
             author_type=author_type,
             author_id=actor.user_id,
             message=(message or "").strip()[:500] or None,
@@ -349,24 +352,43 @@ def save(
 def pin(
     db: Session, settings: Settings, names: Iterable[str]
 ) -> tuple[dict[str, build.Pinned], list[str]]:
-    """Each input's current snapshot, and the inputs with no data yet."""
+    """Each input's current snapshot, or the raw data that it was made from, and the inputs
+    with no data yet."""
     wanted = list(dict.fromkeys(names))
     rows = db.execute(
         select(Dataset, Snapshot)
         .join(Snapshot, Snapshot.id == Dataset.current_snapshot_id)
-        .where(Dataset.name.in_(wanted))
+        .where(Dataset.name.in_(gates.base_names(wanted)))
     ).all()
     pinned = {}
     for dataset, snapshot in rows:
         path = snapshots.snapshot_dir(settings, dataset.id, snapshot.id)
-        pinned[dataset.name] = build.Pinned(
-            dataset.name,
-            dataset.id,
-            snapshot.id,
-            security.snapshot_files(str(path)),
-            tuple(c["name"] for c in snapshot.columns),
-        )
+        if dataset.name in wanted:
+            pinned[dataset.name] = build.Pinned(
+                dataset.name,
+                dataset.id,
+                snapshot.id,
+                security.snapshot_files(str(path)),
+                tuple(c["name"] for c in snapshot.columns),
+            )
+        raw_name = gates.raw_name(dataset.name)
+        if raw_name in wanted:
+            files, columns, unlike = raw_data.for_sql(db, settings, dataset, path)
+            if files:
+                pinned[raw_name] = build.Pinned(
+                    raw_name,
+                    dataset.id,
+                    snapshot.id,
+                    tuple(str(file) for file in files),
+                    tuple(columns),
+                    frozenset(unlike),
+                )
     return pinned, [name for name in wanted if name not in pinned]
+
+
+def pinned_raw(db: Session, settings: Settings, names: Iterable[str]) -> dict[str, build.Pinned]:
+    """Of these inputs, those that are raw data, for `person_inputs`."""
+    return pin(db, settings, [name for name in names if gates.is_raw(name)])[0]
 
 
 def check_and_build(
@@ -519,7 +541,9 @@ def run_build_job(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
         )
         raise JobError(failure.summary(), {**base, "failure": failure.as_dict()})
     loop = cycle(
-        {k: v for k, v in graph(db).items() if k != dataset.name}, dataset.name, checked.inputs
+        {k: v for k, v in graph(db).items() if k != dataset.name},
+        dataset.name,
+        gates.base_names(checked.inputs),
     )
     if loop is not None:
         raise JobError(f"Transforms read each other in a loop: {' reads '.join(loop)}.", base)
@@ -529,8 +553,10 @@ def run_build_job(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
             f"{waiting[0]} has no data yet. When it has, this transform is built.",
             {**base, "waiting": waiting},
         )
-    base["inputIds"] = [str(item.dataset_id) for item in pinned.values()]
-    base["inputs"] = {name: str(item.snapshot_id) for name, item in pinned.items()}
+    # By the name of the dataset: its raw data changes together with its table.
+    read = {gates.base_name(name): item for name, item in pinned.items()}
+    base["inputIds"] = [str(item.dataset_id) for item in read.values()]
+    base["inputs"] = {name: str(item.snapshot_id) for name, item in read.items()}
     dataset_id = dataset.id
     db.commit()  # no transaction open during a long build
     try:
@@ -550,7 +576,7 @@ def run_build_job(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
                 "datasetId": str(item.dataset_id),
                 "columns": list(item.columns),
             }
-            for name, item in pinned.items()
+            for name, item in read.items()
         },
         "analysis": built.analysis,
         "converted": built.converted,
@@ -708,15 +734,21 @@ class AsPerson:
     bypassed: bool  # a rule exists that does not apply to the person's role
 
 
-def person_inputs(workspace: Workspace, user: UserContext, names: Iterable[str]) -> AsPerson:
+def person_inputs(
+    workspace: Workspace,
+    user: UserContext,
+    names: Iterable[str],
+    raw: Mapping[str, build.Pinned],
+) -> AsPerson:
     """Each input as `user` may read it: every row, or (when rules limit them) their
-    rows, put in a table before the query runs."""
+    rows, put in a table before the query runs. Raw data (`raw`, from `pinned_raw`) is for
+    those whom no rule limits: the rules are about the table, whose values may differ."""
     inputs: dict[str, compile.Input] = {}
     limited: list[str] = []
     bypassed = False
     for name in names:
-        source = workspace.sources.get(name)
-        if source is None:
+        source = workspace.sources.get(gates.base_name(name))
+        if source is None or (gates.is_raw(name) and name not in raw):
             raise ApiError(
                 409,
                 "no_data",
@@ -724,7 +756,17 @@ def person_inputs(workspace: Workspace, user: UserContext, names: Iterable[str])
             )
         scan, passed_over = workspace.security.scan(source, user)
         bypassed = bypassed or passed_over
-        if workspace.security.restricts(source, user):
+        if gates.is_raw(name):
+            if workspace.security.restricts(source, user):
+                raise ApiError(
+                    403,
+                    "raw_data_limited",
+                    f"Row-level security shows you only some rows of {gates.base_name(name)}, so "
+                    "you cannot read its raw data. Read the table itself instead.",
+                )
+            files = raw[name].files
+            inputs[name] = compile.Input(name, build.full_scan(name, files), files)
+        elif workspace.security.restricts(source, user):
             limited.append(name)
             inputs[name] = compile.Input(name, scan, compile.scan_files(scan), materialized=True)
         else:
@@ -854,7 +896,7 @@ def preview_step(
             reads.setdefault(name)
     workspace = queries.load_workspace(db, settings)
     user = user or queries.user_context(principal, None)
-    person = person_inputs(workspace, user, reads)
+    person = person_inputs(workspace, user, reads, pinned_raw(db, settings, reads))
     db.rollback()  # no transaction open while the query runs
     try:
         query, used = compile.chain(checked.steps, person.inputs, upto=position)

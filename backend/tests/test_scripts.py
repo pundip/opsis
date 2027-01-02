@@ -770,6 +770,7 @@ def test_a_columns_type_can_be_changed_which_runs_it_from_the_start(
         """,
     )
     dataset = fill(client, script, "t", refreshMode="append")
+    ok(client.patch(f"/api/datasets/{dataset}", json={"rawKeep": 0}))  # with it, see test_raw_data
     run(client, script)
     report = ok(client.get(f"/api/datasets/{dataset}"))["snapshot"]["report"]
     assert report["suggestions"][0] | {"checked": 7} == {

@@ -38,9 +38,9 @@ from opsis.jobs import queue
 from opsis.scripts import loading
 from opsis.scripts.mask import SHORTEST, Mask
 from opsis.scripts.runner import ScriptRunner
-from opsis.services import audit, connections, crypto, schedules
+from opsis.services import audit, connections, crypto, raw_data, schedules
 from opsis.settings import Settings
-from opsis.storage import snapshots
+from opsis.storage import raw, snapshots
 
 log = logging.getLogger("opsis.scripts")
 
@@ -505,6 +505,7 @@ def add_dataset(
     label: str | None,
     refresh_mode: str,
     primary_key: list[str],
+    raw_keep: int | None = None,
 ) -> Dataset:
     """A dataset that holds one table of the script. It is loaded by the next run."""
     from opsis.services import datasets  # avoids an import cycle
@@ -535,6 +536,7 @@ def add_dataset(
         stream=table,
         refresh_mode=refresh_mode,
         primary_key=primary_key,
+        raw_keep=raw_data.default_keep(CONNECTOR, refresh_mode) if raw_keep is None else raw_keep,
         created_by=actor.user_id,
     )
     db.add(dataset)
@@ -845,8 +847,10 @@ def run_script(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
     except crypto.SecretsError as exc:
         raise JobError(str(exc)) from None
     # A table that is only added to, and has nothing yet, needs all rows, not the newest.
+    # So does one whose settings changed.
     from_start = bool(job.payload.get("fromStart")) or any(
-        d.refresh_mode != RefreshMode.FULL.value and d.current_snapshot_id is None for d in datasets
+        d.full_next or (d.refresh_mode != RefreshMode.FULL.value and d.current_snapshot_id is None)
+        for d in datasets
     )
     run = db.get(ScriptRun, job.id) or ScriptRun(job_id=job.id, connection_id=script_id, version=0)
     run.version, run.from_start = version.version, from_start
@@ -953,9 +957,11 @@ def _replace_keys(
 class _Built:
     dataset: Dataset
     entry: dict[str, Any]
+    before: tuple[Any, ...]  # the snapshot and the settings that the new one was built with
     snapshot: snapshots.BuiltSnapshot
     report: dict[str, Any]
     mode: RefreshMode
+    kept: raw.Kept | None = None  # the files that the script wrote, as raw data
 
 
 def _load(
@@ -1000,7 +1006,13 @@ def _load(
             if done is None:
                 entry["note"] = "unchanged"  # nothing to add
                 continue
-            built.append(_Built(dataset, entry, *done))
+            before = (dataset.current_snapshot_id, dataset.how_loaded)
+            item = _Built(dataset, entry, before, *done)
+            built.append(item)
+            writer = raw_data.writer_for(db, settings, dataset, item.mode)
+            if writer is not None:
+                writer.keep_parts(fetched[table.index], table.rows)
+                item.kept = writer.finish()
         locks.before_swap(db)
         for item in built:
             _swap(db, settings, job, item)
@@ -1018,6 +1030,8 @@ def _load(
     except BaseException:
         for item in built:
             snapshots.remove_snapshot(settings, item.dataset.id, item.snapshot.snapshot_id)
+            if item.kept is not None:
+                raw.remove_load(settings, item.dataset.id, item.kept.load_id)
         raise
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -1083,12 +1097,29 @@ def _build(
 
 
 def _swap(db: Session, settings: Settings, job: Job, item: _Built) -> None:
-    locked = db.scalar(select(Dataset).where(Dataset.id == item.dataset.id).with_for_update())
+    dataset_id, name = item.dataset.id, item.dataset.name
+    locked = db.scalar(
+        select(Dataset)
+        .where(Dataset.id == dataset_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if locked is None:
         item.entry["note"] = "deleted"
-        snapshots.remove_snapshot(settings, item.dataset.id, item.snapshot.snapshot_id)
+        snapshots.remove_dataset(settings, dataset_id)
+        raw.remove_dataset(settings, dataset_id)
         return
+    # It may have been made again from its raw data while the script ran.
+    if (locked.current_snapshot_id, locked.how_loaded) != item.before:
+        raise JobError(
+            f"The dataset {name} changed while the script ran, so nothing was loaded. Run it again."
+        )
     built = item.snapshot
+    if item.mode == RefreshMode.FULL:
+        locked.full_next = False
+    if item.kept is not None:
+        starts = item.mode == RefreshMode.FULL
+        raw_data.record(db, job, locked, item.kept, built, starts=starts)
     db.add(
         Snapshot(
             id=built.snapshot_id,

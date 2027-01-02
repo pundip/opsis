@@ -18,6 +18,7 @@ from opsis.db.models import Dataset
 from opsis.errors import ApiError
 from opsis.services import access, datasets, table_view, transforms
 from opsis.settings import Settings
+from opsis.transforms import gates
 
 router = APIRouter(prefix="/api")
 
@@ -118,7 +119,7 @@ def check_transform(
         return {"ok": False, "code": exc.code, "message": exc.message, "problems": exc.details}
     return {
         "ok": True,
-        "inputs": list(checked.inputs),
+        "inputs": list(gates.base_names(checked.inputs)),
         "warnings": [p.as_problem(checked.definition.mode) for p in checked.warnings],
     }
 

@@ -168,6 +168,25 @@ class Dataset(Base):
         JSONB, default=dict, server_default=text("'{}'::jsonb")
     )
     state: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # connector cursor state
+    # Its settings changed since the table was made: the next load starts afresh.
+    full_next: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # How much raw data is kept (services/raw_data.py): 0 none, N the newest N full loads
+    # with what was added to each since, -1 all.
+    raw_keep: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+    @property
+    def how_loaded(self) -> dict[str, Any]:
+        """The settings that decide what a load brings and how. A load that ends with others
+        than it began with is not used: they changed while it ran."""
+        return {
+            "stream": self.stream,
+            "columns": self.columns,
+            "mode": self.refresh_mode,
+            "cursor": self.cursor_field,
+            "key": list(self.primary_key or []),
+            "types": dict(self.column_overrides or {}),
+        }
+
     # Points at the snapshot readers use. Updated in one transaction with `state`.
     current_snapshot_id: Mapped[uuid.UUID | None] = mapped_column()
     # When true, only admins and the grantees in dataset_grants may use the dataset.
@@ -213,6 +232,28 @@ class Snapshot(Base):
     # A transform's build: {"transformVersion": n, "inputs": {name: {"snapshot": id,
     # "columns": [...]}}, "analysis": how its inputs' rules carry onto it (R3)}.
     provenance: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RawLoad(Base):
+    """What one load of a dataset brought, kept as it came (storage/raw.py, ADR-049)."""
+
+    __tablename__ = "raw_loads"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), index=True
+    )
+    # True for a load that the table was made afresh with, False for one that added to it.
+    starts: Mapped[bool] = mapped_column()
+    kind: Mapped[str] = mapped_column(String(20))  # rows | file | parts
+    row_count: Mapped[int] = mapped_column(BigInteger)
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    # rows: the source's columns. file: the settings that say how to read it.
+    about: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

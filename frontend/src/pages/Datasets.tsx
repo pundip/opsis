@@ -3,26 +3,25 @@ import { Link, useNavigate } from "react-router-dom";
 import { ApiError } from "../lib/api";
 import {
   type Connection,
+  type Dataset,
   type RefreshMode,
   type Stream,
   isActive,
   useConnections,
   useCreateDataset,
   useDatasets,
+  useKeepRawData,
   useRefreshDataset,
   useStreams,
 } from "../lib/data";
 import { useConfig } from "../lib/config";
+import { suggestedKeep } from "../lib/datasets";
 import { formatNumber, timeAgo } from "../lib/format";
+import { MODE_LABELS } from "../components/dataset/EditDataset";
+import { KeepField } from "../components/dataset/RawData";
 import {
   Badge, Button, Card, Empty, ErrorNote, Field, Input, PageHeader, ROW, Select, StatusBadge, TD, TH,
 } from "../components/ui";
-
-const MODE_LABELS: Record<RefreshMode, string> = {
-  full: "Full: replace everything each time",
-  append: "Append: add rows newer than the cursor",
-  merge: "Merge: add new rows and update changed ones",
-};
 
 function NewDataset({ connections, onDone }: { connections: Connection[]; onDone: () => void }) {
   const navigate = useNavigate();
@@ -33,8 +32,11 @@ function NewDataset({ connections, onDone }: { connections: Connection[]; onDone
   const [label, setLabel] = useState("");
   const [mode, setMode] = useState<RefreshMode>("full");
   const [cursor, setCursor] = useState("");
+  const [keep, setKeep] = useState<number | null>(null); // null: as suggested
   const create = useCreateDataset();
   const stream = streams.data?.find((s) => s.name === streamName);
+  // A date table is made up by Opsis itself: there is no raw data of it.
+  const hasRawData = connections.find((c) => c.id === connectionId)?.connectorId !== "date";
   const details = create.error instanceof ApiError ? create.error.details : [];
   const problem = (path: string) => details.find((d) => d.path === path)?.message;
 
@@ -63,6 +65,7 @@ function NewDataset({ connections, onDone }: { connections: Connection[]; onDone
               refreshMode: mode,
               cursorField: mode === "full" ? null : cursor,
               primaryKey: [],
+              ...(keep !== null && hasRawData && { rawKeep: keep }),
             },
             { onSuccess: (dataset) => navigate(`/datasets/${dataset.id}`) },
           );
@@ -159,6 +162,15 @@ function NewDataset({ connections, onDone }: { connections: Connection[]; onDone
                 </Select>
               </Field>
             )}
+            {hasRawData && (
+              <KeepField
+                id="ds-raw"
+                mode={mode}
+                value={keep ?? suggestedKeep(mode)}
+                onChange={setKeep}
+                hint="What each load brought, as the source gave it. From it the table can be made again with other column types, without asking the source. It takes disk space."
+              />
+            )}
           </>
         )}
         <ErrorNote error={details.length ? null : create.error} />
@@ -172,6 +184,31 @@ function NewDataset({ connections, onDone }: { connections: Connection[]; onDone
         </div>
       </form>
     </Card>
+  );
+}
+
+/** Datasets from before raw data existed keep none: an offer to switch it on for them all. */
+function RawDataOffer({ datasets }: { datasets: Dataset[] }) {
+  const keepAll = useKeepRawData();
+  const could = datasets.filter((d) => d.kind !== "transform" && d.connectorId !== "date");
+  const without = could.filter((d) => d.rawKeep === 0).length;
+  if (without === 0) return <ErrorNote error={keepAll.error} />;
+  return (
+    <div className="mt-3 text-sm text-zinc-600 dark:text-zinc-400">
+      Raw data is kept for {could.length - without} of {could.length} dataset{could.length === 1 ? "" : "s"}.{" "}
+      <button
+        type="button"
+        className="text-brand underline disabled:opacity-50"
+        disabled={keepAll.isPending}
+        onClick={() => {
+          const question = `Keep raw data for ${without === 1 ? "the dataset that keeps" : `the ${without} datasets that keep`} none? It is what each load brought, as the source gave it, so that a table can be made again without asking the source. It starts with the next full load, and each load kept takes about as much disk space as the table.`;
+          if (window.confirm(question)) keepAll.mutate();
+        }}
+      >
+        Keep it for all
+      </button>
+      <ErrorNote error={keepAll.error} />
+    </div>
   );
 }
 
@@ -296,6 +333,7 @@ export function Datasets() {
           </table>
         )}
       </Card>
+      <RawDataOffer datasets={datasets.data ?? []} />
     </div>
   );
 }

@@ -12,14 +12,14 @@ from sqlalchemy.dialects.postgresql import array, distinct_on
 from sqlalchemy.orm import Session
 
 from opsis.auth.principal import Principal
-from opsis.connectors.base import RefreshMode
+from opsis.connectors.base import RefreshMode, StreamSpec
 from opsis.connectors.convert import OVERRIDE_TYPES, check_format
 from opsis.db.models import Connection, Dataset, Job, Snapshot
 from opsis.errors import ApiError
 from opsis.jobs import queue
-from opsis.services import audit, connections, schedules
+from opsis.services import audit, connections, raw_data, schedules
 from opsis.settings import Settings
-from opsis.storage import snapshots
+from opsis.storage import raw, snapshots
 
 NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")  # same as spec identifier
 REFRESH_JOB = "dataset.refresh"
@@ -47,6 +47,20 @@ def jobs_of(dataset_ids: list[str]) -> ColumnElement[bool]:
     return or_(
         Job.payload["dataset_id"].astext.in_(dataset_ids),
         Job.payload["dataset_ids"].has_any(array(dataset_ids)),
+    )
+
+
+def is_loading(db: Session, dataset: Dataset, *, waiting: bool = True) -> bool:
+    """Whether a refresh of the dataset (or a run of its script) is at work, or waits to be."""
+    script = script_of(db, dataset)
+    keys = [f"dataset:{dataset.id}", *([f"script:{script.id}"] if script is not None else [])]
+    statuses = queue.ACTIVE if waiting else ("running",)
+    return bool(
+        db.scalar(
+            select(func.count())
+            .select_from(Job)
+            .where(Job.dedupe_key.in_(keys), Job.status.in_(statuses))
+        )
     )
 
 
@@ -188,6 +202,7 @@ def job_dict(
         "scriptId": job.payload.get("script_id") if script else None,
         "script": job.payload.get("script") if script else None,
         "full": bool(job.payload.get("full") or job.payload.get("fromStart")),
+        "fromRaw": bool(job.payload.get("fromRaw")),
         "attempts": job.attempts,
         "error": job.error,
         "result": result,
@@ -297,6 +312,7 @@ def serialize(
         "columns": dataset.columns,
         "columnOverrides": dataset.column_overrides or {},
         "restricted": dataset.restricted,
+        "rawKeep": dataset.raw_keep,
         "createdBy": str(dataset.created_by) if dataset.created_by else None,
         "snapshot": snapshot_dict(snapshot, True, report=full) if snapshot else None,
         "lastJob": job_dict(
@@ -335,7 +351,10 @@ def detail(
     blocked: set[str] | None = None
     if job is not None and settings is not None and principal is not None:
         hidden, blocked = _hidden_for(db, [job], settings, principal)
-    return serialize(dataset, connection, current, job, full=True, hidden=hidden, blocked=blocked)
+    found = serialize(dataset, connection, current, job, full=True, hidden=hidden, blocked=blocked)
+    if settings is not None and dataset.kind != "transform":
+        found["raw"] = raw_data.describe(db, settings, dataset)
+    return found
 
 
 def name_problems(db: Session, name: str) -> list[dict[str, Any]]:
@@ -355,23 +374,18 @@ def name_problems(db: Session, name: str) -> list[dict[str, Any]]:
     return []
 
 
-def create(
-    db: Session,
-    settings: Settings,
-    actor: Principal,
-    *,
-    name: str,
-    label: str | None,
-    connection_id: uuid.UUID,
+def checked_settings(
+    streams: list[StreamSpec],
     stream: str,
     refresh_mode: str,
     cursor_field: str | None,
     primary_key: list[str],
     columns: list[str] | None,
-) -> Dataset:
-    details = name_problems(db, name)
-    connection = connections.get(db, connection_id)
-    spec = next((s for s in connections.discover(settings, connection) if s.name == stream), None)
+) -> tuple[StreamSpec, list[dict[str, Any]], str | None, list[str]]:
+    """How a table is to be loaded, checked against the source: the table, what is wrong,
+    and the cursor and the key that the refresh mode needs."""
+    details: list[dict[str, Any]] = []
+    spec = next((s for s in streams if s.name == stream), None)
     if spec is None:
         raise ApiError(422, "invalid_request", f"Table {stream!r} was not found in the source.")
     available = {c.name for c in spec.columns}
@@ -411,6 +425,32 @@ def create(
                     "message": f"Unknown columns: {', '.join(unknown) or 'none selected'}.",
                 }
             )
+    return spec, details, cursor_field, primary_key
+
+
+def create(
+    db: Session,
+    settings: Settings,
+    actor: Principal,
+    *,
+    name: str,
+    label: str | None,
+    connection_id: uuid.UUID,
+    stream: str,
+    refresh_mode: str,
+    cursor_field: str | None,
+    primary_key: list[str],
+    columns: list[str] | None,
+    raw_keep: int | None = None,
+) -> Dataset:
+    """A dataset of one table of a connection. `raw_keep` None: as new datasets do."""
+    details = name_problems(db, name)
+    connection = connections.get(db, connection_id)
+    streams = connections.discover(settings, connection)
+    _, problems, cursor_field, primary_key = checked_settings(
+        streams, stream, refresh_mode, cursor_field, primary_key, columns
+    )
+    details += problems
     if details:
         raise ApiError(422, "invalid_dataset", "The dataset settings are not valid.", details)
 
@@ -423,6 +463,9 @@ def create(
         cursor_field=cursor_field,
         primary_key=primary_key,
         columns=columns,
+        raw_keep=raw_data.default_keep(connection.connector_id, refresh_mode)
+        if raw_keep is None
+        else raw_keep,
         created_by=actor.user_id,
     )
     db.add(dataset)
@@ -494,12 +537,17 @@ def refresh_now(db: Session, settings: Settings, actor: Principal, dataset: Data
 
 
 def set_overrides(
-    db: Session, actor: Principal, dataset: Dataset, submitted: dict[str, Any]
+    db: Session,
+    settings: Settings,
+    actor: Principal,
+    dataset: Dataset,
+    submitted: dict[str, Any],
 ) -> Job | None:
-    """Replace the dataset's column types chosen by hand, and rebuild it with them.
+    """Replace the dataset's column types chosen by hand, and rebuild it with them: from its
+    raw data where that is kept, or else with a full refresh.
 
     `submitted` maps a stored column name to {"type": ..., "format": ...}, or to
-    None to go back to the source's type. Returns the full refresh queued, if any.
+    None to go back to the source's type. Returns the job queued, if any.
     """
     snapshot = (
         db.get(Snapshot, dataset.current_snapshot_id) if dataset.current_snapshot_id else None
@@ -509,9 +557,7 @@ def set_overrides(
             409, "no_data", "Refresh the dataset first: its columns are known after a refresh."
         )
     script = script_of(db, dataset)
-    key = f"script:{script.id}" if script is not None else f"dataset:{dataset.id}"
-    running = db.scalars(select(Job).where(Job.dedupe_key == key, Job.status == "running")).first()
-    if running is not None:
+    if is_loading(db, dataset, waiting=False):
         raise ApiError(
             409,
             "refresh_running",
@@ -553,6 +599,8 @@ def set_overrides(
     if overrides == before:
         return None
     dataset.column_overrides = overrides
+    settles = not dataset.full_next
+    dataset.full_next = True  # should making it again fail, the next refresh does it
     audit.record(
         db,
         action="dataset.column_types_changed",
@@ -562,6 +610,8 @@ def set_overrides(
         detail={"name": dataset.name, "before": before, "after": overrides},
     )
     db.commit()
+    if raw_data.start(db, settings, dataset) is not None and not is_loading(db, dataset):
+        return raw_data.request(db, settings, actor, dataset, by_hand=False, settles=settles)
     # The stored types change, so an incremental refresh could not add to the old files.
     job = request_refresh(db, actor, dataset, full=True)
     if script is None and job.status == "queued" and not job.payload.get("full"):
@@ -594,6 +644,7 @@ def delete(db: Session, settings: Settings, actor: Principal, dataset: Dataset) 
     db.delete(dataset)
     db.commit()
     snapshots.remove_dataset(settings, dataset_id)
+    raw.remove_dataset(settings, dataset_id)
 
 
 def list_snapshots(db: Session, dataset: Dataset) -> list[dict[str, Any]]:

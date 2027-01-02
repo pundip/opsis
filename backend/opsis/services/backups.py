@@ -8,15 +8,20 @@ temporary name and renamed when complete:
   visuals too;
 - uploads/: the uploaded CSV and Excel files;
 - datasets/<id>/<snapshot>/: each dataset's current snapshot, so dashboards work
-  straight after a restore, before any source is reached.
+  straight after a restore, before any source is reached;
+- raw/<id>/<load>/: the raw data that the current table can be made from again, for
+  datasets that keep any.
+
+The files of datasets get second names at the start (hard links), which cost nothing. So
+what somebody deletes while a backup is written is still in it, whole.
 
 No dataset gets a new snapshot while a backup is written (`opsis.db.locks`), so the
 dump and the files always agree. A refresh that is done meanwhile waits for it.
 Older backups beyond BACKUP_RETENTION are removed.
 
 Not in a backup: ENCRYPTION_KEY (it is in .env; without it the saved connection
-passwords in a restored database cannot be read) and snapshots older than the
-current one.
+passwords in a restored database cannot be read), snapshots older than the
+current one, and raw data older than what the current table was made from.
 
 Restore (`python -m opsis restore <file> --yes`, with the api and worker
 stopped) replaces the metadata database and the data folder's uploads and
@@ -46,9 +51,10 @@ from opsis import __version__
 from opsis.db import locks
 from opsis.db.models import Dataset, Job
 from opsis.errors import JobError
+from opsis.services import raw_data
 from opsis.services.connections import uploads_dir
 from opsis.settings import Settings
-from opsis.storage import snapshots
+from opsis.storage import raw, snapshots
 
 log = logging.getLogger("opsis.backups")
 
@@ -125,6 +131,20 @@ def _prune(settings: Settings) -> list[str]:
     return removed
 
 
+def _hold(folder: Path, into: Path) -> Path:
+    """Second names for a folder's files, so that they stay as they are until the backup has
+    them, whatever is deleted meanwhile. What is gone already is left out as a whole."""
+    into.mkdir(parents=True)
+    try:
+        for file in folder.iterdir():
+            os.link(file, into / file.name)
+    except FileNotFoundError:
+        shutil.rmtree(into)
+    except OSError:  # a disk that cannot do that: its files are read where they are
+        return folder
+    return into
+
+
 def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes) -> None:
     info = tarfile.TarInfo(name)
     info.size = len(data)
@@ -148,9 +168,25 @@ def create(db: Session, settings: Settings) -> dict[str, Any]:
             Dataset.current_snapshot_id.is_not(None)
         )
     ).all()
+    kept = [
+        (dataset.id, load.id)
+        for dataset in db.scalars(select(Dataset).where(Dataset.raw_keep != 0)).all()
+        for load in raw_data.chain(db, settings, dataset)
+    ]
     work = settings.data_dir / "tmp"
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
+        held = {
+            f"datasets/{dataset_id}/{snapshot_id}": snapshots.snapshot_dir(
+                settings, dataset_id, snapshot_id
+            )
+            for dataset_id, snapshot_id in current
+            if snapshot_id is not None
+        } | {
+            f"raw/{dataset_id}/{load_id}": raw.load_dir(settings, dataset_id, load_id)
+            for dataset_id, load_id in kept
+        }
+        held = {name: _hold(folder, Path(tmp) / name) for name, folder in held.items()}
         dump = Path(tmp) / "metadata.dump"
         _run(
             ["pg_dump", "--format=custom", "--no-owner", "--no-privileges",
@@ -174,12 +210,9 @@ def create(db: Session, settings: Settings) -> dict[str, Any]:
                 uploads = uploads_dir(settings)
                 if uploads.is_dir():
                     tar.add(uploads, "uploads")
-                for dataset_id, snapshot_id in current:
-                    if snapshot_id is None:
-                        continue
-                    folder_path = snapshots.snapshot_dir(settings, dataset_id, snapshot_id)
-                    if folder_path.is_dir():
-                        tar.add(folder_path, f"datasets/{dataset_id}/{snapshot_id}")
+                for name, files in held.items():
+                    if files.is_dir():
+                        tar.add(files, name)
             partial.replace(target)
         except OSError as exc:
             partial.unlink(missing_ok=True)
@@ -247,8 +280,9 @@ def restore(settings: Settings, path: Path, *, database: str | None = None) -> d
         for name, source in (
             ("uploads", unpacked / "uploads"),
             ("datasets", unpacked / "datasets"),
+            ("raw", unpacked / "raw"),
         ):
-            live = uploads_dir(settings) if name == "uploads" else settings.data_dir / "datasets"
+            live = uploads_dir(settings) if name == "uploads" else settings.data_dir / name
             if live.exists():
                 aside.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(live), str(aside / name))

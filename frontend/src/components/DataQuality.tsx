@@ -219,7 +219,10 @@ export function ColumnTypes({ dataset }: { dataset: Dataset }) {
         <p className="px-3 pt-3 text-sm text-zinc-600 dark:text-zinc-400">
           Each column is stored in the type its source gives it. Choose another type when that is wrong, for example a
           text column that holds dates. A value that does not fit the chosen type is stored as NULL and reported. Your
-          choices are kept when the source's columns are read again.
+          choices are kept when the source's columns are read again.{" "}
+          {dataset.raw?.canRebuild
+            ? "Saving makes the table again from its raw data, without asking the source."
+            : "Saving loads every row again from the source."}
         </p>
         <div className="max-h-[32rem] overflow-auto">
           <table className="w-full">

@@ -14,7 +14,7 @@ before its own. WITH RECURSIVE is refused, so no query sees itself.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -84,7 +84,10 @@ SELECT_ARGS = {
     "expressions", "from_", "joins", "where", "group", "having", "qualify", "order",
     "limit", "offset", "distinct", "with_", "windows", "sample", "laterals",
 }  # fmt: skip
-TABLE_ARGS = {"this", "alias", "sample"}
+TABLE_ARGS = {"this", "alias", "sample", "db"}
+# raw.gifts: the rows of gifts as they came from its source (opsis.storage.raw). The one schema
+# that SQL may name; what it reads counts as gifts in every rule.
+RAW = "raw"
 SET_ARGS = {"this", "expression", "distinct", "by_name", "with_", "order", "limit", "offset"}
 
 
@@ -228,6 +231,24 @@ def _check_with_name(cte: exp.CTE, usable: dict[str, str]) -> None:
         )
 
 
+def raw_name(dataset: str) -> str:
+    return f"{RAW}.{dataset}"
+
+
+def is_raw(name: str) -> bool:
+    """Whether an input is raw data. The name of a dataset has no dot in it."""
+    return name.startswith(f"{RAW}.")
+
+
+def base_name(name: str) -> str:
+    """The dataset or transform that an input is, or is the raw data of."""
+    return name.removeprefix(f"{RAW}.")
+
+
+def base_names(names: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(base_name(name) for name in names))
+
+
 def _table_function_message(node: exp.Expr) -> str:
     name = function_name(node) or type(node).__name__.upper()
     return (
@@ -237,11 +258,11 @@ def _table_function_message(node: exp.Expr) -> str:
 
 
 def _check_table(table: exp.Table, usable: dict[str, str], prev: bool) -> str | None:
-    """Which name a table reference reads: a dataset or transform (its name), `prev`, or
-    one of the query's own WITH names (None)."""
+    """Which name a table reference reads: a dataset or transform (its name), the raw data of
+    a dataset (raw.gifts), `prev`, or one of the query's own WITH names (None)."""
     if not isinstance(table.this, exp.Identifier):
         raise _refuse(_table_function_message(table.this))
-    if table.args.get("db") or table.args.get("catalog"):
+    if table.args.get("catalog") or (table.args.get("db") and table.db.lower() != RAW):
         raise _refuse(
             "Name datasets and transforms on their own, with no schema or database: "
             f"{_short(table)}."
@@ -251,6 +272,17 @@ def _check_table(table: exp.Table, usable: dict[str, str], prev: bool) -> str | 
         raise _refuse(f"This part of a table reference is not allowed: {', '.join(extra)}.")
     name = table.name
     lower = name.lower()
+    if table.args.get("db"):
+        found = usable.get(raw_name(lower))
+        if found is None and lower in usable:
+            raise _refuse(
+                f"There is no raw data of {usable[lower]} to read. A dataset keeps it when that "
+                "is switched on on its page, from its next full load on. Of a file, the file "
+                "itself is kept, which SQL cannot read."
+            )
+        if found is None:
+            raise _refuse(f"There is no dataset called {name!r} that you may use.")
+        return found
     if lower in with_names(table):
         return None
     if any(mark in name for mark in ("/", "\\", ":", ".")):
@@ -285,6 +317,18 @@ OPERATORS = {
     "~~", "!~~", "~~*", "!~~*", "~~~", "!~~~", "regexp_full_match", "->", "->>", "@",
     "^@", "<->", "<=>", "&&", "@>", "<@",
 }  # fmt: skip
+
+
+def _by_name(argument: dict[str, Any]) -> bool:
+    """`union_by_name = true`, which Opsis writes to read raw data: its files may differ in
+    their columns."""
+    left, right = argument.get("left") or {}, argument.get("right") or {}
+    return (
+        argument.get("type") == "COMPARE_EQUAL"
+        and left.get("class") == "COLUMN_REF"
+        and left.get("column_names") == ["union_by_name"]
+        and (right.get("child") or right).get("class") == "CONSTANT"
+    )
 
 
 def _gate3(message: str) -> Refused:
@@ -335,8 +379,10 @@ class _Reader:
         kind = ref["type"]
         if kind == "BASE_TABLE":
             name = str(ref.get("table_name", ""))
-            if ref.get("catalog_name") or ref.get("schema_name"):
+            schema = str(ref.get("schema_name") or "")
+            if ref.get("catalog_name") or (schema and schema.lower() != RAW):
                 raise _gate3(f"A table may not name a schema or database: {name!r}.")
+            name = raw_name(name) if schema else name
             if name.lower() not in visible:
                 raise _gate3(f"{name!r} is not a table this query may read.")
             self.walk({k: v for k, v in ref.items() if k != "type"}, visible)
@@ -359,6 +405,8 @@ class _Reader:
         if name != "read_parquet" or function.get("schema") or function.get("catalog"):
             raise _gate3(f"The table function {name!r} is not allowed.")
         children = function.get("children") or []
+        if len(children) == 2 and _by_name(children[1]):
+            children = children[:1]
         if len(children) != 1:
             raise _gate3("read_parquet may be given only the files to read.")
         try:

@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import shutil
 import uuid
+from types import EllipsisType
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request, UploadFile
@@ -17,9 +18,9 @@ from sqlalchemy.orm import Session
 from opsis.api.deps import get_db, get_settings, require
 from opsis.auth.principal import Permission, Principal
 from opsis.connectors.file import ALLOWED_SUFFIXES
-from opsis.db.models import Dataset
+from opsis.db.models import Dataset, Job
 from opsis.errors import ApiError
-from opsis.services import access, connections, datasets, schedules
+from opsis.services import access, connections, dataset_settings, datasets, raw_data, schedules
 from opsis.settings import Settings
 
 router = APIRouter(prefix="/api")
@@ -206,7 +207,34 @@ class DatasetIn(BaseModel):
     cursorField: str | None = None
     primaryKey: list[str] = []
     columns: list[str] | None = None
+    # Loads whose raw data is kept: 0 none, -1 all. None: as new datasets do.
+    rawKeep: int | None = Field(default=None, ge=raw_data.ALL, le=raw_data.MOST)
     refresh: bool = True  # queue the first refresh straight away
+
+
+class DatasetChange(BaseModel):
+    """What is to change. A field that is left out stays as it is."""
+
+    label: str | None = Field(default=None, max_length=200)
+    stream: str | None = Field(default=None, min_length=1, max_length=300)
+    refreshMode: str | None = None
+    cursorField: str | None = None
+    primaryKey: list[str] | None = None
+    columns: list[str] | None = None  # None: every column, also those the source adds later
+    rawKeep: int | None = Field(default=None, ge=raw_data.ALL, le=raw_data.MOST)
+
+    def given(self) -> dict[str, Any]:
+        """The fields that were sent. Only the cursor and the columns can be set to null."""
+        empty = {"label": "", "primaryKey": []}
+        found = {}
+        for name in self.model_fields_set:
+            value = getattr(self, name)
+            if value is None and name not in ("cursorField", "columns"):
+                if name not in empty:
+                    continue
+                value = empty[name]
+            found[dataset_settings.FIELDS[name]] = value
+        return found
 
 
 class RefreshIn(BaseModel):
@@ -237,6 +265,22 @@ def _detail(
     return found
 
 
+def _page(
+    db: Session,
+    settings: Settings,
+    principal: Principal,
+    dataset: Dataset,
+    job: Job | None | EllipsisType = ...,
+) -> dict[str, Any]:
+    """What the dataset's page shows, after a change with the job that the change started."""
+    found = _detail(db, settings, principal, dataset)
+    if not isinstance(job, EllipsisType):
+        found["job"] = datasets.job_dict(job, dataset_id=str(dataset.id)) if job else None
+    if settings.feature_scheduled_refresh:
+        found["schedule"] = schedules.refresh_schedule(db, settings, dataset)
+    return found
+
+
 @router.get("/datasets")
 def list_datasets(
     db: Session = Depends(get_db), principal: Principal = Depends(edit)
@@ -264,6 +308,7 @@ def create_dataset(
         cursor_field=body.cursorField,
         primary_key=body.primaryKey,
         columns=body.columns,
+        raw_keep=body.rawKeep,
     )
     if body.refresh:
         datasets.request_refresh(db, actor, dataset)
@@ -277,11 +322,54 @@ def get_dataset(
     settings: Settings = Depends(get_settings),
     principal: Principal = Depends(edit),
 ) -> dict[str, Any]:
-    dataset = _allowed(db, dataset_id, principal)
-    found = _detail(db, settings, principal, dataset)
-    if settings.feature_scheduled_refresh:
-        found["schedule"] = schedules.refresh_schedule(db, settings, dataset)
-    return found
+    return _page(db, settings, principal, _allowed(db, dataset_id, principal))
+
+
+@router.post("/datasets/raw-data")
+def keep_raw_data_everywhere(
+    db: Session = Depends(get_db), actor: Principal = Depends(edit)
+) -> dict[str, Any]:
+    """Switch raw data on for every dataset that keeps none and that the caller may use."""
+    return {"changed": raw_data.switch_on(db, actor, access.blocked_datasets(db, actor))}
+
+
+@router.post("/datasets/{dataset_id}/plan")
+def plan_change(
+    dataset_id: uuid.UUID,
+    body: DatasetChange,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    actor: Principal = Depends(edit),
+) -> dict[str, Any]:
+    """What a change of the dataset's settings would do. Changes nothing."""
+    dataset = _allowed(db, dataset_id, actor)
+    return dataset_settings.plan(db, settings, actor, dataset, body.given())
+
+
+@router.patch("/datasets/{dataset_id}")
+def change_dataset(
+    dataset_id: uuid.UUID,
+    body: DatasetChange,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    actor: Principal = Depends(edit),
+) -> dict[str, Any]:
+    """Change the dataset's settings, and load it again when they need that."""
+    dataset = _allowed(db, dataset_id, actor)
+    job = dataset_settings.change(db, settings, actor, dataset, body.given())
+    return _page(db, settings, actor, dataset, job)
+
+
+@router.post("/datasets/{dataset_id}/rebuild", status_code=202)
+def rebuild_dataset(
+    dataset_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    actor: Principal = Depends(edit),
+) -> dict[str, Any]:
+    """Make the table again from its raw data, without the source."""
+    job = raw_data.request(db, settings, actor, _allowed(db, dataset_id, actor))
+    return datasets.job_dict(job, dataset_id=str(dataset_id))
 
 
 @router.delete("/datasets/{dataset_id}", status_code=204)
@@ -317,12 +405,8 @@ def set_column_types(
 ) -> dict[str, Any]:
     """Choose column types by hand. The dataset is rebuilt with them straight away."""
     dataset = _allowed(db, dataset_id, actor)
-    job = datasets.set_overrides(db, actor, dataset, body.overrides)
-    found = _detail(db, settings, actor, dataset)
-    found["job"] = datasets.job_dict(job, dataset_id=str(dataset_id)) if job else None
-    if settings.feature_scheduled_refresh:
-        found["schedule"] = schedules.refresh_schedule(db, settings, dataset)
-    return found
+    job = datasets.set_overrides(db, settings, actor, dataset, body.overrides)
+    return _page(db, settings, actor, dataset, job)
 
 
 @router.get("/datasets/{dataset_id}/preview")

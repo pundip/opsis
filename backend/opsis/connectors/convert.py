@@ -20,6 +20,12 @@ The same Conversion applies a dataset's column type overrides (with a date
 format if one is set) to the batches after the connector, and suggests types
 for text columns that consistently hold dates, numbers or true/false values.
 A suggestion is never applied on its own.
+
+For a dataset that keeps raw data (opsis.storage.raw), `keep` keeps the rows as
+they came and hands them back, and `clean` makes the typed batch from what was
+kept. So the table can be made again later with the same result. There an
+override sees what came: a value that the source's own type had no room for is
+tried in the type that somebody chose instead.
 """
 
 from __future__ import annotations
@@ -27,11 +33,11 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
-from typing import Any
+from typing import Any, Protocol
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -139,6 +145,15 @@ def as_text(value: Any) -> str:
     return str(value)
 
 
+def as_json(value: Any) -> str:
+    """Any source value as JSON text (for JSON columns). Text is taken for JSON already."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bytes | bytearray | memoryview):
+        return bytes(value).decode("utf-8", errors="replace")
+    return json.dumps(value, default=str)
+
+
 class _Null(Exception):
     """A value that cannot become the column's type: why, for the report."""
 
@@ -207,7 +222,7 @@ def _fits(column: ColumnSpec, seen: pa.DataType) -> bool:
     return False
 
 
-def _fast(values: list[Any], column: ColumnSpec, kind: pa.DataType) -> pa.Array | None:
+def _fast(values: list[Any] | pa.Array, column: ColumnSpec, kind: pa.DataType) -> pa.Array | None:
     """The values as an Arrow array when they already are the column's type, which
     is nearly always: Arrow then does the work. None means convert one by one.
 
@@ -215,7 +230,7 @@ def _fast(values: list[Any], column: ColumnSpec, kind: pa.DataType) -> pa.Array 
     value (1.5 into an integer column becomes 1); only exact matches pass here.
     """
     try:
-        found = pa.array(values)
+        found = values if isinstance(values, pa.Array) else pa.array(values)
         if pa.types.is_null(found.type):
             return pa.nulls(len(values), type=kind)
         if column.type == ColumnType.BOOLEAN and pa.types.is_signed_integer(found.type):
@@ -226,16 +241,48 @@ def _fast(values: list[Any], column: ColumnSpec, kind: pa.DataType) -> pa.Array 
         return None
 
 
-class Conversion:
-    """Conversion for one read: the invalid-date choice, and what was changed."""
+class Keeper(Protocol):
+    """Keeps rows as they came, and hands them back as it keeps them (opsis.storage.raw)."""
 
-    def __init__(self, *, table: str = "", invalid_dates: str = "null") -> None:
+    def add(
+        self, columns: Sequence[ColumnSpec], rows: Sequence[Sequence[Any]]
+    ) -> pa.RecordBatch: ...
+
+
+def _valid(overrides: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+    return {
+        name: chosen
+        for name, chosen in (overrides or {}).items()
+        if isinstance(chosen, dict) and chosen.get("type") in OVERRIDE_TYPES
+    }
+
+
+def _target(name: str, chosen: Mapping[str, Any]) -> tuple[ColumnSpec, str | None]:
+    """The column that an override makes, and the date format it is to be read in."""
+    target = ColumnSpec(name=name, type=OVERRIDE_TYPES[chosen["type"]])
+    dated = target.type in (ColumnType.DATE, ColumnType.TIMESTAMP)
+    return target, (chosen.get("format") or None) if dated else None
+
+
+class Conversion:
+    """Conversion for one read: the invalid-date choice, and what was changed. `keep` and
+    `overrides` are for a dataset that keeps raw data."""
+
+    def __init__(
+        self,
+        *,
+        table: str = "",
+        invalid_dates: str = "null",
+        keep: Keeper | None = None,
+        overrides: Mapping[str, Any] | None = None,
+    ) -> None:
         self.table = table
+        self.keep = keep
         self.invalid_dates = invalid_dates if invalid_dates in INVALID_DATES else "null"
         self._issues: dict[str, _Issues] = {}
         self.source_types: dict[str, str] = {}
         self.text_dates: list[str] = []
-        self.overrides: dict[str, dict[str, Any]] = {}
+        self.overrides: dict[str, dict[str, Any]] = _valid(overrides)
         self._texts: dict[str, list[str]] = {}
 
     # ---- columns -----------------------------------------------------------------------
@@ -257,14 +304,46 @@ class Conversion:
 
     def batch(self, columns: Sequence[ColumnSpec], rows: Sequence[Sequence[Any]]) -> pa.RecordBatch:
         """A typed record batch from row tuples. An empty `rows` gives an empty batch."""
+        if self.keep is not None:
+            return self.clean(columns, self.keep.add(columns, rows))
         self.note(columns)
         stored = [self.effective(column) for column in columns]
         arrays = [self.values([row[i] for row in rows], c) for i, c in enumerate(stored)]
         schema = pa.schema([pa.field(c.name, arrow_type(c)) for c in stored])
         return pa.RecordBatch.from_arrays(arrays, schema=schema)
 
+    def clean(self, columns: Sequence[ColumnSpec], kept: pa.RecordBatch) -> pa.RecordBatch:
+        """A typed record batch from rows as they are kept."""
+        self.note(columns)
+        arrays, fields = [], []
+        for name, column, came in zip(kept.schema.names, columns, kept.columns, strict=True):
+            stored = self.effective(column)
+            chosen = self.overrides.get(name)
+            if chosen is None:
+                arrays.append(self.values(came, stored))
+            else:
+                target, date_format = _target(name, chosen)
+                self.source_types.setdefault(name, column.source_type or column.type.value)
+                first = Conversion().values(came, stored)  # what the source's own type holds
+                array = self.values(first, target, date_format)
+                lost = pc.and_(pc.is_null(first), pc.is_valid(came))
+                if pc.any(lost).as_py():
+                    again = self.values(came.filter(lost), target, date_format)
+                    array = pc.replace_with_mask(array, lost, again)
+                arrays.append(array)
+                stored = target
+            fields.append(pa.field(column.name, arrow_type(stored)))
+        return pa.RecordBatch.from_arrays(arrays, schema=pa.schema(fields))
+
+    def as_written(self) -> set[str]:
+        """The columns that a text file's reader leaves as they are written, when raw data is
+        kept: somebody chose text for them (007 is not 7), or the format of their dates."""
+        if self.keep is None:
+            return set()
+        return {n for n, c in self.overrides.items() if c["type"] == "text" or c.get("format")}
+
     def values(
-        self, raw: list[Any], column: ColumnSpec, date_format: str | None = None
+        self, raw: list[Any] | pa.Array, column: ColumnSpec, date_format: str | None = None
     ) -> pa.Array:
         """One column's values as an Arrow array of its type."""
         kind = arrow_type(column)
@@ -273,6 +352,8 @@ class Conversion:
                 fast = _fast(raw, column, kind)
                 if fast is not None:
                     return fast
+            if isinstance(raw, pa.Array):
+                raw = raw.to_pylist()
             convert = self.converter(column, date_format)
             return self.array([convert(value) for value in raw], column)
         except ConnectorError:
@@ -351,11 +432,7 @@ class Conversion:
         self, batches: Iterator[pa.RecordBatch], overrides: dict[str, dict[str, Any]] | None
     ) -> Iterator[pa.RecordBatch]:
         """Apply a dataset's type overrides, and look at text columns for suggestions."""
-        self.overrides = {
-            name: chosen
-            for name, chosen in (overrides or {}).items()
-            if isinstance(chosen, dict) and chosen.get("type") in OVERRIDE_TYPES
-        }
+        self.overrides = _valid(overrides)
         for batch in batches:
             if self.overrides:
                 batch = self._override(batch)
@@ -368,11 +445,10 @@ class Conversion:
             chosen = self.overrides.get(name)
             if chosen is None:
                 continue
-            target = ColumnSpec(name=name, type=OVERRIDE_TYPES[chosen["type"]])
+            target, date_format = _target(name, chosen)
             self.source_types.setdefault(name, str(batch.schema.field(index).type))
-            date_format = chosen.get("format") or None
-            if target.type not in (ColumnType.DATE, ColumnType.TIMESTAMP):
-                date_format = None
+            if self.keep is not None and batch.schema.field(index).type == arrow_type(target):
+                continue  # `clean` did it, or there is nothing to do
             arrays[index] = self.values(batch.column(index).to_pylist(), target, date_format)
             fields[index] = pa.field(name, arrow_type(target))
         return pa.RecordBatch.from_arrays(arrays, schema=pa.schema(fields))
@@ -435,11 +511,7 @@ def _to_string(value: Any, column: ColumnSpec, _: str | None) -> str:
 
 
 def _to_json(value: Any, column: ColumnSpec, _: str | None) -> str:
-    if isinstance(value, str):
-        return value
-    if isinstance(value, bytes | bytearray | memoryview):
-        return bytes(value).decode("utf-8", errors="replace")
-    return json.dumps(value, default=str)
+    return as_json(value)
 
 
 def _number_text(value: Any) -> str:

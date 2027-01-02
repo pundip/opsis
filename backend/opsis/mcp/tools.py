@@ -421,6 +421,9 @@ def describe_dataset(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any
             '{"field": "' + _first_time(dimensions, dataset.name) + '", "grain": "month"}.'
         ),
     }
+    raw_name = (detail.get("raw") or {}).get("sqlName")
+    if raw_name and not restricted:
+        result["rawData"] = raw_name
     if sample_note:
         result["sampleValuesNote"] = sample_note
     quality = _data_quality(snapshot.get("report"), detail.get("columnOverrides") or {}, restricted)
@@ -2216,7 +2219,9 @@ TOOLS: tuple[Tool, ...] = (
         "Run a SQL query",
         "Run one read-only SELECT over datasets and transforms by name, as in SQL Lab, and get "
         "at most 1,000 rows (100 unless `limit` says more). It reads only the rows you may "
-        "see. For totals by fields of the model, run_query is usually better. "
+        "see. For totals by fields of the model, run_query is usually better. Where "
+        "describe_dataset names `rawData`, such as raw.gifts, that reads what each load of the "
+        "dataset brought, before Opsis cleaned it. "
         'Example input: {"sql": "SELECT fund, COUNT(*) AS gifts FROM gifts GROUP BY fund '
         'ORDER BY gifts DESC", "limit": 50}',
         _schema(

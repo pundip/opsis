@@ -26,7 +26,7 @@ from opsis.db.models import Job
 from opsis.errors import JobError
 from opsis.jobs import queue
 from opsis.settings import Settings
-from opsis.storage import snapshots
+from opsis.storage import raw, snapshots
 
 log = logging.getLogger("opsis.jobs")
 TICK_SECONDS = 30.0
@@ -159,7 +159,7 @@ def _script_lane(
 
 
 def _loop(settings: Settings, worker_id: str, stop: threading.Event, idle_seconds: float) -> None:
-    from opsis.services import schedules
+    from opsis.services import raw_data, schedules
     from opsis.services.scripts import RUN_JOB
 
     engine = create_engine(settings.sqlalchemy_url, pool_pre_ping=True)
@@ -171,9 +171,11 @@ def _loop(settings: Settings, worker_id: str, stop: threading.Event, idle_second
         with session_factory() as db:
             stale = queue.fail_stale(db)
             schedules.ensure_system(db, settings)
+            raw_data.forget_missing(db, settings)
         if stale:
             log.warning("Marked %d interrupted job(s) as failed", stale)
         snapshots.sweep_temp(settings)
+        raw.sweep_temp(settings)
         if settings.feature_scripts:
             scripts_lane = threading.Thread(
                 target=_script_lane,

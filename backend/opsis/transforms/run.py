@@ -287,10 +287,13 @@ def diagnose(
     step switched on, in order."""
     made: set[str] = set()
     for name, item in inputs.items():
-        session.execute(
-            f"CREATE TEMP TABLE {_quoted(name)} AS SELECT * FROM ({compile.sql_of(item.scan)}) "
-            "AS __opsis_shape LIMIT 0"
-        )
+        shape = f"SELECT * FROM ({compile.sql_of(item.scan)}) AS __opsis_shape LIMIT 0"
+        if gates.is_raw(name):
+            session.execute(f"CREATE SCHEMA IF NOT EXISTS {gates.RAW}")
+            table = f"{gates.RAW}.{_quoted(gates.base_name(name))}"
+            session.execute(f"CREATE TABLE {table} AS {shape}")
+        else:
+            session.execute(f"CREATE TEMP TABLE {_quoted(name)} AS {shape}")
         made.add(name)
     for position_in_order, (index, text, checked) in enumerate(steps):
         visible = made | ({gates.PREV} if position_in_order > 0 else set())

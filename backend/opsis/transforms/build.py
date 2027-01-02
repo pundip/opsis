@@ -51,11 +51,16 @@ class Pinned:
     snapshot_id: uuid.UUID
     files: tuple[str, ...]
     columns: tuple[str, ...]
+    # Of raw data, the columns (in lower case) that came as another type than the table has
+    # them in. A rule of the table says nothing about their values.
+    unlike: frozenset[str] = frozenset()
 
 
 def full_scan(name: str, files: Sequence[str]) -> exp.Select:
-    """`SELECT * FROM read_parquet([...]) AS "<name>"`: every row of a snapshot."""
-    scan = sqlglot.parse_one("SELECT * FROM read_parquet('x')", read=DIALECT)
+    """`SELECT * FROM read_parquet([...]) AS "<name>"`: every row of a snapshot, or of raw
+    data, whose files may differ in their columns."""
+    by_name = ", union_by_name = true" if gates.is_raw(name) else ""
+    scan = sqlglot.parse_one(f"SELECT * FROM read_parquet('x'{by_name})", read=DIALECT)
     literal, table = scan.find(exp.Literal), scan.find(exp.Table)
     assert isinstance(scan, exp.Select) and literal is not None and table is not None
     literal.replace(exp.Array(expressions=[exp.Literal.string(f) for f in files]))
@@ -153,6 +158,23 @@ def without_converted(analysis: dict[str, Any], converted: Sequence[str]) -> dic
     return {**analysis, "occurrences": occurrences}
 
 
+def of_tables(analysis: dict[str, Any], pinned: Mapping[str, Pinned]) -> dict[str, Any]:
+    """The analysis, in which raw data counts as the dataset that it belongs to, so that the
+    dataset's rules carry over. They do so only by columns that hold the table's own values."""
+    occurrences = []
+    for occurrence in analysis.get("occurrences") or []:
+        item = pinned[occurrence["input"]]
+        if gates.is_raw(item.name):
+            columns = {
+                source: outputs
+                for source, outputs in (occurrence.get("columns") or {}).items()
+                if source.lower() not in item.unlike
+            }
+            occurrence = {**occurrence, "input": gates.base_name(item.name), "columns": columns}
+        occurrences.append(occurrence)
+    return {**analysis, "occurrences": occurrences} if occurrences else analysis
+
+
 def temp_dir(settings: Settings) -> Path:
     return settings.data_dir / "tmp" / "transforms"
 
@@ -206,7 +228,7 @@ def run_build(
             {compile.input_cte(name): (name, pinned[name].columns) for name in ready.inputs},
             [name for name, _ in columns],
         )
-        analysis = without_converted(analysis, converted)
+        analysis = without_converted(of_tables(analysis, pinned), converted)
         try:
             built = snapshots.build_snapshot(
                 settings,

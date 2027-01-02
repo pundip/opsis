@@ -103,6 +103,19 @@ describe("SQL suggestions", () => {
     expect(found[0]).toMatchObject({ kind: "column", detail: "gifts.amount decimal" });
   });
 
+  it("offers the raw data that is kept, whole or after raw and a dot", () => {
+    const kept = schema.map((table) => ({ ...table, raw: table.name === "gifts" }));
+    expect(suggestionsAt("SELECT * FROM raw.g", "SELECT * FROM raw.g", kept).map((s) => s.insert)).toEqual(["gifts"]);
+    expect(suggestionsAt("SELECT * FROM ", "SELECT * FROM ", kept).map((s) => s.insert)).toContain("raw.gifts");
+    expect(suggestionsAt("SELECT * FROM ", "SELECT * FROM ", schema).map((s) => s.insert)).not.toContain("raw.gifts");
+    // A query of raw data knows its columns, by its name and by another one.
+    for (const [before, sql] of [["SELECT gifts.", "SELECT gifts. FROM raw.gifts"], ["SELECT r.", "SELECT r. FROM raw.gifts AS r"]] as const) {
+      expect(suggestionsAt(before, sql, kept).map((s) => s.label)).toEqual(["amount", "code"]);
+    }
+    // Somebody who calls a table raw gets its columns.
+    expect(suggestionsAt("SELECT raw.", "SELECT raw. FROM a_codes AS raw", kept).map((s) => s.label)).toEqual(["label"]);
+  });
+
   it("offers the columns of what the SQL reads, prev's, the tables and keywords", () => {
     const found = suggestionsAt("SELECT ", "SELECT  FROM prev JOIN a_codes ON true", schema, [{ name: "region", type: "string" }]);
     const labels = found.map((s) => s.label);

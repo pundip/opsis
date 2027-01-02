@@ -221,6 +221,11 @@ class Helper:
             columns = ", ".join(f"{c['name']} {c['type']}" for c in table["columns"][:MAX_COLUMNS])
             more = " ..." if len(table["columns"]) > MAX_COLUMNS else ""
             lines.append(f"- {table['name']} ({table['kind']}): {columns}{more}")
+            if table["raw"]:
+                lines.append(
+                    f"- raw.{table['name']} (raw data): what each load of {table['name']} brought, "
+                    "as its source gave it, before Opsis cleaned it"
+                )
         if len(listed) > MAX_TABLES:
             lines.append(f"- ... and {len(listed) - MAX_TABLES} more tables.")
         sql = str(self.ask.get("sql") or "").strip()

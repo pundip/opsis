@@ -236,6 +236,8 @@ export interface SchemaTable {
   label: string;
   kind: "source" | "transform";
   hasData: boolean;
+  /** SQL can read what its loads brought, as raw.<name>. */
+  raw?: boolean;
   columns: { name: string; type: string }[];
 }
 
@@ -595,7 +597,8 @@ const KEYWORDS = [
   "MAX", "COALESCE", "CAST", "TRY_CAST", "EXCLUDE", "REPLACE", "RENAME",
 ];
 
-/** Names given to tables in the SQL: `FROM gifts g` and `JOIN a_codes AS c`. */
+/** Names given to tables in the SQL: `FROM gifts g` and `JOIN a_codes AS c`. Raw data goes by
+ * its table's name: `FROM raw.gifts` is `gifts` too. */
 export function sqlAliases(sql: string, tables: Iterable<string>): Map<string, string> {
   const known = new Set(tables);
   const found = new Map<string, string>();
@@ -603,7 +606,7 @@ export function sqlAliases(sql: string, tables: Iterable<string>): Map<string, s
   // alias part must not take it, or the table after it would be missed.
   const reserved = "on|where|join|left|right|inner|outer|full|cross|group|order|limit|union|using|natural|having|window|qualify|semi|anti|positional|asof";
   const pattern = new RegExp(
-    `\\b(?:from|join)\\s+("?)([a-z_][a-z0-9_]*)\\1(?:\\s+(?:as\\s+)?(?!(?:${reserved})\\b)("?)([a-z_][a-z0-9_]*)\\3)?`,
+    `\\b(?:from|join)\\s+(?:raw\\.)?("?)([a-z_][a-z0-9_]*)\\1(?:\\s+(?:as\\s+)?(?!(?:${reserved})\\b)("?)([a-z_][a-z0-9_]*)\\3)?`,
     "gi",
   );
   for (const match of sql.matchAll(pattern)) {
@@ -626,8 +629,9 @@ export interface Suggestion {
 const quoteName = (name: string) => (IDENTIFIER.test(name) ? name : `"${name.replaceAll('"', '""')}"`);
 
 /**
- * What to offer at the cursor. After "alias." the columns of that table; otherwise the
- * tables, the columns of the tables the SQL reads (and of `prev`), and SQL keywords.
+ * What to offer at the cursor. After "alias." the columns of that table, and after "raw." the
+ * datasets that keep raw data. Otherwise the tables, the columns of the tables the SQL reads
+ * (and of `prev`), and SQL keywords.
  */
 export function suggestionsAt(
   before: string,
@@ -640,6 +644,11 @@ export function suggestionsAt(
     table === "prev" ? prevColumns : (byName.get(table)?.columns ?? []);
   const aliases = sqlAliases(sql, byName.keys());
   const dotted = /([a-z_][a-z0-9_]*)\.\w*$/i.exec(before);
+  if (dotted?.[1]!.toLowerCase() === "raw" && !byName.has("raw") && !aliases.has("raw")) {
+    return schema
+      .filter((table) => table.raw)
+      .map((table) => ({ label: table.name, kind: "table", detail: `${table.label}, as its source gave it`, insert: table.name }));
+  }
   if (dotted) {
     const table = aliases.get(dotted[1]!.toLowerCase()) ?? dotted[1]!.toLowerCase();
     return columnsOf(table).map((column) => ({
@@ -655,6 +664,10 @@ export function suggestionsAt(
     detail: `${table.kind === "transform" ? "Transform" : "Dataset"}: ${table.label}`,
     insert: table.name,
   }));
+  for (const table of schema.filter((found) => found.raw)) {
+    const name = `raw.${table.name}`;
+    tables.push({ label: name, kind: "table", detail: `${table.label}, as its source gave it`, insert: name });
+  }
   if (prevColumns.length) tables.push({ label: "prev", kind: "table", detail: "The step before", insert: "prev" });
   const read = new Set(aliases.values());
   const columns: Suggestion[] = [];

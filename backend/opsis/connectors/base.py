@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -118,6 +119,14 @@ class ConnectorError(Exception):
 class ReconnectNeeded(ConnectorError):
     """The source no longer accepts the sign-in saved with the connection (for
     example Google answers invalid_grant): a person has to sign in again."""
+
+
+@runtime_checkable
+class ReadsFile(Protocol):
+    """A connector that reads one file. Raw data is then the file itself, not its rows
+    (opsis.storage.raw)."""
+
+    def source_file(self) -> Path: ...
 
 
 @runtime_checkable

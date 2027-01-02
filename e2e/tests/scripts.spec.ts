@@ -103,6 +103,11 @@ test("L1: a script pulls an API's pages, is tested, saved, run twice and schedul
       expect([...byId.keys()].sort()).toEqual([1, 2, 3, 4, 5, 6]);
       expect(byId.get(1)!.slice(0, 3)).toEqual([1, 7, 99.5]);
       await expect(page.getByLabel("What the script remembers")).toContainText('"since": 7');
+      // The table has each row once, and its raw data has what every run brought.
+      if ((await api(page, "GET", "api/config")).features.sqlLab) {
+        const sql = `SELECT id, total FROM raw.${dataset} WHERE id = 1 ORDER BY total`;
+        expect((await api(page, "POST", "api/sql-lab/run", { sql })).rows).toEqual([[1, 10], [1, 99.5]]);
+      }
       for (const path of [`api/scripts/${id}`, `api/scripts/${id}/runs`, "api/jobs", "api/audit?limit=50"]) {
         expect(JSON.stringify(await api(page, "GET", path)), path).not.toContain(KEY);
       }
@@ -141,6 +146,15 @@ test("L1: a script pulls an API's pages, is tested, saved, run twice and schedul
       await page.goto(`datasets/${datasetId}`);
       await expect(page.getByText(`The script ${name} fills this dataset.`)).toBeVisible();
       await expect(page.getByRole("heading", { name: "Refresh schedule" })).toHaveCount(0);
+      await expect(page.getByText(`raw.${dataset}`)).toBeVisible();
+      // Another way of loading needs every row again, so the script from its beginning.
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      const form = page.getByRole("form", { name: "Edit the dataset" });
+      await expect(form.getByRole("group", { name: "Key" }).getByRole("checkbox", { name: "id", exact: true })).toBeChecked();
+      await form.getByLabel("What a run does").selectOption("append");
+      await form.getByRole("button", { name: "See what changes" }).click();
+      await expect(form.getByRole("status")).toContainText("The script runs from the beginning");
+      await form.getByRole("button", { name: "Cancel" }).click();
       // A refresh of the dataset runs the script: nothing changed, so it stays as it was.
       await page.getByRole("button", { name: "Refresh now" }).click();
       await expect.poll(async () => (await api(page, "GET", `api/scripts/${id}/runs`))[0].tables[0]?.note, { timeout: 60_000 }).toBe("missing");

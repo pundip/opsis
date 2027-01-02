@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-03 (v3 L1 is built on the branch `v3-lakehouse`; `main` and your stack are at 2.0.1)
+Last updated: 2027-01-03 (v3 L2 is built on the branch `v3-lakehouse`; `main` and your stack are at 2.0.1)
 
 Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.md` (v2, V0 to V7, done) and `BUILD_BRIEF_V3.md` (v3, L0 to L9). A fresh session resumes v3 from this file, `BUILD_BRIEF_V3.md` and ADR-045 onwards in `docs/DECISIONS.md`. The detail behind v2 is in `docs/V2_DESIGN.md`.
 
@@ -10,7 +10,7 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 |---|---|
 | L0 Plan and proof | Done, waiting for your review |
 | L1 Python scripts | Done, waiting for your review |
-| L2 Raw data, and editing a dataset | Open |
+| L2 Raw data, and editing a dataset | Done, waiting for your review |
 | L3 Growing tables | Open |
 | L4 Tables for other tools | Open |
 | L5 History | Open |
@@ -24,6 +24,44 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 - Everything is on the branch `v3-lakehouse`, in the folder `.claude/worktrees/v3-lakehouse`, pushed after each milestone. `main`, your stack on port 8080, your `.env` and the user guide's branch are not touched.
 - The milestones follow each other without a stop, until the work is done or 90% of the week's limit is used. Each has its own commit, so you can review them one by one.
 - Tests in this folder run with `OPSIS_TEST_PROJECT=opsis-v3` and `OPSIS_TEST_PORT_OFFSET=20000`, which keeps them off the other folder's.
+
+## v3, L2: raw data, and editing a dataset (waiting for your review)
+
+Each load is kept as the source gave it, and the table is made from that (BUILD_BRIEF_V3 section 4, ADR-049). So a table can be made again with other choices after the import, without the source. It adds one database migration (0018).
+
+### What L2 built
+
+- **Raw data** on a dataset's page: how much is kept, how large it is, each load, and **Make the table again**. New datasets keep the 3 newest loads, or for a table that grows every load since the last full one.
+- **Column types** use it: the table is made again without asking the source, and a value that had been emptied comes back.
+- **Edit** on a dataset's page: its display name, table, columns, refresh mode, cursor and key. **See what changes** says first whether every row is loaded again, which columns go, and what uses them.
+- **`raw.gifts` in SQL:** transforms, SQL Lab and AI agents can read what each load of `gifts` brought.
+- **Backups** hold the raw data that each table is made from.
+
+### How L2 was checked
+
+- **The brief's "done when":**
+  - Tables from MySQL, PostgreSQL, CSV and Excel were loaded with and without raw data: the same tables, to the last value. Tables were made again without their source (the database table dropped, the file deleted, the script not run), and were the same.
+  - "n/a" in a column of whole numbers was emptied, and came back when the column was made text.
+  - A table went from replacing to merging with the same name and rows, and its next refresh loaded only what had changed.
+- **Cleaning from raw data** was compared with cleaning straight from the source for thousands of random columns with mixed values. The differences that remain are in mixes that no source sends, such as dates among plain numbers, and there the new way loses less.
+- **Row-level security:** somebody whom a rule limits cannot read a table's raw data, and sees in a transform of it only what the rule allows. Where the rule cannot be checked, they see nothing.
+- **Cost:** 1.5 million rows from PostgreSQL took 4.9 seconds instead of 4.3. One load of raw data took 56 MB beside a table of 48 MB. Making the table again took 1 second.
+- **Faults found and fixed on the way:** settings that were changed during a load could have been lost, and a backup could have failed when somebody deleted a dataset meanwhile.
+- **Tests:** all 794 backend tests (20 of them new), 320 in the frontend (13 new), 18 of the script container, and the browser tests in all three places (48 at the root, 48 under `/opsis`, 53 in server mode). One new browser test expected one message where the page rightly shows two. It was corrected, and passes in all three places.
+
+### What to look at in the review
+
+- **Your existing datasets keep no raw data** until you choose it: on a dataset's page, or **Keep it for all** on the Datasets page. With 3 loads each, that takes about three times the disk space of the tables.
+- Whether the words in the edit form's plan are clear.
+- **Not possible yet:** SQL over the raw data of a CSV or Excel file (it is the file itself), and moving a dataset to another connection.
+
+### Found on the way, not changed
+
+- A number as large as 1e300 in a decimal column with fixed places stops a refresh, where other values that do not fit are emptied and counted. It was so before version 3.
+
+### Docs to update (the user guide, after the review)
+
+- "Datasets": **Edit**, **Raw data**, **Keep it for all**, and the new field in the form for a dataset. "Column types": no load from the source any more when raw data is kept. "Transforms" and "SQL Lab": `raw.`. "Backups": what is in them.
 
 ## v3, L1: Python scripts (waiting for your review)
 

@@ -39,6 +39,7 @@ from opsis.semantic.workspace import Workspace
 from opsis.services import audit
 from opsis.settings import Settings
 from opsis.transforms import compile, gates
+from opsis.transforms.build import Pinned
 from opsis.transforms.definition import Checked
 from opsis.transforms.gates import Refused
 from opsis.transforms.run import RunFailed
@@ -252,6 +253,7 @@ def _compare(
     user: UserContext,
     checked: Checked,
     total: int,
+    raw: Mapping[str, Pinned],
 ) -> dict[str, Any]:
     """For one person: the rows the replacement shows them, the rows worked out from
     their own rows of the inputs, and how many shown rows are not among those."""
@@ -259,7 +261,7 @@ def _compare(
 
     shown_scan, _ = workspace.security.scan(source, user)
     reads = list(dict.fromkeys(name for step in checked.steps for name in step.inputs))
-    person = transforms.person_inputs(workspace, user, reads)
+    person = transforms.person_inputs(workspace, user, reads, raw)
     query, used = compile.chain(checked.steps, person.inputs)
     ready = compile.compiled(query, used)
     files = list(dict.fromkeys([*ready.files, *compile.scan_files(shown_scan)]))
@@ -309,6 +311,7 @@ class _Trial:
     source: Source
     checked: Checked
     total: int  # rows of the built table
+    raw: Mapping[str, Pinned]  # the raw data that it reads
 
 
 def _trial(
@@ -328,7 +331,8 @@ def _trial(
             409, "invalid_transform", f"{table}'s newest version does not run. Fix it first."
         )
     total = int(state.rows[table][1].row_count or 0)
-    return _Trial(workspace, workspace.sources[table], checked, total)
+    raw = transforms.pinned_raw(db, settings, checked.inputs)
+    return _Trial(workspace, workspace.sources[table], checked, total, raw)
 
 
 def _compare_everyone(
@@ -344,7 +348,14 @@ def _compare_everyone(
     for label, user in everyone:
         try:
             found = _compare(
-                settings, runtime, trial.workspace, trial.source, user, trial.checked, trial.total
+                settings,
+                runtime,
+                trial.workspace,
+                trial.source,
+                user,
+                trial.checked,
+                trial.total,
+                trial.raw,
             )
         except (ApiError, Refused) as exc:
             found = {"error": exc.message}

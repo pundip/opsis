@@ -8,7 +8,7 @@ per sheet. Files are static, so only full refresh is supported.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any, ClassVar
@@ -107,13 +107,24 @@ class FileConnector:
 
     # ---- CSV: DuckDB sniffs the dialect and types over the whole file ----------
 
-    def _csv_relation(self, conn: duckdb.DuckDBPyConnection) -> duckdb.DuckDBPyRelation:
+    def source_file(self) -> Path:
+        """The file itself is what is kept as raw data (connectors.base.ReadsFile)."""
+        return self._file()
+
+    def _csv_relation(
+        self, conn: duckdb.DuckDBPyConnection, as_written: Collection[str] = ()
+    ) -> duckdb.DuckDBPyRelation:
+        """The file's table. The columns in `as_written` are text, whatever they look like."""
         options: dict[str, Any] = {"header": self._header, "sample_size": -1}
         delimiter = DELIMITERS.get(str(self.config.get("delimiter", "auto")))
         if delimiter:
             options["delimiter"] = delimiter
         try:
-            return conn.read_csv(str(self._file()), **options)
+            relation = conn.read_csv(str(self._file()), **options)
+            texts = {name: "VARCHAR" for name in relation.columns if name in as_written}
+            if texts:
+                relation = conn.read_csv(str(self._file()), dtype=texts, **options)
+            return relation
         except duckdb.Error as exc:
             raise ConnectorError(f"Could not read the CSV file: {exc}") from exc
 
@@ -164,7 +175,8 @@ class FileConnector:
         }
         conn = duckdb.connect()
         try:
-            relation = self._csv_relation(conn)
+            conversion = options.conversion or Conversion()
+            relation = self._csv_relation(conn, conversion.as_written())
             columns = self._csv_types(relation)
             if options.columns:
                 columns = [c for c in columns if c.name in options.columns]
@@ -172,7 +184,6 @@ class FileConnector:
             # value that is not a number or date is text, and every cast below fits.
             # The conversion layer still records the columns and may keep dates as
             # text (the connection's setting), and suggests types for text columns.
-            conversion = options.conversion or Conversion()
             conversion.note(columns)
             columns = [conversion.effective(c) for c in columns]
             conn.execute("SET TimeZone = 'UTC'")

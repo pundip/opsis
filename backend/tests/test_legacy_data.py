@@ -533,7 +533,7 @@ def test_column_types_set_by_hand_rebuild_the_dataset_and_survive_source_changes
 ) -> None:
     client = client_for()
     connection = connect(client, "mysql", legacy_mysql["config"])
-    dataset = make_dataset(client, connection, "a_codes", name="a_codes")
+    dataset = make_dataset(client, connection, "a_codes", name="a_codes", rawKeep=0)
     path = f"/api/datasets/{dataset['id']}/columns"
 
     early = client.put(path, json={"overrides": {"when_text": {"type": "date"}}})

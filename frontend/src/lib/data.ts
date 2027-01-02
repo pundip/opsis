@@ -118,6 +118,8 @@ export interface Job {
   scriptId?: string | null;
   script?: string | null;
   full: boolean;
+  /** The table is made again from its raw data, without asking the source. */
+  fromRaw?: boolean;
   attempts: number;
   error: string | null;
   result: {
@@ -192,7 +194,7 @@ export interface Snapshot {
   id: string;
   rowCount: number;
   sizeBytes: number;
-  mode: RefreshMode;
+  mode: RefreshMode | "rebuilt";
   columns: Column[];
   /** Values the refresh stored as NULL because they did not fit their column. */
   emptiedValues?: number;
@@ -200,6 +202,32 @@ export interface Snapshot {
   report?: DataQuality | null;
   createdAt: string;
   current: boolean;
+}
+
+/** One load's rows, as the source gave them. */
+export interface RawLoad {
+  id: string;
+  createdAt: string;
+  /** It replaced the table. Otherwise it belongs to the full load before it. */
+  starts: boolean;
+  rowCount: number;
+  sizeBytes: number;
+  /** Whether the table would be made from it. */
+  used: boolean;
+}
+
+/** The raw data that a dataset keeps. */
+export interface RawData {
+  /** How many of the newest full loads, with what was added since: 0 none, -1 all. */
+  keep: number;
+  suggested: number;
+  canRebuild: boolean;
+  /** What SQL calls the rows: raw.gifts. Null when there are none that SQL can read. */
+  sqlName: string | null;
+  sizeBytes: number;
+  count: number;
+  /** The newest ten. */
+  loads: RawLoad[];
 }
 
 export interface Dataset {
@@ -221,6 +249,9 @@ export interface Dataset {
   columns: string[] | null;
   /** Column types chosen by hand, applied on every refresh. */
   columnOverrides?: Record<string, ColumnOverride>;
+  rawKeep: number;
+  /** On the dataset's own page. Not for a transform. */
+  raw?: RawData;
   restricted?: boolean;
   /** The dataset's owner: the person who created it. */
   createdBy?: string | null;
@@ -422,6 +453,8 @@ export interface DatasetInput {
   refreshMode: RefreshMode;
   cursorField: string | null;
   primaryKey: string[];
+  /** Left out: as much raw data as the server suggests. */
+  rawKeep?: number;
 }
 
 export function useCreateDataset() {
@@ -444,6 +477,78 @@ export function useRefreshDataset() {
       void client.invalidateQueries({ queryKey: ["datasets"] });
       void client.invalidateQueries({ queryKey: ["jobs"] });
     },
+  });
+}
+
+/** What is to change about a dataset. What is left out stays. */
+export interface DatasetChange {
+  label?: string;
+  stream?: string;
+  refreshMode?: RefreshMode;
+  cursorField?: string | null;
+  primaryKey?: string[];
+  columns?: string[] | null;
+  rawKeep?: number;
+}
+
+export interface ColumnUses {
+  uses: { kind: "rule" | "relationship" | "transform" | "dashboard"; name: string; id?: string }[];
+  /** How many more there are that you may not see. */
+  hidden: number;
+}
+
+/** What a change would do, asked before it is made. */
+export interface ChangePlan {
+  changes: (keyof DatasetChange)[];
+  /** The load that it needs: of every row from the source, or a run of the script. */
+  load: "none" | "full" | "script";
+  columnsGone: ({ column: string } & ColumnUses)[];
+  columnsNew: string[];
+  /** Bytes of raw data that go at once, and the transforms that read them. */
+  rawDeleted: number;
+  rawUsedBy: ColumnUses | null;
+  rawKeep: number;
+  canRebuild: boolean;
+}
+
+export const usePlanChange = (id: string) =>
+  useMutation({
+    mutationFn: (change: DatasetChange) => apiPost<ChangePlan>(`/api/datasets/${id}/plan`, change),
+  });
+
+/** Change a dataset's settings. What needs every row again queues that load. */
+export function useChangeDataset(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (change: DatasetChange) =>
+      apiPatch<Dataset & { job: Job | null }>(`/api/datasets/${id}`, change),
+    onSuccess: (saved) => {
+      client.setQueryData(["datasets", id], saved);
+      void client.invalidateQueries({ queryKey: ["datasets"] });
+      void client.invalidateQueries({ queryKey: ["jobs"] });
+      void client.invalidateQueries({ queryKey: ["connections"] });
+    },
+  });
+}
+
+/** Make a dataset's table again from its raw data. */
+export function useRebuildDataset(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiPost<Job>(`/api/datasets/${id}/rebuild`),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["datasets"] });
+      void client.invalidateQueries({ queryKey: ["jobs"] });
+    },
+  });
+}
+
+/** Raw data for every dataset that keeps none, as new ones do. */
+export function useKeepRawData() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiPost<{ changed: number }>("/api/datasets/raw-data"),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["datasets"] }),
   });
 }
 

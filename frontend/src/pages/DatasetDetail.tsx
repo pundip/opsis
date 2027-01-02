@@ -1,9 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { ColumnTypes, DataQualityCard, JobQuality } from "../components/DataQuality";
 import { DatasetAccessPanel } from "../components/DatasetAccessPanel";
 import { ScheduleCard } from "../components/ScheduleCard";
+import { EditDataset } from "../components/dataset/EditDataset";
+import { RawDataCard } from "../components/dataset/RawData";
 import type { GridColumn } from "../components/table/DataGrid";
 import { TableView } from "../components/table/TableView";
 import type { AppConfig, Me } from "../lib/config";
@@ -40,6 +42,7 @@ export function JobRow({ job, timezone, name }: { job: Job; timezone: string; na
         {job.full && (
           <span className="ml-1 text-xs text-zinc-500">{job.scriptId ? "from the beginning" : "full rebuild"}</span>
         )}
+        {job.fromRaw && <span className="ml-1 text-xs text-zinc-500">from raw data</span>}
       </td>
       <td className={TD}>
         <span title={timeAgo(job.createdAt)}>{formatDateTime(job.createdAt, timezone)}</span>
@@ -72,6 +75,7 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
   const jobs = useJobs(id);
   const refresh = useRefreshDataset();
   const remove = useDeleteDataset();
+  const [editing, setEditing] = useState(false);
   const timezone = config.calendar.timezone;
   const lastStatus = dataset.data?.lastJob?.status;
 
@@ -155,6 +159,11 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
                 Full rebuild
               </Button>
             )}
+            {!editing && (
+              <Button disabled={busy} title={busy ? "It is refreshing now" : undefined} onClick={() => setEditing(true)}>
+                Edit
+              </Button>
+            )}
             <Button
               variant="danger"
               onClick={() => {
@@ -169,6 +178,7 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
         }
       />
       <ErrorNote error={refresh.error ?? remove.error} />
+      {editing && <EditDataset dataset={data} onDone={() => setEditing(false)} />}
       {config.authMode !== "none" && (me.permissions.includes("settings:manage") || data.createdBy === me.id) && (
         <DatasetAccessPanel datasetId={id} />
       )}
@@ -237,6 +247,8 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
 
       <ColumnTypes dataset={data} />
 
+      {data.connectorId !== "date" && <RawDataCard dataset={data} timezone={timezone} />}
+
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
         <div className="lg:col-span-3">
           <h2 className="mb-2 text-base font-semibold">Refresh history</h2>
@@ -283,7 +295,9 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
                       <td className={TD}>
                         {formatDateTime(snapshot.createdAt, timezone)}{" "}
                         {snapshot.current && <Badge tone="good">Current</Badge>}
-                        <span className="block text-xs text-zinc-500">{snapshot.mode}</span>
+                        <span className="block text-xs text-zinc-500">
+                          {snapshot.mode === "rebuilt" ? "from raw data" : snapshot.mode}
+                        </span>
                       </td>
                       <td className={`${TD} text-right tabular-nums`}>
                         {formatNumber(snapshot.rowCount)}

@@ -1009,3 +1009,29 @@ So a network of its own is not enough, above all on a laptop, where Opsis asks n
 - **Power BI and Excel:** the [Parquet connector](https://learn.microsoft.com/en-us/power-query/connectors/parquet) supports local files and Azure storage only. So they get CSV, a basic sign-in with the token as the password, and a query text that sets the column types.
 - **Apps Script** can send a token in a header, and takes [50 MB a call](https://developers.google.com/apps-script/guides/services/quotas). So large tables are paged.
 - **`IMPORTDATA` in Google Sheets** takes an address and nothing else. It would need the token in the address, where logs keep it, so it is not offered.
+
+## ADR-049: Raw data is what the table is made from
+- **Status:** built in L2, for your review.
+
+**Decision:** each load's rows are kept as the source gave them, as Parquet files in a folder of their own beside the table. A CSV or Excel file is kept as the file, and a script's tables as the files that the script handed over. The table is then made from what was kept, never beside it. So making it again later gives the same table, and that holds by construction, not by care.
+
+**As built:**
+- **Chains.** A load that replaces the table starts a chain, and loads that add to it belong to that chain. The newest chain is what the table can be made from. A dataset keeps its newest few chains, all, or none: 3 for a table that is replaced each time, 1 for one that grows, none for date tables and every dataset from before version 3.
+- **As it came** means: one type per column and load that holds every value unchanged. Where a source sends different kinds in one column, such as dates and numbers, the column is kept as text, because a shared type would bend some of them.
+- **Only for the settings it was loaded with.** Raw data of another table, or of other columns, is not used after an edit. The source is asked again.
+- **A change of column types** uses raw data when there is some. Without it every row is loaded again, as before.
+- **A load and an edit at the same time:** a load remembers the settings that it began with. When they are not the same any more at its end, its result is thrown away and the job says so. What an edit asked for stays noted until a load has done it, also when that load fails the first time.
+- **Backups** hold the newest chain of each dataset. Older ones are left out, and after a restore Opsis forgets them. While a backup is written, its files have second names (hard links), so that somebody who deletes a dataset meanwhile does not spoil it.
+
+**In SQL** (transforms, SQL Lab, AI agents), `raw.gifts` is the newest chain of `gifts`: of a table that grows, every version of a row that was loaded.
+- `raw` is the only schema that a query may name, and only for datasets that the person may use. The four gates of ADR-032 see to that as before. The query itself still reads an exact list of files.
+- **Row-level security** is written for the table, whose values may differ from the raw ones. So somebody whom a rule limits on `gifts` cannot read `raw.gifts`. In a transform, `raw.gifts` counts as `gifts`: the rules carry over by columns that have the same type in both. Where none has, people with limits see no rows.
+- **Not possible:** SQL over the raw data of a CSV or Excel file, as that is the file.
+
+**Editing** keeps the dataset's name, because dashboards, the model and SQL know it by that. Before it is saved, Opsis lists the columns that go and what uses them. Somebody who may not see one of those dashboards learns only that there is one more.
+
+**Cost:** disk space, about as much as the table for each load kept, and a little time. 1.5 million rows from PostgreSQL took 4.9 seconds instead of 4.3, and 56 MB of raw data beside a table of 48 MB. Making the table again took 1 second.
+
+**Not chosen**
+- **Switching it on for existing datasets by itself:** the disk of your server fills without anybody having asked.
+- **One folder of raw files that Opsis reads at every query:** dashboards would pay for the cleaning each time.

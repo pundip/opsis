@@ -5,7 +5,9 @@ from __future__ import annotations
 import copy
 import shutil
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -139,6 +141,18 @@ def _build(
     if settings.google_api_base_url:
         internal["_google_api_base"] = settings.google_api_base_url  # tests only
     return cls({**public, **secrets, **internal})
+
+
+def for_kept_file(
+    settings: Settings, connector_id: str, about: Mapping[str, Any], folder: Path
+) -> Any:
+    """The connector over a file that was kept as raw data (opsis.storage.raw), with the
+    settings that it was read with then."""
+    files = [path for path in folder.iterdir() if path.is_file()] if folder.is_dir() else []
+    if len(files) != 1:
+        raise ConnectorError("The file that was kept as raw data is missing.")
+    config = {**(about.get("config") or {}), "file": f"{folder.name}/{files[0].name}"}
+    return connector_class(settings, connector_id)({**config, "_uploads_dir": str(folder.parent)})
 
 
 def serialize(settings: Settings, connection: Connection, dataset_count: int = 0) -> dict[str, Any]:
