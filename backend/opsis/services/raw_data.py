@@ -17,7 +17,8 @@ from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, cast, func, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from opsis.auth.principal import Principal
@@ -27,10 +28,9 @@ from opsis.db import locks
 from opsis.db.models import Connection, Dataset, Job, RawLoad, Snapshot
 from opsis.errors import ApiError, JobError
 from opsis.jobs import queue
-from opsis.scripts import loading
-from opsis.services import audit, connections
+from opsis.services import audit, column_changes, connections
 from opsis.settings import Settings
-from opsis.storage import raw, snapshots
+from opsis.storage import loading, raw, snapshots
 from opsis.transforms import gates
 
 log = logging.getLogger("opsis.raw")
@@ -74,13 +74,31 @@ def _of(dataset: Dataset) -> dict[str, Any]:
     return {"stream": dataset.stream, "columns": dataset.columns}
 
 
+def _keys_read_as(dataset: Dataset) -> dict[str, Any]:
+    """How the columns of the key are read. The keys of rows that were deleted are kept as the
+    table had them, so they say nothing any more once the key is read in another way."""
+    chosen = dataset.column_overrides or {}
+    return {name: chosen.get(name) for name in dataset.primary_key or []}
+
+
 def start(db: Session, settings: Settings, dataset: Dataset) -> RawLoad | None:
     """The newest load that started the table, if the table can be made again from it and from
     those that added to it since."""
     found = db.scalars(_newest_first(dataset.id).where(RawLoad.starts).limit(1)).first()
     if found is None or found.about.get("of", _of(dataset)) != _of(dataset):
         return None
-    return found if raw.load_dir(settings, dataset.id, found.id).is_dir() else None
+    if not raw.load_dir(settings, dataset.id, found.id).is_dir():
+        return None
+    otherwise = db.scalars(
+        _newest_first(dataset.id)
+        .where(
+            RawLoad.created_at >= found.created_at,
+            RawLoad.about.has_key("keys"),
+            RawLoad.about["keys"] != cast(_keys_read_as(dataset), JSONB),
+        )
+        .limit(1)
+    ).first()
+    return found if otherwise is None else None
 
 
 def chain(db: Session, settings: Settings, dataset: Dataset) -> list[RawLoad]:
@@ -119,6 +137,7 @@ def describe(db: Session, settings: Settings, dataset: Dataset) -> dict[str, Any
                 "createdAt": load.created_at.isoformat(),
                 "starts": load.starts,
                 "rowCount": load.row_count,
+                "goneRows": load.about.get("gone", 0),
                 "sizeBytes": load.size_bytes,
                 # Whether the table could be made with it.
                 "used": first is not None and load.created_at >= first.created_at,
@@ -224,6 +243,7 @@ def record(
 ) -> None:
     """In the transaction that swaps the dataset's snapshot. Of a file, which may hold several
     tables, the rows are those of this one."""
+    gone = built.gone_keys
     db.add(
         RawLoad(
             id=kept.load_id,
@@ -232,7 +252,11 @@ def record(
             kind=kept.kind,
             row_count=built.row_count if kept.rows is None else kept.rows,
             size_bytes=kept.size_bytes,
-            about={**kept.about, "of": _of(dataset)},
+            about={
+                **kept.about,
+                "of": _of(dataset),
+                **({"gone": built.gone_rows, "keys": _keys_read_as(dataset)} if gone else {}),
+            },
             job_id=job.id,
         )
     )
@@ -305,8 +329,9 @@ def request(
 def _rows(
     settings: Settings, connection: Connection, dataset: Dataset, loads: list[RawLoad],
     conversion: Conversion,
-) -> Iterator[pa.RecordBatch]:  # fmt: skip
-    """The rows of these loads, cleaned as they were when they came from the source."""
+) -> Iterator[pa.RecordBatch | snapshots.Gone]:  # fmt: skip
+    """The rows of these loads, cleaned as they were when they came from the source, and in
+    between the keys of those that were deleted there."""
     folders = [raw.load_dir(settings, dataset.id, load.id) for load in loads]
     kind = loads[-1].kind
     if kind == "file":
@@ -329,6 +354,23 @@ def _rows(
             columns = [raw.spec_of(found) for found in load.about["columns"]]
             for batch in raw.batches(folder):
                 yield conversion.clean(columns, batch)
+            if (folder / raw.GONE).is_file():
+                for keys in pq.ParquetFile(folder / raw.GONE).iter_batches():
+                    yield snapshots.Gone(keys)
+
+
+def _shaped(
+    pieces: Iterator[pa.RecordBatch | snapshots.Gone],
+    conversion: Conversion,
+    overrides: dict[str, Any],
+) -> Iterator[pa.RecordBatch | snapshots.Gone]:
+    """Rows with the types that somebody chose. The keys have them already (`start`)."""
+    for piece in pieces:
+        if isinstance(piece, snapshots.Gone):
+            yield piece
+        else:
+            named = snapshots.with_distinct_names(iter([piece]))
+            yield from conversion.shape(named, overrides)
 
 
 def rebuild(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
@@ -352,9 +394,6 @@ def rebuild(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
         overrides=overrides,
     )
     key = tuple(dataset.primary_key) if dataset.refresh_mode == RefreshMode.MERGE.value else ()
-    # A connector's first load is stored as it came, and the key counts from the second one on.
-    # What a script saves may repeat a key from the start (scripts._build).
-    once = bool(key) and (len(loads) > 1 or loads[0].kind == "parts")
     for row in (dataset, connection, *loads):
         db.expunge(row)  # they are only read from here on
     db.commit()  # do not hold a transaction open during a long read
@@ -363,11 +402,11 @@ def rebuild(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
         built = snapshots.build_snapshot(
             settings,
             dataset_id,
-            conversion.shape(snapshots.with_distinct_names(rows), overrides),
+            _shaped(rows, conversion, overrides),
             mode=RefreshMode.FULL,
             previous=None,
             primary_key=key,
-            one_per_key=once,
+            one_per_key=bool(key),
         )
     except (ConnectorError, snapshots.SnapshotError, loading.LoadError) as exc:
         raise JobError(str(exc)) from exc
@@ -381,6 +420,9 @@ def rebuild(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
             "data. Nothing was changed."
         )
     report = conversion.report()
+    report[column_changes.KEY] = column_changes.carried(
+        db.get(Snapshot, before) if before else None
+    )
     db.add(
         Snapshot(
             id=built.snapshot_id,

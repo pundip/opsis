@@ -35,12 +35,11 @@ from opsis.db import locks
 from opsis.db.models import Connection, Dataset, Job, Script, ScriptRun, ScriptVersion, Snapshot
 from opsis.errors import ApiError, JobError
 from opsis.jobs import queue
-from opsis.scripts import loading
 from opsis.scripts.mask import SHORTEST, Mask
 from opsis.scripts.runner import ScriptRunner
-from opsis.services import audit, connections, crypto, raw_data, schedules
+from opsis.services import audit, column_changes, connections, crypto, raw_data, schedules
 from opsis.settings import Settings
-from opsis.storage import raw, snapshots
+from opsis.storage import loading, raw, snapshots
 
 log = logging.getLogger("opsis.scripts")
 
@@ -1055,9 +1054,7 @@ def _build(
     if stored is None:
         mode = RefreshMode.FULL
     conversion = Conversion(table=dataset.stream)
-    overrides = dict(dataset.column_overrides or {})
     table = loading.look(files)
-    wider = None
     key = tuple(dataset.primary_key) if dataset.refresh_mode == RefreshMode.MERGE.value else ()
     if not table.columns or (table.rows == 0 and mode != RefreshMode.FULL):
         # Saved without a single row: the table is empty now, or nothing is added to it.
@@ -1068,31 +1065,17 @@ def _build(
         missing = [k for k in key if k not in {c.name for c in table.columns}]
         if missing:
             raise loading.LoadError(f"It has no column {', '.join(missing)}, which is its key.")
-        batches = conversion.shape(loading.read(table, conversion), overrides)
-        if mode != RefreshMode.FULL:
-            assert previous is not None and stored is not None
-            whole = loading.grow(snapshots.parts(previous), table, overrides)
-            batches = loading.fit(batches, whole, conversion)
-            if whole.schema.types != stored.types or whole.schema.names != stored.names:
-                # The rows that are there already, in wider types or with new, empty columns.
-                old = loading.read(whole, Conversion())
-                wider = snapshots.build_snapshot(
-                    settings, dataset.id, old, mode=RefreshMode.FULL, previous=None
-                )
-                previous = snapshots.snapshot_dir(settings, dataset.id, wider.snapshot_id)
-    try:
-        built = snapshots.build_snapshot(
-            settings,
-            dataset.id,
-            batches,
-            mode=mode,
-            previous=previous,
-            primary_key=key,
-            one_per_key=bool(key),
-        )
-    finally:
-        if wider is not None:
-            snapshots.remove_snapshot(settings, dataset.id, wider.snapshot_id)
+        rows = loading.read(table, conversion)
+        batches = conversion.shape(rows, dict(dataset.column_overrides or {}))
+    built = snapshots.build_snapshot(
+        settings,
+        dataset.id,
+        batches,
+        mode=mode,
+        previous=previous,
+        primary_key=key,
+        one_per_key=bool(key),
+    )
     return built, conversion.report(), mode
 
 
@@ -1115,11 +1098,19 @@ def _swap(db: Session, settings: Settings, job: Job, item: _Built) -> None:
             f"The dataset {name} changed while the script ran, so nothing was loaded. Run it again."
         )
     built = item.snapshot
-    if item.mode == RefreshMode.FULL:
+    full = item.mode == RefreshMode.FULL
+    # A run need not mention every column of a table that it adds to.
+    item.report[column_changes.KEY] = column_changes.after(
+        db.get(Snapshot, locked.current_snapshot_id) if locked.current_snapshot_id else None,
+        built,
+        full=full,
+        on_purpose=locked.full_next,
+        partial=not full,
+    )
+    if full:
         locked.full_next = False
     if item.kept is not None:
-        starts = item.mode == RefreshMode.FULL
-        raw_data.record(db, job, locked, item.kept, built, starts=starts)
+        raw_data.record(db, job, locked, item.kept, built, starts=full)
     db.add(
         Snapshot(
             id=built.snapshot_id,

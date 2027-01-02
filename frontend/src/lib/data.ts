@@ -18,6 +18,8 @@ export interface JsonSchemaProperty {
   "x-show-when"?: Record<string, unknown>;
   /** Labels for the values of an enum. */
   "x-enum-labels"?: Record<string, string>;
+  /** Set elsewhere, and not shown in the form. */
+  "x-hidden"?: boolean;
 }
 
 export interface ConfigSchema {
@@ -211,6 +213,8 @@ export interface RawLoad {
   /** It replaced the table. Otherwise it belongs to the full load before it. */
   starts: boolean;
   rowCount: number;
+  /** Rows that the source had deleted by then. */
+  goneRows: number;
   sizeBytes: number;
   /** Whether the table would be made from it. */
   used: boolean;
@@ -230,6 +234,29 @@ export interface RawData {
   loads: RawLoad[];
 }
 
+/** The files that a file connection's tables are made of. */
+export interface DatasetFiles {
+  items: { name: string; sizeBytes: number | null; addedAt: string | null }[];
+  /** Whether a column says which file a row came from. */
+  named: boolean;
+}
+
+/** What one load found out about the source's columns. */
+export interface ColumnChange {
+  at: string;
+  new: string[];
+  gone: string[];
+  types: { name: string; from: string; to: string }[];
+}
+
+export interface ColumnChanges {
+  /** Columns that the source does not have any more. `kept`: the table still has it, with the
+   * values of the rows that came before. */
+  missing: (ColumnUses & { column: string; kept: boolean })[];
+  /** The newest first. */
+  log: ColumnChange[];
+}
+
 export interface Dataset {
   /** With FEATURE_SCHEDULED_REFRESH: the refresh schedule, or null for none. */
   schedule?: import("./operations").Schedule | null;
@@ -247,11 +274,17 @@ export interface Dataset {
   cursorField: string | null;
   primaryKey: string[];
   columns: string[] | null;
+  /** A merge also removes the rows that the source deleted. */
+  removeDeleted: boolean;
   /** Column types chosen by hand, applied on every refresh. */
   columnOverrides?: Record<string, ColumnOverride>;
   rawKeep: number;
   /** On the dataset's own page. Not for a transform. */
   raw?: RawData;
+  /** On the page of a dataset that is made from files. */
+  files?: DatasetFiles;
+  /** On the dataset's own page, once something changed. */
+  columnChanges?: ColumnChanges | null;
   restricted?: boolean;
   /** The dataset's owner: the person who created it. */
   createdBy?: string | null;
@@ -453,6 +486,8 @@ export interface DatasetInput {
   refreshMode: RefreshMode;
   cursorField: string | null;
   primaryKey: string[];
+  /** Of a merge: rows that the source deleted go here too. */
+  removeDeleted?: boolean;
   /** Left out: as much raw data as the server suggests. */
   rawKeep?: number;
 }
@@ -488,11 +523,12 @@ export interface DatasetChange {
   cursorField?: string | null;
   primaryKey?: string[];
   columns?: string[] | null;
+  removeDeleted?: boolean;
   rawKeep?: number;
 }
 
 export interface ColumnUses {
-  uses: { kind: "rule" | "relationship" | "transform" | "dashboard"; name: string; id?: string }[];
+  uses: { kind: "measure" | "rule" | "relationship" | "transform" | "dashboard"; name: string; id?: string }[];
   /** How many more there are that you may not see. */
   hidden: number;
 }
@@ -524,6 +560,27 @@ export function useChangeDataset(id: string) {
       apiPatch<Dataset & { job: Job | null }>(`/api/datasets/${id}`, change),
     onSuccess: (saved) => {
       client.setQueryData(["datasets", id], saved);
+      void client.invalidateQueries({ queryKey: ["datasets"] });
+      void client.invalidateQueries({ queryKey: ["jobs"] });
+      void client.invalidateQueries({ queryKey: ["connections"] });
+    },
+  });
+}
+
+/** Add files to a table that is made from files, or take some away. */
+export function useChangeFiles(connectionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ upload = [], ...change }: { upload?: File[]; remove?: string[]; named?: boolean }) => {
+      const add: string[] = [];
+      for (const file of upload) {
+        const body = new FormData();
+        body.append("file", file);
+        add.push((await apiPost<{ file: string }>("/api/uploads", body)).file);
+      }
+      return apiPost<DatasetFiles & { jobs: Job[] }>(`/api/connections/${connectionId}/files`, { ...change, add });
+    },
+    onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["datasets"] });
       void client.invalidateQueries({ queryKey: ["jobs"] });
       void client.invalidateQueries({ queryKey: ["connections"] });

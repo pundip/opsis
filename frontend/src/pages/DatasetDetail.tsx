@@ -4,7 +4,9 @@ import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { ColumnTypes, DataQualityCard, JobQuality } from "../components/DataQuality";
 import { DatasetAccessPanel } from "../components/DatasetAccessPanel";
 import { ScheduleCard } from "../components/ScheduleCard";
+import { ColumnChangesCard } from "../components/dataset/ColumnChanges";
 import { EditDataset } from "../components/dataset/EditDataset";
+import { FilesCard } from "../components/dataset/Files";
 import { RawDataCard } from "../components/dataset/RawData";
 import type { GridColumn } from "../components/table/DataGrid";
 import { TableView } from "../components/table/TableView";
@@ -228,6 +230,7 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
         )}
       </Card>
 
+      {data.columnChanges && <ColumnChangesCard changes={data.columnChanges} timezone={timezone} />}
       <DataQualityCard report={data.snapshot?.report} />
 
       <h2 className="mb-2 text-base font-semibold">Table view</h2>
@@ -244,6 +247,16 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
           />
         )}
       </Card>
+
+      {data.files && (
+        <FilesCard
+          dataset={data}
+          files={data.files}
+          mayChange={me.permissions.includes("connections:manage")}
+          maxUploadMb={config.maxUploadMb}
+          timezone={timezone}
+        />
+      )}
 
       <ColumnTypes dataset={data} />
 

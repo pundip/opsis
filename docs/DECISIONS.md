@@ -1035,3 +1035,31 @@ So a network of its own is not enough, above all on a laptop, where Opsis asks n
 **Not chosen**
 - **Switching it on for existing datasets by itself:** the disk of your server fills without anybody having asked.
 - **One folder of raw files that Opsis reads at every query:** dashboards would pay for the cleaning each time.
+
+## ADR-050: A table that grows shares its files with the one before
+- **Status:** built in L3, for your review.
+
+**Decision:** a snapshot is still a folder of Parquet files that never change (ADR-045). The next snapshot of a table that grows has second names (hard links) for every file of the one before, except those that hold a row which changed or is gone. Only these are written again, with the new rows in files of their own. Readers and backups see no difference.
+
+**As built:**
+- **Merging:** the new rows' keys are looked up in the key columns of the table, which says which files to write again. Rows that came again unchanged are left out (up to 10,000 of them are compared), because a source that is asked for "changed since" often sends the last rows twice. Two empty values in a key count as the same.
+- **One row per key, always.** Also after the first full load, where a source with a wrong key could bring two before.
+- **Small files:** once more than 16 files are less than half full, they are put together. A file holds up to 1 million rows.
+- **Columns:** a table has the columns that hold all its rows. New ones are added at the end, ones that are gone stay, and a type becomes wider when it has to: whole number, then fraction, then text. So rows that come bit by bit are stored as if they had come at once. A wider type stays until the next full load. An append that failed before, because the source had a new column, now works. When a type changes, the whole table is written once.
+- **What changed** is kept with the snapshot, and the dataset page names what uses a column that is gone.
+- **Deleted rows** go only if the dataset says so, and only in a merge. After the new rows are read, Opsis reads the key of every row in the source and removes the rows that are not there. Salesforce lists what it deleted in the last 15 days, so there only that list is read, from 10 minutes before the last time on, as clocks differ. When the list does not reach back far enough, the keys are compared.
+- **Raw data** keeps the keys of the rows that went, in their place among the loads. So a table that is made again has the same rows. If the key is given another type, those keys say nothing any more, and the table is loaded from its source instead.
+- **Several files, one table:** each change reads all files again. They are small next to what a database holds, and the types of the columns depend on all of them. The rule is the same as for columns: matched by name, without regard to letter case or outer spaces, and a column that ends as text is read as it is written in every file, so that 1.50 stays 1.50. CSV files and workbooks cannot be one table.
+- **4 threads** for a merge. With the 32 of your server it was no faster and needed twice the memory.
+
+**Cost:** 200,000 changed rows, spread over all of a table of 10 million, took 10 to 13 seconds and 1.2 GB of memory. Comparing all 10 million keys took 14 to 18 seconds and 1.3 GB, without the time that the source needs to send them. In a table of 100 text columns, writing 1 million rows again took 17 seconds and 1.7 GB.
+
+**Good to know**
+- If a source table is emptied for a moment, for example while it is filled again, a refresh with this option empties the table in Opsis too, as a full refresh always did.
+- A change that does not move the cursor is not noticed, as before.
+- The raw data of a growing table is one folder for each refresh that brought something, until the next full load.
+
+**Not chosen**
+- **Comparing keys by default:** for a large table it reads far more than the new rows, and some people want to keep what the source throws away.
+- **Marking rows as deleted** instead of removing them: every dashboard would have to know about the mark. History (L5) will show what was there before.
+- **One set of files per uploaded file:** quicker for hundreds of large files, but a type that widens in one would still mean writing all of them.

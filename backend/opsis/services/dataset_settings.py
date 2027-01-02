@@ -32,6 +32,7 @@ class Choice:
     refresh_mode: str
     cursor_field: str | None
     primary_key: list[str]
+    remove_deleted: bool
     raw_keep: int
 
 
@@ -52,6 +53,7 @@ def _now(dataset: Dataset) -> Choice:
         refresh_mode=dataset.refresh_mode,
         cursor_field=dataset.cursor_field,
         primary_key=list(dataset.primary_key or []),
+        remove_deleted=dataset.remove_deleted,
         raw_keep=dataset.raw_keep,
     )
 
@@ -77,6 +79,9 @@ def _make(db: Session, settings: Settings, dataset: Dataset, given: Mapping[str,
         details.append({"path": "/rawKeep", "message": str(exc)})
     wanted = replace(wanted, label=wanted.label.strip() or wanted.stream)
     script = datasets.script_of(db, dataset)
+    if script is not None or wanted.refresh_mode != RefreshMode.MERGE.value:
+        # Only a merge needs to ask: other loads bring every row, or only add.
+        wanted = replace(wanted, remove_deleted=False)
     if script is not None:
         wanted = _for_script(now, wanted, details)
         if details:
@@ -92,6 +97,10 @@ def _make(db: Session, settings: Settings, dataset: Dataset, given: Mapping[str,
         connection = db.get(Connection, dataset.connection_id)
         assert connection is not None
         streams = connections.discover(settings, connection)
+        have = {c.name for s in streams if s.name == wanted.stream for c in s.columns}
+        if wanted.columns and "columns" not in given and have & set(wanted.columns):
+            # Those that the source does not have any more go with the next change.
+            wanted = replace(wanted, columns=[c for c in wanted.columns if c in have])
         found, problems, cursor, key = datasets.checked_settings(
             streams, wanted.stream, wanted.refresh_mode, wanted.cursor_field,
             wanted.primary_key, wanted.columns,
@@ -174,7 +183,8 @@ def plan(
 
 _API = {
     "label": "label", "stream": "stream", "columns": "columns", "refresh_mode": "refreshMode",
-    "cursor_field": "cursorField", "primary_key": "primaryKey", "raw_keep": "rawKeep",
+    "cursor_field": "cursorField", "primary_key": "primaryKey",
+    "remove_deleted": "removeDeleted", "raw_keep": "rawKeep",
 }  # fmt: skip
 FIELDS = {api: name for name, api in _API.items()}
 

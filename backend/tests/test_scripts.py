@@ -35,10 +35,11 @@ from opsis.db import locks
 from opsis.db.models import AuditLog, Connection, Job, Schedule, Script, User
 from opsis.jobs import worker
 from opsis.jobs.worker import InlineRunner
-from opsis.scripts import loading, runner
+from opsis.scripts import runner
 from opsis.scripts.mask import SHOWN, Mask
 from opsis.services import crypto, schedules, users
 from opsis.services.scripts import ScriptTests
+from opsis.storage import loading
 from tests.conftest import make_settings
 from tests.test_auth import SIGN_IN, admin_client, person
 from tests.test_ingestion import ok, rows_of, run_jobs, settings_of, snapshot_dirs

@@ -33,7 +33,7 @@ It makes three datasets of made-up giving data (`demo_gifts`, `demo_donors`, `de
 
 Open **Connections**, **New connection**, and choose the type:
 
-- **CSV or Excel file:** upload it in the form. Each sheet of a workbook is a table.
+- **CSV or Excel file:** upload it in the form. Each sheet of a workbook is a table. More files for the same table, such as one for each month, are added later on the dataset's page.
 - **PostgreSQL or MySQL:** host, port, database, and a user that can read the tables. From inside Docker, a database on your own machine is at `host.docker.internal`.
 - **Google Sheets:** see below.
 - **Salesforce:** see below.
@@ -44,7 +44,13 @@ Press **Test**, then **Save**. Then **Datasets**, **New dataset**: choose the co
 
 **Raw data.** Each load is also kept as the source gave it, before Opsis gives the columns their types. So after a change of **Column types** the table is made again without asking the source, and a value that was stored as empty comes back. **Raw data** on the dataset page says how much is kept: the 3 newest loads of a table that is replaced each time, every load since the last full one of a table that grows, more, or none. Each load kept takes about as much disk space as the table. SQL can read these rows too, as `raw.gifts` for the dataset `gifts`. Datasets from before version 3 keep none until you choose it on their page, or **Keep it for all** on the Datasets page; it then starts with the next full load.
 
-**Changing a dataset.** **Edit** on the dataset page changes its display name, table, columns, refresh mode and cursor. Before anything is saved, **See what changes** says whether every row is loaded again, which columns go, and which rules, relationships, transforms and dashboards use them. The name in SQL and dashboards stays. Until the new load is done, the table stays as it is.
+**Changing a dataset.** **Edit** on the dataset page changes its display name, table, columns, refresh mode and cursor. Before anything is saved, **See what changes** says whether every row is loaded again, which columns go, and which measures, rules, relationships, transforms and dashboards use them. The name in SQL and dashboards stays. Until the new load is done, the table stays as it is.
+
+**Tables that grow.** With the refresh modes **Append** and **Merge** a refresh reads only what is new or has changed, by a cursor column such as an id or the time of the last change. **Merge** also replaces the older version of a row with the same key, and writes only the files of the table that hold such rows, so a small change to a table of millions of rows takes seconds.
+
+- **Deleted rows:** a source does not mention rows that are gone, so they stay until the next **Full rebuild**. Tick **Remove rows that were deleted in the source** (when you make the dataset, or under **Edit**) and each refresh also compares the keys of all rows, or asks Salesforce what it deleted.
+- **Columns:** a new column in the source is added to the table, and empty in older rows. One that is gone stays, and is empty in new rows. Whole numbers become fractions, or text, when new values ask for it. The dataset page lists what changed, and names the measures, dashboards, rules, relationships and transforms that use a column that is gone.
+- **Files:** under **Files** on the page of a dataset that came from a CSV or Excel file, add more files or remove some. The table has the rows of all of them. Columns are matched by name, a file with the name of an earlier one takes its place, and a column can say which file each row came from. Workbooks are matched by the names of their sheets, and if the table came from a workbook with one sheet, a one-sheet workbook belongs to it whatever its sheet is called.
 
 A sample MySQL database is there to try connections with: set `COMPOSE_PROFILES=sample` in `.env`, run `docker compose up -d` again, and connect to host `sample-mysql`, database `sample`, user `reader`, password `reader-sample-pw`.
 
@@ -70,7 +76,7 @@ With a service account instead: in the Google Cloud console, under IAM and admin
 1. In Setup, open the **External Client App Manager** and create an External Client App. In its OAuth settings, enable OAuth with the scope **Manage user data via APIs (api)** and any callback URL (it is not used), and enable the **Client Credentials Flow**. In its policies, choose the user it runs as: an integration user with the API Enabled permission who can read the objects you want.
 2. Copy the app's **Consumer Key** and **Consumer Secret**.
 3. In Opsis, a new **Salesforce** connection: your My Domain URL (Setup, My Domain, for example `https://acme.my.salesforce.com`), sign in with `client_credentials`, the key and the secret. Optionally list the objects to offer, such as `Account, Opportunity, Donation__c`. **Test** shows the org's name and edition. A username, password and security token also work (`password`).
-4. For a dataset, choose **Merge** as the refresh mode: each refresh then reads only the records changed since the last one (by `SystemModstamp`) and merges them by `Id`. Records deleted in Salesforce stay until a **Full rebuild** on the dataset page.
+4. For a dataset, choose **Merge** as the refresh mode: each refresh then reads only the records changed since the last one (by `SystemModstamp`) and merges them by `Id`. Records deleted in Salesforce stay until a **Full rebuild** on the dataset page, or go with the next refresh if **Remove rows that were deleted in the source** is ticked.
 
 ### The model
 

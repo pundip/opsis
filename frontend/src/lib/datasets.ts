@@ -1,8 +1,9 @@
 // Changing a dataset after it was made, and the raw data that it keeps: what to send, and how
 // to say what it does.
 import type {
-  ColumnUses, Dataset, DatasetChange, RefreshMode,
+  ColumnChange, ColumnUses, Dataset, DatasetChange, RefreshMode,
 } from "./data";
+import { formatNumber } from "./format";
 
 /** Keep the raw data of every load. */
 export const KEEP_ALL = -1;
@@ -45,6 +46,7 @@ export interface DatasetDraft {
   refreshMode: RefreshMode;
   cursorField: string | null;
   primaryKey: string[];
+  removeDeleted: boolean;
 }
 
 export const draftOf = (dataset: Dataset): DatasetDraft => ({
@@ -54,6 +56,7 @@ export const draftOf = (dataset: Dataset): DatasetDraft => ({
   refreshMode: dataset.refreshMode,
   cursorField: dataset.cursorField,
   primaryKey: dataset.primaryKey,
+  removeDeleted: dataset.removeDeleted,
 });
 
 const same = (a: string[] | null, b: string[] | null): boolean =>
@@ -70,6 +73,8 @@ export function changeOf(dataset: Dataset, draft: DatasetDraft): DatasetChange {
   if (cursor !== dataset.cursorField) change.cursorField = cursor;
   const key = draft.refreshMode === "merge" ? draft.primaryKey : [];
   if (!same(key, dataset.primaryKey)) change.primaryKey = key;
+  const removes = draft.refreshMode === "merge" && draft.removeDeleted;
+  if (removes !== dataset.removeDeleted) change.removeDeleted = removes;
   return change;
 }
 
@@ -79,8 +84,32 @@ const join = (parts: string[]): string =>
 /** "the transform Clean gifts, the dashboard Giving and 2 more that you may not see". */
 export function usesText(found: ColumnUses): string {
   const parts = found.uses.map((use) =>
-    use.kind === "transform" || use.kind === "dashboard" ? `the ${use.kind} ${use.name}` : use.name,
+    use.kind === "rule" || use.kind === "relationship" ? use.name : `the ${use.kind} ${use.name}`,
   );
   if (found.hidden) parts.push(`${found.hidden}${parts.length ? " more" : ""} that you may not see`);
   return join(parts);
 }
+
+const STORED: Record<string, string> = {
+  string: "text", integer: "whole number", float: "number", decimal: "decimal number",
+  boolean: "true or false", date: "date", timestamp: "date and time",
+};
+const typeName = (type: string): string => STORED[type] ?? type;
+
+/** What one load found out about the source's columns. */
+export function columnChangeText(change: ColumnChange): string {
+  const types = change.types.map((type) => `${type.name} (${typeName(type.from)}, now ${typeName(type.to)})`);
+  return [
+    ...(change.new.length ? [`New: ${join(change.new)}.`] : []),
+    ...(change.gone.length ? [`Not in the source any more: ${join(change.gone)}.`] : []),
+    ...(types.length ? [`Another type: ${join(types)}.`] : []),
+  ].join(" ");
+}
+
+/** What a load that is kept did to the table. */
+export const loadText = (load: { starts: boolean; goneRows: number }): string =>
+  load.starts
+    ? "Replaced the table"
+    : load.goneRows
+      ? `Added to it, and ${load.goneRows === 1 ? "1 deleted row" : `${formatNumber(load.goneRows)} deleted rows`} went`
+      : "Added to it";

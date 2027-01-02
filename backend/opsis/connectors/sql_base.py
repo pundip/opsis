@@ -167,6 +167,9 @@ class SqlConnector(ABC):
         by_name = {c.name: c for c in spec.columns}
 
         wanted = list(options.columns) if options.columns else [c.name for c in spec.columns]
+        # A chosen column may have gone since. The refresh says so (services/column_changes.py),
+        # and stops only for what it cannot do without: the cursor and the key.
+        wanted = [name for name in wanted if name in by_name]
         cursor_field = options.cursor_field if mode != RefreshMode.FULL else None
         if mode != RefreshMode.FULL and not cursor_field:
             raise ConnectorError(f"{mode.value} refresh needs a cursor column.")
@@ -176,6 +179,8 @@ class SqlConnector(ABC):
         for extra in (*options.primary_key, *([cursor_field] if cursor_field else [])):
             if extra not in wanted:
                 wanted.append(extra)
+        if not wanted:
+            raise ConnectorError(f"{stream!r} has none of the columns that were chosen.")
         columns = [by_name[name] for name in wanted]
 
         select_list = ", ".join(self._quote(c.name) for c in columns)

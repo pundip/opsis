@@ -33,8 +33,10 @@ export function schemaDefaults(schema: ConfigSchema): Values {
   return values;
 }
 
-/** Whether a field applies to the current choices ("x-show-when"). */
+/** Whether a field applies to the current choices ("x-show-when"). One that is "x-hidden" is set
+ * elsewhere. */
 function shown(schema: ConfigSchema, property: JsonSchemaProperty, values: Values): boolean {
+  if (property["x-hidden"]) return false;
   const when = property["x-show-when"];
   if (!when) return true;
   return Object.entries(when).every(([name, wanted]) => (values[name] ?? schema.properties[name]?.default) === wanted);

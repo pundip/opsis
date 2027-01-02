@@ -4,7 +4,7 @@ import { useState } from "react";
 import {
   type Dataset, type RefreshMode, isActive, useChangeDataset, usePlanChange, useRebuildDataset,
 } from "../../lib/data";
-import { KEEP_ALL, keepChoices, usesText } from "../../lib/datasets";
+import { KEEP_ALL, keepChoices, loadText, usesText } from "../../lib/datasets";
 import { formatBytes, formatDateTime, formatNumber } from "../../lib/format";
 import { Button, Card, ErrorNote, Field, ROW, Select, TD, TH } from "../ui";
 
@@ -145,7 +145,7 @@ export function RawDataCard({ dataset, timezone }: { dataset: Dataset; timezone:
                     <tr key={load.id} className={ROW}>
                       <td className={TD}>{formatDateTime(load.createdAt, timezone)}</td>
                       <td className={TD}>
-                        {load.starts ? "Replaced the table" : "Added to it"}
+                        {loadText(load)}
                         {load.used && <span className="block text-xs text-zinc-500">the table is made from it</span>}
                       </td>
                       <td className={`${TD} text-right tabular-nums`}>{formatNumber(load.rowCount)}</td>

@@ -57,6 +57,22 @@ function PickColumns({ legend, names, chosen, fixed = [], onChange, hint, error 
   );
 }
 
+/** Of a merge: whether the rows go that the source deleted. */
+export function DeletedField({ id, checked, onChange }: { id: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <div>
+      <label htmlFor={id} className="flex items-center gap-2 text-sm font-medium touch:min-h-11">
+        <input id={id} type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+        Remove rows that were deleted in the source
+      </label>
+      <p className="mt-1 text-xs text-zinc-500">
+        Each refresh then also reads the key of every row in the source, to see which ones are gone. Salesforce lists what
+        it deleted, so there it takes no time. Without this, deleted rows stay until the next full load.
+      </p>
+    </div>
+  );
+}
+
 const LOADS: Record<ChangePlan["load"], string> = {
   none: "No rows are loaded again.",
   full: "Every row is loaded again from the source. Until that is done, the table stays as it is.",
@@ -64,7 +80,7 @@ const LOADS: Record<ChangePlan["load"], string> = {
 };
 
 /** What the change does, before it is made. */
-function PlanNote({ plan, mode }: { plan: ChangePlan; mode: RefreshMode }) {
+function PlanNote({ plan, mode, removes }: { plan: ChangePlan; mode: RefreshMode; removes: boolean }) {
   const used = plan.columnsGone.filter((gone) => gone.uses.length || gone.hidden);
   return (
     <div
@@ -88,6 +104,9 @@ function PlanNote({ plan, mode }: { plan: ChangePlan; mode: RefreshMode }) {
         </ul>
       )}
       {plan.columnsNew.length > 0 && <p>New columns: {plan.columnsNew.join(", ")}.</p>}
+      {plan.changes.includes("removeDeleted") && (
+        <p>{removes ? "The next refresh removes the rows that are gone from the source." : "Rows that are deleted in the source stay in the table."}</p>
+      )}
       {plan.changes.includes("rawKeep") && <p>Raw data: {keepText(mode, plan.rawKeep).toLowerCase()}.</p>}
     </div>
   );
@@ -243,7 +262,10 @@ export function EditDataset({ dataset, onDone }: { dataset: Dataset; onDone: () 
             error={problem("/primaryKey")}
           />
         )}
-        {plan.data && <PlanNote plan={plan.data} mode={draft.refreshMode} />}
+        {!script && stream && merge && (
+          <DeletedField id="edit-deleted" checked={draft.removeDeleted} onChange={(removeDeleted) => edit({ removeDeleted })} />
+        )}
+        {plan.data && <PlanNote plan={plan.data} mode={draft.refreshMode} removes={merge && draft.removeDeleted} />}
         <ErrorNote error={details.some((d) => d.path && beside.includes(d.path)) ? null : failed} />
         <div className="flex gap-2">
           <Button type="submit" variant="primary" busy={plan.isPending || save.isPending} disabled={fields.length === 0}>

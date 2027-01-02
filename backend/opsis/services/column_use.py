@@ -1,5 +1,5 @@
-"""What uses a dataset's columns: fields of the model, relationships, rules, transforms and
-dashboards. Asked before a column goes, so that nobody finds out from a broken chart.
+"""What uses a dataset's columns: measures, relationships, rules, transforms and dashboards.
+Asked before a column goes, so that nobody finds out from a broken chart.
 
 An answer is for a person: of a transform or a dashboard that they may not see, they only
 learn that there is one.
@@ -117,9 +117,15 @@ def uses(
         if entry not in found[wanted[column]]["uses"]:
             found[wanted[column]]["uses"].append(entry)
 
-    document = workspace_model.current(db).effective
+    model = workspace_model.current(db)
+    document = model.effective
     table = (document.get("tables") or {}).get(dataset.name) or {}
     fields = _fields(table, wanted)
+    if dataset.name not in model.generated:  # those of a starter model are nobody's work
+        for column, users in fields.items():
+            for name, measure in (table.get("measures") or {}).items():
+                if name in users:
+                    add(column, "measure", str(measure.get("label") or name))
     for rule in table.get("rls") or []:
         for column in _named(rule.get("filter")) & set(wanted):
             add(column, "rule", "row-level security")

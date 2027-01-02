@@ -17,7 +17,7 @@ from opsis.connectors.convert import OVERRIDE_TYPES, check_format
 from opsis.db.models import Connection, Dataset, Job, Snapshot
 from opsis.errors import ApiError
 from opsis.jobs import queue
-from opsis.services import audit, connections, raw_data, schedules
+from opsis.services import audit, column_changes, connections, raw_data, schedules
 from opsis.settings import Settings
 from opsis.storage import raw, snapshots
 
@@ -62,6 +62,11 @@ def is_loading(db: Session, dataset: Dataset, *, waiting: bool = True) -> bool:
             .where(Job.dedupe_key.in_(keys), Job.status.in_(statuses))
         )
     )
+
+
+def of_connection(db: Session, connection: Connection) -> list[Dataset]:
+    found = select(Dataset).where(Dataset.connection_id == connection.id).order_by(Dataset.name)
+    return list(db.scalars(found))
 
 
 def get(db: Session, dataset_id: uuid.UUID) -> Dataset:
@@ -310,6 +315,7 @@ def serialize(
         "cursorField": dataset.cursor_field,
         "primaryKey": dataset.primary_key,
         "columns": dataset.columns,
+        "removeDeleted": dataset.remove_deleted,
         "columnOverrides": dataset.column_overrides or {},
         "restricted": dataset.restricted,
         "rawKeep": dataset.raw_keep,
@@ -354,6 +360,10 @@ def detail(
     found = serialize(dataset, connection, current, job, full=True, hidden=hidden, blocked=blocked)
     if settings is not None and dataset.kind != "transform":
         found["raw"] = raw_data.describe(db, settings, dataset)
+        if connection is not None and connection.connector_id == "file":
+            found["files"] = connections.describe_files(settings, connection)
+    if principal is not None:
+        found["columnChanges"] = column_changes.describe(db, principal, dataset, current)
     return found
 
 
@@ -442,6 +452,7 @@ def create(
     primary_key: list[str],
     columns: list[str] | None,
     raw_keep: int | None = None,
+    remove_deleted: bool = False,
 ) -> Dataset:
     """A dataset of one table of a connection. `raw_keep` None: as new datasets do."""
     details = name_problems(db, name)
@@ -466,6 +477,7 @@ def create(
         raw_keep=raw_data.default_keep(connection.connector_id, refresh_mode)
         if raw_keep is None
         else raw_keep,
+        remove_deleted=remove_deleted and refresh_mode == RefreshMode.MERGE.value,
         created_by=actor.user_id,
     )
     db.add(dataset)

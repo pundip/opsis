@@ -725,7 +725,8 @@ def test_a_change_says_what_goes_and_what_uses_it(
     assert plan["load"] == "full" and plan["columnsNew"] == ["paid"]
     assert [c["column"] for c in plan["columnsGone"]] == ["amount"]
     used = plan["columnsGone"][0]["uses"]
-    assert {"kind": "transform", "name": "per_customer", "id": reader} in used
+    # Nobody made a measure of it: those that every table has are not named.
+    assert used == [{"kind": "transform", "name": "per_customer", "id": reader}]
     assert plan["columnsGone"][0]["hidden"] == 0
 
     wrong = client.patch(path, json={"columns": ["id", "nope"], "stream": "src.nowhere"})

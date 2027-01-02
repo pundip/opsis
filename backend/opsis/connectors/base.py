@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
@@ -123,10 +124,29 @@ class ReconnectNeeded(ConnectorError):
 
 @runtime_checkable
 class ReadsFile(Protocol):
-    """A connector that reads one file. Raw data is then the file itself, not its rows
+    """A connector that reads files. Raw data is then the files themselves, not their rows
     (opsis.storage.raw)."""
 
-    def source_file(self) -> Path: ...
+    def source_files(self) -> list[Path]: ...
+
+
+@dataclass(frozen=True)
+class Deleted:
+    """Rows that a source deleted: their keys, in columns with the names of the key's, and the
+    time up to which it knows."""
+
+    keys: pa.RecordBatch
+    until: datetime
+
+
+@runtime_checkable
+class TellsDeleted(Protocol):
+    """A connector whose source says which rows it deleted. For others the keys of all rows
+    are read, and compared with those of the table."""
+
+    def deleted(self, stream: str, key: tuple[str, ...], since: datetime) -> Deleted | None:
+        """None when the source cannot say it for the whole time since then."""
+        ...
 
 
 @runtime_checkable

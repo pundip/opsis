@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-03 (v3 L2 is built on the branch `v3-lakehouse`; `main` and your stack are at 2.0.1)
+Last updated: 2027-01-03 (v3 L3 is built on the branch `v3-lakehouse`; `main` and your stack are at 2.0.1)
 
 Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.md` (v2, V0 to V7, done) and `BUILD_BRIEF_V3.md` (v3, L0 to L9). A fresh session resumes v3 from this file, `BUILD_BRIEF_V3.md` and ADR-045 onwards in `docs/DECISIONS.md`. The detail behind v2 is in `docs/V2_DESIGN.md`.
 
@@ -11,7 +11,7 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 | L0 Plan and proof | Done, waiting for your review |
 | L1 Python scripts | Done, waiting for your review |
 | L2 Raw data, and editing a dataset | Done, waiting for your review |
-| L3 Growing tables | Open |
+| L3 Growing tables | Done, waiting for your review |
 | L4 Tables for other tools | Open |
 | L5 History | Open |
 | L6 Sensitive datasets and secure erase | Open (one thing to settle first, see L0) |
@@ -24,6 +24,44 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 - Everything is on the branch `v3-lakehouse`, in the folder `.claude/worktrees/v3-lakehouse`, pushed after each milestone. `main`, your stack on port 8080, your `.env` and the user guide's branch are not touched.
 - The milestones follow each other without a stop, until the work is done or 90% of the week's limit is used. Each has its own commit, so you can review them one by one.
 - Tests in this folder run with `OPSIS_TEST_PROJECT=opsis-v3` and `OPSIS_TEST_PORT_OFFSET=20000`, which keeps them off the other folder's.
+
+## v3, L3: growing tables (waiting for your review)
+
+A table that grows takes in new files, new columns and deletions, and a small change to a large table stays small (BUILD_BRIEF_V3 section 5, ADR-050). It adds one database migration (0019).
+
+### What L3 built
+
+- **Files** on the page of a dataset that came from a CSV or Excel file: add more files or remove some. The table has the rows of all of them, with columns matched by name. A file with the same name takes the place of the earlier one. A column can say which file each row came from.
+- **New columns** in the source are added to a table that grows, without loading it all again. Before, such a refresh failed. Columns that are gone stay, and are empty in new rows.
+- **Columns that changed in the source** is a new part of the dataset page. It names the measures, dashboards, rules, relationships and transforms that use a column that is gone. The edit form's plan (L2) names measures now too.
+- **Remove rows that were deleted in the source** is a new choice for merges, in the forms for a new dataset and for editing one. It is off unless you tick it.
+- **A merge writes only the files** that hold a changed row. Small files are put together from time to time.
+
+### How L3 was checked
+
+- **The brief's "done when":**
+  - Random inserts, changes and deletes in a PostgreSQL table, with a column added and another one's type changed on the way, were loaded step by step. After each of 14 steps the table was the same as a full load of the source. So was the table that was made again from its raw data.
+  - Two files with different columns became one table, from CSV and from Excel.
+  - In a table of 6 million rows, a change of two rows wrote one of its six files again, and a row that had been deleted in the source cost one file too.
+- **The storage by itself** was compared with a simple model after each of 270 random steps, with keys of two columns, empty keys and repeated rows. To see that these tests notice mistakes, I broke the code on purpose in four ways. They noticed three at first. After I sharpened a test (for a row that comes back right after its deletion), they notice all four.
+- **Salesforce's list of deleted records** was tested against an imitation of Salesforce, also with a list that is behind, a record that is restored, and a list that does not reach back far enough. **Not tried with a real org.**
+- **Cost:** 200,000 changed rows in a table of 10 million took 10 to 13 seconds and 1.2 GB of memory. Comparing all keys took 14 to 18 seconds, without the time that the source needs.
+- **Faults found and fixed on the way:** deletions could have been missed when Salesforce's list is behind, rows could have moved to another table when a workbook with several sheets was added to one-sheet files, and an upload of one connection could have been taken by another.
+- **Tests:** all 817 backend tests (23 of them new), 323 in the frontend (3 new), and the browser tests in all three places (50 at the root, 50 under `/opsis`, 55 in server mode; 2 new).
+
+### What to look at in the review
+
+- The words on the **Files** part and under **Columns that changed in the source**.
+- Whether **Remove rows that were deleted in the source** should be ticked from the start for Salesforce, where it costs next to nothing. Now it is off everywhere.
+- **Good to know:** if a source table is empty for a moment while it is filled again, a refresh with that choice empties the table in Opsis too, as a full refresh always did.
+
+### Found on the way, not changed
+
+- A file that is uploaded in the form for a connection, but not saved, stays on the disk. L6 needs that settled, as erasing has to reach every file.
+
+### Docs to update (the user guide, after the review)
+
+- "Connections" and "Datasets": **Files**, **Columns that changed in the source**, **Remove rows that were deleted in the source**. "Refresh": a new column no longer stops an append or a merge. "Salesforce": deleted records.
 
 ## v3, L2: raw data, and editing a dataset (waiting for your review)
 

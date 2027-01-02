@@ -9,13 +9,15 @@ Incremental refresh merges by Id, following SystemModstamp (the brief's choice:
 it changes whenever a record or the system touches it). SOQL date-time literals
 have no fraction of a second, so each refresh reads the last second again and
 the merge removes the repeats. Records deleted in Salesforce stay in the
-snapshot until a full refresh, as with the SQL connectors.
+snapshot until a full refresh, or go with the next one when the dataset is set
+so: Salesforce says which ones it deleted in the last 15 days.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
@@ -27,6 +29,7 @@ from opsis.connectors.base import (
     ColumnSpec,
     ColumnType,
     ConnectorError,
+    Deleted,
     ReadOptions,
     ReadResult,
     RefreshMode,
@@ -35,6 +38,8 @@ from opsis.connectors.base import (
 )
 from opsis.connectors.sql_base import decode_cursor, encode_cursor
 from opsis.connectors.tabular import rows_to_batch
+
+log = logging.getLogger("opsis.salesforce")
 
 # Offered as tables when the connection does not name its own list (plus custom objects).
 STANDARD_OBJECTS = (
@@ -72,6 +77,8 @@ TEXT_TYPES = {
 }
 # REST queries are GET requests: Salesforce refuses very long URLs.
 MAX_QUERY_LENGTH = 15_000
+# Salesforce keeps the list of deleted records for 15 days.
+DELETED_KNOWN = timedelta(days=14)
 REQUEST_TIMEOUT = 120.0
 # Tests point these at a fake Salesforce: the app builds connectors from config only.
 DEFAULT_SESSION: Callable[[], requests.Session] | None = None
@@ -127,6 +134,13 @@ def _value(raw: Any, column: ColumnSpec) -> Any:
     except (ValueError, ArithmeticError):
         return raw
     return raw
+
+
+def _instant(raw: Any) -> datetime | None:
+    found = _value(raw, ColumnSpec("at", ColumnType.TIMESTAMP, tz_aware=True))
+    if found is not None and not isinstance(found, datetime):
+        raise ValueError(f"{raw!r} is not a time.")
+    return found
 
 
 def _soql_datetime(value: datetime) -> str:
@@ -438,6 +452,26 @@ class SalesforceConnector:
             return encode_cursor(newest[0]) or {}
 
         return ReadResult(batches(), final_state)
+
+    def deleted(self, stream: str, key: tuple[str, ...], since: datetime) -> Deleted | None:
+        """The records that went to the recycle bin since then. Salesforce knows that for the
+        last 15 days, and not for every object."""
+        now = datetime.now(UTC)
+        if key != ("Id",) or now - since > DELETED_KNOWN:
+            return None
+        end = max(now, since + timedelta(minutes=2))  # it wants more than a minute
+        try:
+            found = self._call(lambda sf: getattr(sf, stream).deleted(since, end))
+            earliest = _instant(found.get("earliestDateAvailable"))
+            until = _instant(found.get("latestDateCovered"))
+        except (ConnectorError, ValueError) as exc:
+            log.info("Salesforce does not say what was deleted from %s: %s", stream, exc)
+            return None
+        if until is None or (earliest is not None and earliest > since):
+            return None
+        ids = [str(record["id"]) for record in found.get("deletedRecords") or []]
+        keys = pa.RecordBatch.from_pydict({"Id": ids}, schema=pa.schema([("Id", pa.string())]))
+        return Deleted(keys, min(until, now))
 
     def close(self) -> None:
         self._session.close()

@@ -173,6 +173,8 @@ class Dataset(Base):
     # How much raw data is kept (services/raw_data.py): 0 none, N the newest N full loads
     # with what was added to each since, -1 all.
     raw_keep: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # A merge also removes the rows that the source has deleted (services/refresh.py).
+    remove_deleted: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     @property
     def how_loaded(self) -> dict[str, Any]:

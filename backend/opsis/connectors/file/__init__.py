@@ -1,14 +1,20 @@
 """CSV and Excel upload connector.
 
-The file is uploaded through the API first; this connector reads it from the
-uploads directory. A CSV file is one stream. An Excel workbook has one stream
-per sheet. Files are static, so only full refresh is supported.
+Files are uploaded through the API first; this connector reads them from the uploads
+directory. A CSV file is one stream. An Excel workbook has one stream per sheet. Files are
+static, so only full refresh is supported.
+
+A connection may have several files, such as one for each month. Together they are one table
+(of workbooks: one for each sheet). Columns are matched by their name, without regard to case
+or spaces around it; a file that lacks a column has no values there; and a column's type is one
+that holds the values of every file.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterator
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any, ClassVar
@@ -28,11 +34,45 @@ from opsis.connectors.base import (
 )
 from opsis.connectors.convert import Conversion
 from opsis.connectors.tabular import arrow_schema, rows_to_batch, unique_names
+from opsis.storage import loading
+from opsis.storage.files import distinct_names
 
 CSV_SUFFIXES = {".csv", ".tsv", ".txt"}
 EXCEL_SUFFIXES = {".xlsx", ".xlsm"}
 ALLOWED_SUFFIXES = CSV_SUFFIXES | EXCEL_SUFFIXES
 DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t", "pipe": "|"}
+FILE_COLUMN = "source_file"
+_FILE = "\0"  # its place among the folded names of columns, which never look like this
+
+
+def _folded(name: str) -> str:
+    """Two columns, or two sheets, with names that differ only in this are the same one."""
+    return re.sub(r"\s+", " ", name).strip().casefold()
+
+
+@dataclass(frozen=True)
+class _CsvFile:
+    path: Path
+    relation: duckdb.DuckDBPyRelation
+    columns: dict[str, ColumnSpec]  # by folded name, each with its name in this file
+
+
+def _folds(names: list[str]) -> list[str]:
+    """Folded names. "a" and " a" in one file are two columns all the same."""
+    found: list[str] = []
+    for name in names:
+        fold = _folded(name)
+        found.append(name if fold in found else fold)
+    return found
+
+
+def _with_file(names: Collection[str]) -> str:
+    """The name of the column that says which file a row came from."""
+    return distinct_names([*names, FILE_COLUMN])[-1]
+
+
+def _quoted(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
 
 
 def _infer(values: list[Any]) -> ColumnType:
@@ -68,7 +108,8 @@ class FileConnector:
                 "file": {
                     "type": "string",
                     "title": "File",
-                    "description": "A .csv, .tsv, .txt or .xlsx file.",
+                    "description": "A .csv, .tsv, .txt or .xlsx file. More files for the same "
+                    "table, such as one for each month, are added on the dataset's page.",
                     "x-upload": True,
                     "minLength": 1,
                 },
@@ -83,57 +124,83 @@ class FileConnector:
                     "enum": ["auto", *DELIMITERS],
                     "default": "auto",
                 },
+                "file_column": {
+                    "type": "boolean",
+                    "title": "Add a column with the file's name",
+                    "description": f"Each row says in {FILE_COLUMN} which file it came from.",
+                    "default": False,
+                },
+                # Kept by the dataset's page, where files are added and removed.
+                "more_files": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1},
+                    "x-hidden": True,
+                },
+                # Names that stay whichever files come and go (services.connections). `table`:
+                # the files are one table, and so is a workbook's only sheet, whatever it is
+                # called. `sheets`: how the others are spelled.
+                "table": {"type": "string", "minLength": 1, "x-hidden": True},
+                "sheets": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1},
+                    "x-hidden": True,
+                },
             },
         }
 
     def __init__(self, config: dict[str, Any]) -> None:
         self.config = config
-        uploads = Path(str(config.get("_uploads_dir", ""))).resolve()
-        path = (uploads / str(config.get("file", ""))).resolve()
-        # The stored value is "<upload id>/<file name>". Never read outside the uploads dir.
-        self._path = path if path.is_relative_to(uploads) and path != uploads else None
+        self._uploads = Path(str(config.get("_uploads_dir", ""))).resolve()
         self._header = bool(config.get("has_header", True))
+        self._named = bool(config.get("file_column", False))
 
-    def _file(self) -> Path:
-        if self._path is None or not self._path.is_file():
-            raise ConnectorError("The uploaded file was not found. Upload it again.")
-        if self._path.suffix.lower() not in ALLOWED_SUFFIXES:
-            raise ConnectorError(f"Files of type {self._path.suffix} are not supported.")
-        return self._path
+    def _files(self) -> list[Path]:
+        found = []
+        for name in (self.config.get("file", ""), *(self.config.get("more_files") or [])):
+            # The stored value is "<upload id>/<file name>". Never read outside the uploads dir.
+            path = (self._uploads / str(name)).resolve()
+            if path == self._uploads or not path.is_relative_to(self._uploads):
+                raise ConnectorError("The uploaded file was not found. Upload it again.")
+            if not path.is_file():
+                raise ConnectorError(
+                    f"The uploaded file {path.name} was not found. Upload it again."
+                )
+            if path.suffix.lower() not in ALLOWED_SUFFIXES:
+                raise ConnectorError(f"Files of type {path.suffix} are not supported.")
+            found.append(path)
+        if len({path.suffix.lower() in EXCEL_SUFFIXES for path in found}) > 1:
+            raise ConnectorError(
+                "CSV files and Excel workbooks cannot be one table. Give each kind a connection "
+                "of its own."
+            )
+        return found
 
     @property
     def _is_excel(self) -> bool:
-        return self._file().suffix.lower() in EXCEL_SUFFIXES
+        return self._files()[0].suffix.lower() in EXCEL_SUFFIXES
 
-    # ---- CSV: DuckDB sniffs the dialect and types over the whole file ----------
+    def source_files(self) -> list[Path]:
+        """The files themselves are what is kept as raw data (connectors.base.ReadsFile)."""
+        return self._files()
 
-    def source_file(self) -> Path:
-        """The file itself is what is kept as raw data (connectors.base.ReadsFile)."""
-        return self._file()
+    # ---- CSV: DuckDB sniffs the dialect and types over each whole file ---------
 
     def _csv_relation(
-        self, conn: duckdb.DuckDBPyConnection, as_written: Collection[str] = ()
+        self, conn: duckdb.DuckDBPyConnection, path: Path, as_written: Collection[str] = ()
     ) -> duckdb.DuckDBPyRelation:
-        """The file's table. The columns in `as_written` are text, whatever they look like."""
+        """One file's table. The columns in `as_written` are text, whatever they look like."""
         options: dict[str, Any] = {"header": self._header, "sample_size": -1}
         delimiter = DELIMITERS.get(str(self.config.get("delimiter", "auto")))
         if delimiter:
             options["delimiter"] = delimiter
         try:
-            relation = conn.read_csv(str(self._file()), **options)
+            relation = conn.read_csv(str(path), **options)
             texts = {name: "VARCHAR" for name in relation.columns if name in as_written}
             if texts:
-                relation = conn.read_csv(str(self._file()), dtype=texts, **options)
+                relation = conn.read_csv(str(path), dtype=texts, **options)
             return relation
         except duckdb.Error as exc:
-            raise ConnectorError(f"Could not read the CSV file: {exc}") from exc
-
-    def _csv_columns(self) -> list[ColumnSpec]:
-        conn = duckdb.connect()
-        try:
-            return self._csv_types(self._csv_relation(conn))
-        finally:
-            conn.close()
+            raise ConnectorError(f"Could not read the CSV file {path.name}: {exc}") from exc
 
     def _csv_types(self, relation: duckdb.DuckDBPyRelation) -> list[ColumnSpec]:
         columns = []
@@ -164,6 +231,40 @@ class FileConnector:
             )
         return columns
 
+    def _csv_table(
+        self, conn: duckdb.DuckDBPyConnection, as_written: Collection[str] = ()
+    ) -> tuple[dict[str, ColumnSpec], list[_CsvFile]]:
+        """The columns of all files together, by folded name, and what each file has of them."""
+        files = []
+        for path in self._files():
+            relation = self._csv_relation(conn, path)
+            specs = self._csv_types(relation)
+            folds = _folds([spec.name for spec in specs])
+            files.append(_CsvFile(path, relation, dict(zip(folds, specs, strict=True))))
+        table: dict[str, ColumnSpec] = {}
+        for fold in dict.fromkeys(name for file in files for name in file.columns):
+            having = [file for file in files if fold in file.columns]
+            first = having[0].columns[fold]
+            if first.name in as_written:
+                table[fold] = replace(first, type=ColumnType.STRING, tz_aware=False)
+                continue
+            if len({(f.columns[fold].type, f.columns[fold].tz_aware) for f in having}) > 1:
+                # A column without values in one file looks like text there, and says nothing.
+                having = [file for file in having if self._has_values(file, fold)]
+            merged: ColumnSpec | None = None
+            for file in having:
+                merged = loading.wider(merged, replace(file.columns[fold], name=first.name))
+            table[fold] = merged or first
+        return table, files
+
+    @staticmethod
+    def _has_values(file: _CsvFile, fold: str) -> bool:
+        spec = file.columns[fold]
+        if spec.type != ColumnType.STRING:
+            return True
+        found = file.relation.count(_quoted(spec.name)).fetchone()
+        return bool(found and found[0])
+
     def _read_csv(self, options: ReadOptions) -> Iterator[pa.RecordBatch]:
         casts = {
             ColumnType.BOOLEAN: "BOOLEAN",
@@ -176,46 +277,63 @@ class FileConnector:
         conn = duckdb.connect()
         try:
             conversion = options.conversion or Conversion()
-            relation = self._csv_relation(conn, conversion.as_written())
-            columns = self._csv_types(relation)
+            table, files = self._csv_table(conn, conversion.as_written())
+            if self._named:
+                name = _with_file([spec.name for spec in table.values()])
+                table[_FILE] = ColumnSpec(name, ColumnType.STRING)
             if options.columns:
-                columns = [c for c in columns if c.name in options.columns]
+                table = {f: c for f, c in table.items() if c.name in options.columns}
             # DuckDB types each column over the whole file, so a column with one
             # value that is not a number or date is text, and every cast below fits.
             # The conversion layer still records the columns and may keep dates as
             # text (the connection's setting), and suggests types for text columns.
-            conversion.note(columns)
-            columns = [conversion.effective(c) for c in columns]
+            conversion.note(list(table.values()))
+            stored = {fold: conversion.effective(spec) for fold, spec in table.items()}
             conn.execute("SET TimeZone = 'UTC'")
-            projection = ", ".join(
-                'CAST("{0}" AS {1}) AS "{0}"'.format(
-                    c.name.replace('"', '""'), "TIMESTAMPTZ" if c.tz_aware else casts[c.type]
-                )
-                for c in columns
-            )
-            schema = arrow_schema(columns)
+            schema = arrow_schema(list(stored.values()))
             produced = False
-            try:
-                reader = relation.project(projection).to_arrow_reader(options.batch_size)
-                for batch in reader:
-                    produced = True
-                    yield batch.cast(schema)
-            except duckdb.Error as exc:
-                raise ConnectorError(f"Could not read the CSV file: {exc}") from exc
+            for file in files:
+                # Where the table's column is text because of another file, this one's values
+                # are taken as they are written: 007 is not 7.
+                texts = {
+                    spec.name
+                    for fold, spec in file.columns.items()
+                    if spec.type != ColumnType.STRING
+                    and fold in table
+                    and table[fold].type == ColumnType.STRING
+                }
+                relation = self._csv_relation(conn, file.path, texts) if texts else file.relation
+                wanted = []
+                for fold, spec in stored.items():
+                    kind = "TIMESTAMPTZ" if spec.tz_aware else casts[spec.type]
+                    value = _quoted(file.columns[fold].name) if fold in file.columns else "NULL"
+                    if fold == _FILE:
+                        value = "'" + file.path.name.replace("'", "''") + "'"
+                    wanted.append(f"CAST({value} AS {kind}) AS {_quoted(spec.name)}")
+                try:
+                    reader = relation.project(", ".join(wanted)).to_arrow_reader(options.batch_size)
+                    for batch in reader:
+                        produced = True
+                        yield batch.cast(schema)
+                except duckdb.Error as exc:
+                    raise ConnectorError(
+                        f"Could not read the CSV file {file.path.name}: {exc}"
+                    ) from exc
             if not produced:
-                yield rows_to_batch(columns, [], conversion)
+                yield rows_to_batch(list(stored.values()), [], conversion)
         finally:
             conn.close()
 
     # ---- Excel -------------------------------------------------------------------
 
-    def _sheets(self) -> dict[str, tuple[list[ColumnSpec], list[tuple[Any, ...]]]]:
+    def _workbook(self, path: Path) -> dict[str, tuple[list[str], list[tuple[Any, ...]]]]:
+        """One file's sheets: the names of their columns, and their rows."""
         from openpyxl import load_workbook
 
         try:
-            workbook = load_workbook(self._file(), read_only=True, data_only=True)
+            workbook = load_workbook(path, read_only=True, data_only=True)
         except Exception as exc:
-            raise ConnectorError(f"Could not open the Excel file: {exc}") from exc
+            raise ConnectorError(f"Could not open the Excel file {path.name}: {exc}") from exc
         sheets = {}
         try:
             for sheet in workbook.worksheets:
@@ -232,18 +350,54 @@ class FileConnector:
                     names, data = unique_names(list(rows[0])), rows[1:]
                 else:
                     names, data = [f"column_{i + 1}" for i in range(width)], rows
-                columns = [
-                    ColumnSpec(name=name, type=_infer([row[i] for row in data]))
-                    for i, name in enumerate(names)
-                ]
-                # Mixed columns are stored as text; blank strings become nulls.
-                cleaned = [tuple(None if cell == "" else cell for cell in row) for row in data]
-                sheets[re.sub(r"\s+", " ", sheet.title).strip()] = (columns, cleaned)
+                sheets[re.sub(r"\s+", " ", sheet.title).strip()] = (names, data)
         finally:
             workbook.close()
         if not sheets:
-            raise ConnectorError("The workbook has no sheets with data.")
+            raise ConnectorError(f"The workbook {path.name} has no sheets with data.")
         return sheets
+
+    def _sheets(self) -> dict[str, tuple[list[ColumnSpec], list[tuple[Any, ...]]]]:
+        """Each sheet's table, of all workbooks that have it."""
+        books = [(path.name, self._workbook(path)) for path in self._files()]
+        # A monthly file often has one sheet that is called after the month: with one sheet in
+        # each file, it is the same table whatever it is called.
+        one_each = all(len(sheets) == 1 for _, sheets in books)
+        table = self.config.get("table") or (next(iter(books[0][1])) if one_each else None)
+        spelled = {_folded(name): name for name in self.config.get("sheets") or []}
+        titles: dict[str, str] = {}
+        found: dict[str, list[tuple[str, list[str], list[str], list[tuple[Any, ...]]]]] = {}
+        for book, sheets in books:
+            for title, (names, data) in sheets.items():
+                if table and len(sheets) == 1:
+                    title = table
+                fold = _folded(title)
+                titles.setdefault(fold, spelled.get(fold, title))
+                found.setdefault(fold, []).append((book, _folds(names), names, data))
+        result = {}
+        for fold, given in found.items():
+            columns: dict[str, str] = {}
+            for _, folds, names, _ in given:
+                for f, name in zip(folds, names, strict=True):
+                    columns.setdefault(f, name)
+            rows: list[tuple[Any, ...]] = []
+            for book, folds, _, data in given:
+                at = [folds.index(f) if f in folds else None for f in columns]
+                last = (book,) if self._named else ()
+                # Mixed columns are stored as text; blank strings become nulls.
+                rows += [
+                    (*(None if i is None or row[i] == "" else row[i] for i in at), *last)
+                    for row in data
+                ]
+            names = list(columns.values())
+            if self._named:
+                names.append(_with_file(names))
+            specs = [
+                ColumnSpec(name=name, type=_infer([row[i] for row in rows]))
+                for i, name in enumerate(names)
+            ]
+            result[titles[fold]] = (specs, rows)
+        return result
 
     # ---- Connector protocol ----------------------------------------------------
 
@@ -261,8 +415,15 @@ class FileConnector:
                 StreamSpec(name=name, columns=tuple(columns), row_count_estimate=len(rows))
                 for name, (columns, rows) in self._sheets().items()
             ]
-        stem = re.sub(r"\s+", " ", self._file().stem).strip() or "data"
-        return [StreamSpec(name=stem, columns=tuple(self._csv_columns()))]
+        conn = duckdb.connect()
+        try:
+            columns = list(self._csv_table(conn)[0].values())
+        finally:
+            conn.close()
+        if self._named:
+            columns.append(ColumnSpec(_with_file([c.name for c in columns]), ColumnType.STRING))
+        stem = re.sub(r"\s+", " ", self._files()[0].stem).strip() or "data"
+        return [StreamSpec(name=self.config.get("table") or stem, columns=tuple(columns))]
 
     def read(
         self,

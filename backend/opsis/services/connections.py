@@ -148,11 +148,153 @@ def for_kept_file(
 ) -> Any:
     """The connector over a file that was kept as raw data (opsis.storage.raw), with the
     settings that it was read with then."""
-    files = [path for path in folder.iterdir() if path.is_file()] if folder.is_dir() else []
-    if len(files) != 1:
-        raise ConnectorError("The file that was kept as raw data is missing.")
-    config = {**(about.get("config") or {}), "file": f"{folder.name}/{files[0].name}"}
+    names = about.get("files") or [path.name for path in folder.glob("*") if path.is_file()]
+    if not names or not all((folder / name).is_file() for name in names):
+        raise ConnectorError("The files that were kept as raw data are missing.")
+    first, *more = [f"{folder.name}/{name}" for name in names]
+    config = {**(about.get("config") or {}), "file": first, "more_files": more}
     return connector_class(settings, connector_id)({**config, "_uploads_dir": str(folder.parent)})
+
+
+# ---- the files of a file connection -----------------------------------------------------------
+
+
+def files_of(connection: Connection) -> list[str]:
+    """Its files as they are saved: "<upload id>/<file name>", in the order of their rows."""
+    config = connection.config or {}
+    return [str(f) for f in (config.get("file"), *(config.get("more_files") or [])) if f]
+
+
+def _name(file: str) -> str:
+    return file.split("/", 1)[-1]
+
+
+def _upload(file: str) -> str:
+    """The folder that an upload has to itself."""
+    return file.split("/", 1)[0]
+
+
+def _uploads_used(db: Session, apart_from: Connection | None = None) -> set[str]:
+    every = db.scalars(select(Connection).where(Connection.connector_id == "file")).all()
+    return {_upload(file) for c in every if c is not apart_from for file in files_of(c)}
+
+
+def describe_files(settings: Settings, connection: Connection) -> dict[str, Any]:
+    """For the page of a dataset that is made from them."""
+    found = []
+    for file in files_of(connection):
+        path = uploads_dir(settings) / file
+        about = path.stat() if path.is_file() else None
+        found.append(
+            {
+                "name": _name(file),
+                "sizeBytes": about.st_size if about else None,
+                "addedAt": datetime.fromtimestamp(about.st_mtime, UTC).isoformat()
+                if about
+                else None,
+            }
+        )
+    return {"items": found, "named": bool((connection.config or {}).get("file_column"))}
+
+
+def change_files(
+    db: Session,
+    settings: Settings,
+    actor: Principal,
+    connection: Connection,
+    *,
+    add: list[str],
+    remove: list[str],
+    named: bool | None = None,
+) -> None:
+    """Add uploaded files to a file connection, and take some away. A new file with the name
+    of another one replaces it. Everything is checked before anything changes."""
+    if connection.connector_id != "file":
+        raise ApiError(422, "invalid_request", "Only a connection to files has files.")
+    before = files_of(connection)
+    files = {_name(file).lower(): file for file in before}
+    absent = [name for name in remove if name.lower() not in files]
+    if absent:
+        raise ApiError(422, "invalid_request", f"There is no file called {', '.join(absent)}.")
+    if {_upload(file) for file in add} & _uploads_used(db, apart_from=connection):
+        raise ApiError(422, "invalid_request", "Another connection has that file. Upload it again.")
+    for name in remove:
+        del files[name.lower()]
+    for file in add:
+        files[_name(file).lower()] = file
+    if not files:
+        raise ApiError(422, "invalid_request", "A table needs at least one file.")
+    first, *more = files.values()
+    config = {**connection.config, "file": first, "more_files": more}
+    if named is not None:
+        config["file_column"] = named
+    using = {
+        str(stream)
+        for stream in db.scalars(
+            select(Dataset.stream).where(Dataset.connection_id == connection.id)
+        )
+    }
+    public, _ = _split(settings, connection.connector_id, config)
+
+    def tables(config: dict[str, Any]) -> list[str]:
+        return [stream.name for stream in _build(settings, "file", config, {}).discover()]
+
+    try:
+        # The tables keep their names, whichever files come and go.
+        names = tables(connection.config)
+        if len(names) == 1:
+            public.setdefault("table", names[0])
+        public["sheets"] = list(dict.fromkeys([*(public.get("sheets") or []), *names]))
+    except ConnectorError:
+        pass  # a file that cannot be read any more may be why it is being replaced
+    try:
+        have = set(tables(public))
+        for file in add:  # each on its own, so that the message names the right one
+            sheets = set(tables({**public, "file": file, "more_files": []}))
+            if using and not using & sheets:
+                raise ConnectorError(
+                    f"{_name(file)} has no sheet called {' or '.join(sorted(using))}. "
+                    f"It has: {', '.join(sorted(sheets))}."
+                )
+    except ConnectorError as exc:
+        raise ApiError(422, "file_not_readable", str(exc)) from None
+    lost = using - have
+    if lost:
+        message = (
+            f"Without these files there is no sheet called {', '.join(sorted(lost))} any more."
+        )
+        raise ApiError(422, "invalid_request", message)
+    connection.config = public
+    now = files_of(connection)
+    audit.record(
+        db,
+        action="connection.files_changed",
+        actor=actor,
+        target_type="connection",
+        target_id=str(connection.id),
+        detail={
+            "name": connection.name,
+            "added": [_name(file) for file in now if file not in before],
+            "removed": [_name(file) for file in before if file not in now],
+        },
+    )
+    db.commit()
+    discard_uploads(db, settings, [*before, *add])
+
+
+def discard_uploads(db: Session, settings: Settings, files: list[str]) -> None:
+    """Delete these uploads, but whatever a connection uses stays."""
+    used = _uploads_used(db)
+    for file in files:
+        if _upload(file) not in used:
+            _remove_upload(settings, file)
+
+
+def _remove_upload(settings: Settings, file: str) -> None:
+    upload = _upload(file)
+    folder = (uploads_dir(settings) / upload).resolve()
+    if upload and folder.parent == uploads_dir(settings).resolve():
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def serialize(settings: Settings, connection: Connection, dataset_count: int = 0) -> dict[str, Any]:
@@ -265,6 +407,8 @@ def update(
             existing = crypto.decrypt(settings, connection.secrets)
         except crypto.SecretsError:
             existing = {}  # unreadable: the user must enter them again
+        if connection.connector_id == "file":
+            config = {**config, **_kept_by_page(connection, config)}
         public, secrets = _split(settings, connection.connector_id, config, existing)
         connection.config = public
         from opsis.services import google_oauth
@@ -284,6 +428,14 @@ def update(
     return connection
 
 
+def _kept_by_page(connection: Connection, config: dict[str, Any]) -> dict[str, Any]:
+    """What the connection's form does not show, and so must not lose: its further files."""
+    saved = connection.config or {}
+    first = _name(str(config.get("file") or saved.get("file") or "")).lower()
+    more = [file for file in saved.get("more_files") or [] if _name(file).lower() != first]
+    return {"more_files": more, **{k: saved[k] for k in ("table", "sheets") if k in saved}}
+
+
 def delete(db: Session, settings: Settings, actor: Principal, connection: Connection) -> None:
     in_use = db.scalar(
         select(func.count()).select_from(Dataset).where(Dataset.connection_id == connection.id)
@@ -294,7 +446,7 @@ def delete(db: Session, settings: Settings, actor: Principal, connection: Connec
             "in_use",
             f"{in_use} dataset(s) use this connection. Delete them first.",
         )
-    upload = str(connection.config.get("file", "")).split("/")[0]
+    files = files_of(connection)
     audit.record(
         db,
         action="connection.deleted",
@@ -305,10 +457,8 @@ def delete(db: Session, settings: Settings, actor: Principal, connection: Connec
     )
     db.delete(connection)
     db.commit()
-    if upload:
-        folder = (uploads_dir(settings) / upload).resolve()
-        if folder.parent == uploads_dir(settings).resolve():
-            shutil.rmtree(folder, ignore_errors=True)
+    for file in files:
+        _remove_upload(settings, file)
 
 
 def test_unsaved(

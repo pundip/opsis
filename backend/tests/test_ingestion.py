@@ -515,13 +515,15 @@ def test_append_refresh_adds_only_new_rows(
     conn.execute("INSERT INTO src.orders (id, customer, updated_at) VALUES (5, 'Ed', now())")
     assert refresh(client, dataset["id"])["snapshot"]["rowCount"] == 5
 
-    # A changed source schema is reported, and the dataset keeps its data.
+    # A new column in the source is added to the table, without loading it all again.
     conn.execute("ALTER TABLE src.orders ADD COLUMN extra text")
-    conn.execute("INSERT INTO src.orders (id, customer, updated_at) VALUES (6, 'Flo', now())")
-    failed = refresh(client, dataset["id"])
-    assert failed["lastJob"]["status"] == "failed"
-    assert "Run a full refresh" in failed["lastJob"]["error"]
-    assert failed["snapshot"]["rowCount"] == 5
+    conn.execute(
+        "INSERT INTO src.orders (id, customer, updated_at, extra) VALUES (6, 'Flo', now(), 'x')"
+    )
+    wider = refresh(client, dataset["id"])
+    assert wider["lastJob"]["status"] == "succeeded", wider["lastJob"]
+    assert (wider["snapshot"]["mode"], wider["snapshot"]["rowCount"]) == ("append", 6)
+    assert [r["extra"] for r in rows_of(client, dataset["id"])] == [*[None] * 5, "x"]
 
 
 def test_merge_refresh_updates_rows_by_primary_key(

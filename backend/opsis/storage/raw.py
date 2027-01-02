@@ -4,6 +4,8 @@ Each load of a dataset that keeps raw data has a folder of its own:
 
     <data_dir>/raw/<dataset_id>/<load_id>/part-00000.parquet ...   rows of a database or an API
     <data_dir>/raw/<dataset_id>/<load_id>/<file name>              a file, as it was uploaded
+    <data_dir>/raw/<dataset_id>/<load_id>/gone.parquet             keys of rows that the source
+                                                                   had deleted by then
 
 It is built under "<load_id>.tmp" and renamed when complete. Postgres (`raw_loads`) says which
 loads there are, in the transaction that also swaps the dataset's snapshot.
@@ -32,9 +34,10 @@ import pyarrow.parquet as pq
 from opsis.connectors.base import ColumnSpec, ColumnType
 from opsis.connectors.convert import DECIMAL_DIGITS, arrow_type, as_json, as_text
 from opsis.settings import Settings
-from opsis.storage import snapshots
+from opsis.storage import files as parquet
 
 BATCH_ROWS = 50_000
+GONE = "gone.parquet"
 _ERRORS = (pa.ArrowException, OverflowError, ValueError, TypeError)
 
 
@@ -174,9 +177,10 @@ class Kept:
 
     load_id: uuid.UUID
     kind: str  # "rows", "file" or "parts"
-    rows: int | None  # None for a file: it may hold more than one table
+    rows: int | None  # None for files: they may hold more than one table
     size_bytes: int
-    # rows: the source's columns. file: the connection's settings that say how to read it.
+    # rows: the source's columns. file: the files' names, and the connection's settings that
+    # say how to read them.
     about: dict[str, Any]
 
 
@@ -197,7 +201,7 @@ class Natural:
                 if array.null_count < len(array):  # one without values says nothing
                     self._types[index] = array.type
             arrays.append(array)
-        names = snapshots.distinct_names([c.name for c in columns])
+        names = parquet.distinct_names([c.name for c in columns])
         return pa.RecordBatch.from_arrays(arrays, names=names)
 
 
@@ -213,7 +217,7 @@ class RawWriter(Natural):
         self.kind = "rows"
         self.rows = 0
         self.about: dict[str, Any] = {}
-        self._writer: snapshots._PartWriter | None = None
+        self._writer: parquet.PartWriter | None = None
 
     # ---- rows, as a connector reads them -------------------------------------------------
 
@@ -229,31 +233,32 @@ class RawWriter(Natural):
 
     def _write(self, batch: pa.RecordBatch) -> None:
         if self._writer is None:
-            self._writer = snapshots._PartWriter(self.folder)
-        elif self._writer.schema != batch.schema:  # a column's type grew: a new file
-            self._writer.close()
-            self._writer = snapshots._PartWriter(self.folder, self._writer.index)
-        self._writer.write(batch)
+            self._writer = parquet.PartWriter(self.folder)
+        self._writer.write(batch)  # a new file when a column's type grew
         self.rows += batch.num_rows
 
     # ---- files ---------------------------------------------------------------------------
 
-    def keep_file(self, source: Path, about: dict[str, Any]) -> Path:
-        """Keep a file as it is, and return where. `about` says how it is to be read."""
-        self.kind, self.about = "file", about
-        target = self.folder / source.name
-        snapshots._link_or_copy(source, target)
-        return target
+    def keep_files(self, sources: Sequence[Path], about: dict[str, Any]) -> None:
+        """Keep files as they are. `about` says how they are to be read."""
+        self.kind, self.about = "file", {**about, "files": [source.name for source in sources]}
+        for source in sources:
+            parquet.link_or_copy(source, self.folder / source.name)
 
     def keep_parts(self, files: Sequence[Path], rows: int) -> list[Path]:
         """Keep Parquet files that are raw rows already, which a script wrote."""
         self.kind, self.rows = "parts", rows
         kept = [self.folder / f"part-{index:05d}.parquet" for index in range(len(files))]
         for source, target in zip(files, kept, strict=True):
-            snapshots._link_or_copy(source, target)
+            parquet.link_or_copy(source, target)
         return kept
 
     # ---- the end -------------------------------------------------------------------------
+
+    @property
+    def gone(self) -> Path:
+        """Where the keys go of rows that the source deleted."""
+        return self.folder / GONE
 
     def finish(self) -> Kept:
         """Everything is there: the load gets its name."""
@@ -280,7 +285,7 @@ class RawWriter(Natural):
 def batches(folder: Path) -> Iterator[pa.RecordBatch]:
     """A load's rows, in the order in which they came. A load without rows gives one empty
     batch, so that its columns are known."""
-    for part in snapshots.parts(folder):
+    for part in parquet.parts(folder):
         file = pq.ParquetFile(part)
         if file.metadata.num_rows == 0:
             yield pa.RecordBatch.from_pylist([], schema=file.schema_arrow)

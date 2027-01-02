@@ -143,9 +143,12 @@ test("L2: the edit form asks for a cursor and a key where the way of loading nee
     await expect(form.getByLabel("Cursor column")).toHaveValue("id");
     await expect(form.getByRole("group", { name: "Key" }).getByRole("checkbox", { name: "id", exact: true })).toBeChecked();
     await form.getByLabel("Cursor column").selectOption("gift_date");
+    await form.getByRole("checkbox", { name: "Remove rows that were deleted in the source" }).check();
     const asked = page.waitForRequest((request) => request.url().endsWith("/plan"));
     await form.getByRole("button", { name: "See what changes" }).click();
-    expect((await asked).postDataJSON()).toEqual({ refreshMode: "merge", cursorField: "gift_date", primaryKey: ["id"] });
+    expect((await asked).postDataJSON()).toEqual({
+      refreshMode: "merge", cursorField: "gift_date", primaryKey: ["id"], removeDeleted: true,
+    });
     // It is a file after all: what the server says is shown at each field, and nothing changed.
     await expect(form.getByRole("alert")).toHaveText(["This table supports: full.", "Choose a cursor column: none available."]);
     await form.getByRole("button", { name: "Cancel" }).click();

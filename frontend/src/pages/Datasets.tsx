@@ -17,7 +17,7 @@ import {
 import { useConfig } from "../lib/config";
 import { suggestedKeep } from "../lib/datasets";
 import { formatNumber, timeAgo } from "../lib/format";
-import { MODE_LABELS } from "../components/dataset/EditDataset";
+import { DeletedField, MODE_LABELS } from "../components/dataset/EditDataset";
 import { KeepField } from "../components/dataset/RawData";
 import {
   Badge, Button, Card, Empty, ErrorNote, Field, Input, PageHeader, ROW, Select, StatusBadge, TD, TH,
@@ -32,6 +32,7 @@ function NewDataset({ connections, onDone }: { connections: Connection[]; onDone
   const [label, setLabel] = useState("");
   const [mode, setMode] = useState<RefreshMode>("full");
   const [cursor, setCursor] = useState("");
+  const [removeDeleted, setRemoveDeleted] = useState(false);
   const [keep, setKeep] = useState<number | null>(null); // null: as suggested
   const create = useCreateDataset();
   const stream = streams.data?.find((s) => s.name === streamName);
@@ -65,6 +66,7 @@ function NewDataset({ connections, onDone }: { connections: Connection[]; onDone
               refreshMode: mode,
               cursorField: mode === "full" ? null : cursor,
               primaryKey: [],
+              ...(mode === "merge" && removeDeleted && { removeDeleted }),
               ...(keep !== null && hasRawData && { rawKeep: keep }),
             },
             { onSuccess: (dataset) => navigate(`/datasets/${dataset.id}`) },
@@ -162,6 +164,7 @@ function NewDataset({ connections, onDone }: { connections: Connection[]; onDone
                 </Select>
               </Field>
             )}
+            {mode === "merge" && <DeletedField id="ds-deleted" checked={removeDeleted} onChange={setRemoveDeleted} />}
             {hasRawData && (
               <KeepField
                 id="ds-raw"

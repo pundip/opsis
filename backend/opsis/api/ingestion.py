@@ -149,6 +149,46 @@ def list_streams(
 # ---- Uploads --------------------------------------------------------------------
 
 
+class FilesIn(BaseModel):
+    """Changes to the files that a connection's tables are made of."""
+
+    add: list[str] = Field(default=[], max_length=500)  # as /api/uploads answers them
+    remove: list[str] = []  # by name
+    named: bool | None = None  # whether a column says which file a row came from
+
+
+@router.post("/connections/{connection_id}/files")
+def change_files(
+    connection_id: uuid.UUID,
+    body: FilesIn,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    actor: Principal = Depends(manage),
+) -> dict[str, Any]:
+    """Add files to a file connection or take some away, and load its datasets again."""
+    connection = connections.get(db, connection_id)
+    using = datasets.of_connection(db, connection)
+    access.require_datasets(db, actor, {dataset.name for dataset in using})
+    try:
+        if any(datasets.is_loading(db, dataset) for dataset in using):
+            message = "The dataset is refreshing now. Try again when it has finished."
+            raise ApiError(409, "refresh_running", message)
+        connections.change_files(
+            db, settings, actor, connection, add=body.add, remove=body.remove, named=body.named
+        )
+    except ApiError:
+        connections.discard_uploads(db, settings, body.add)  # they have to be sent again
+        raise
+    jobs = [datasets.request_refresh(db, actor, dataset) for dataset in using]
+    return {
+        **connections.describe_files(settings, connection),
+        "jobs": [
+            datasets.job_dict(job, dataset_id=str(dataset.id))
+            for job, dataset in zip(jobs, using, strict=True)
+        ],
+    }
+
+
 def _safe_filename(name: str) -> str:
     name = re.sub(r"[^A-Za-z0-9._ -]+", "_", name.replace("\\", "/").split("/")[-1]).strip(" .")
     return name[:150] or "upload"
@@ -207,6 +247,7 @@ class DatasetIn(BaseModel):
     cursorField: str | None = None
     primaryKey: list[str] = []
     columns: list[str] | None = None
+    removeDeleted: bool = False  # of a merge: rows that the source deleted go here too
     # Loads whose raw data is kept: 0 none, -1 all. None: as new datasets do.
     rawKeep: int | None = Field(default=None, ge=raw_data.ALL, le=raw_data.MOST)
     refresh: bool = True  # queue the first refresh straight away
@@ -221,6 +262,7 @@ class DatasetChange(BaseModel):
     cursorField: str | None = None
     primaryKey: list[str] | None = None
     columns: list[str] | None = None  # None: every column, also those the source adds later
+    removeDeleted: bool | None = None
     rawKeep: int | None = Field(default=None, ge=raw_data.ALL, le=raw_data.MOST)
 
     def given(self) -> dict[str, Any]:
@@ -309,6 +351,7 @@ def create_dataset(
         primary_key=body.primaryKey,
         columns=body.columns,
         raw_keep=body.rawKeep,
+        remove_deleted=body.removeDeleted,
     )
     if body.refresh:
         datasets.request_refresh(db, actor, dataset)
