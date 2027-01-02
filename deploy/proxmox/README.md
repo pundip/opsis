@@ -512,7 +512,7 @@ disk, and up to 2 GB of memory while it makes a file. It has no network and no p
 it again every month or so, for Chromium's security fixes:
 
 ```bash
-cd /opt/opsis && docker compose build --pull --no-cache renderer && docker compose up -d
+cd /opt/opsis && docker compose build --pull --no-cache renderer && docker compose up -d renderer
 ```
 
 ## 10. Locked out

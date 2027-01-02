@@ -181,7 +181,7 @@ Chromium gets its security fixes when its image is built again. Do that now and 
 
 ```
 docker compose build --pull --no-cache renderer
-docker compose up -d
+docker compose up -d renderer
 ```
 
 ### Imported visuals

@@ -31,7 +31,7 @@ A demo on made-up data runs beside your stack at **http://localhost:24080/** (Co
 - **The limit, and interactive files on or off:** the card **Exported files** under **Settings**.
 - **Not in the demo:** who may export is set under **Users**, **Export**, and that page is there with sign-in only. The tests in server mode use it.
 
-On your own stack interactive files work. PDF and PNG are not switched on there: they need `FEATURE_STATIC_EXPORT=true` and `render` in `COMPOSE_PROFILES` in your `.env`, and an image of 1.4 GB (README, "Exporting a dashboard").
+On your own stack all three formats work: PDF and PNG were switched on after its upgrade (below).
 
 ### What V7 built
 
@@ -86,9 +86,10 @@ Done at your go-ahead, before the review of V7 itself.
 
 - **The version number** went from 0.1.0 to **2.0.0** with it, as you asked: V7 completes v2, and the number had never been changed. It is at the bottom of the menu, and in the log, backups, exported files and what agents are told. Nothing depends on it: a backup made by 0.1.0 is restored as before (tried). All tests ran again with it: 736 in the backend, 307 in the frontend, 70 of the visual SDK, 16 of the scripts, and the browser tests in all three places (43 at the root, 43 under `/opsis`, 48 in server mode; one is new and checks the number in the menu).
 - **Before:** no job was running, and the database was at revision 0016, the one V7 uses. `python -m opsis backup` wrote `/backups/opsis-20270102-173127.tar` (16.3 MB) into your `opsis_backups` volume; a copy with the same SHA-256 (`67f1b679...a39094`) is in `C:\Users\prakashm\opsis-backups\pre-v7\`. `python -m opsis results-digest` then recorded what every dashboard shows on V6, in `/data/upgrade/results-digest-20270102-063136.json`.
-- **Rebuilt** from `main` at 8c28d73: `docker compose build api` while V6 kept running, then `docker compose up -d --no-build --wait api`. The image has the same layers as the build that was tested. There was no migration to run, and the stack was away for 8.6 seconds. Only the api and config-check containers were recreated; Postgres and proxytest kept running, and sample-mysql stays stopped, as it was. New is a small empty volume, `opsis_render`, which only the renderer would use. The log has no errors.
+- **Rebuilt** from `main` at 8c28d73: `docker compose build api` while V6 kept running, then `docker compose up -d --no-build --wait api`. The image has the same layers as the build that was tested. There was no migration to run, and the stack was away for 8.6 seconds. Only the api and config-check containers were recreated; Postgres and proxytest kept running, and sample-mysql stays stopped, as it was. New is a small empty volume, `opsis_render`, which only the renderer uses. The log has no errors.
 - **`results-digest --compare`:** "No result changed" for all 25 results, against that digest, and for the 23 that are also in the one from before V2 (2026-11-28). Kept beside the digests: `results-compared-20270102-063237.json` and `results-compared-v7-with-20261128.json`, each with its `.md`.
 - **Opened read-only through the API:** all 6 dashboards, with no warning, and all 21 saved versions. Each dashboard would be an interactive file of 1.1 to 1.2 MB (measured only, nothing was exported). The MCP server answers.
+- **PDF and PNG switched on** the same day, at your request. Your `.env` has `FEATURE_STATIC_EXPORT=true` now, and `render` in `COMPOSE_PROFILES`; nothing else in it changed. The renderer's image has the same layers as the tested one. `docker compose up -d --no-build --wait api renderer` started it and restarted the api, and the stack was away for 7.7 seconds. The services are named because your `.env` also has the `sample` profile, and sample-mysql is meant to stay stopped. Checked with a PDF and a phone-size picture of the demo dashboard, which took about a second each and are in your audit log; no result changed. To switch it off again: `FEATURE_STATIC_EXPORT=false`, then `docker compose up -d --no-build api` and `docker compose stop renderer`.
 - **Going back to V6:** the V6 image is kept as `opsis/app:pre-v7`, and there is no migration to undo. Tried on a copy restored from a backup and removed afterwards: V7 exported and saved every dashboard there, and V6 then opened all of them, saved them again, and showed the same results.
 
 ```
@@ -942,7 +943,7 @@ From v1, still open:
 
 ## Exact next step
 
-1. **V7 (export)** is built and waits for your review: ADR-044, and the points under "To report at the review". Your stack runs it since 2027-01-02. PDF and PNG are not switched on there: that needs two lines in your `.env` and the renderer's image. V7 is the last milestone of v2.
+1. **V7 (export)** is built and waits for your review: ADR-044, and the points under "To report at the review". Your stack runs it since 2027-01-02, with PDF and PNG. V7 is the last milestone of v2.
 2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
 3. **Still yours from M8**, unchanged: the three steps below.
 
