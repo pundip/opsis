@@ -16,6 +16,7 @@ import {
   type QueryResult,
   RELATIVE_RANGES,
   type SemanticQuery,
+  overlapText,
   useModel,
   useModelVersions,
   useRestoreModelVersion,
@@ -346,6 +347,7 @@ function Results({ result, config }: { result: QueryResult; config: AppConfig })
           </span>
         )}
       </p>
+      {result.overlap && <p className="mb-2 text-xs text-zinc-500">{overlapText(result.columns, result.overlap)}</p>}
       <div className="max-h-96 overflow-auto rounded-md border border-zinc-200 dark:border-zinc-800">
         <table className="w-full border-separate border-spacing-0 text-sm">
           <thead>

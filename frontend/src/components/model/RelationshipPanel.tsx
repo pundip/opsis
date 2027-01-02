@@ -145,9 +145,12 @@ function Settings({
 }) {
   const many = labelOf(model, rel.from.table);
   const one = labelOf(model, rel.to.table);
+  const several = rel.cardinality === "many_to_many";
+  const counted = (from: string, to: string) =>
+    `${from} can then be grouped by the fields of ${to}. A row counts once for each of its values, and once in the total.`;
   return (
     <div className="space-y-3">
-      <Field label="Cardinality" htmlFor="rel-cardinality">
+      <Field label="Cardinality" htmlFor="rel-cardinality" hint={several ? counted(many, one) : undefined}>
         <Select
           id="rel-cardinality"
           value={rel.cardinality}
@@ -157,13 +160,20 @@ function Settings({
             Many to one: many {many} rows to one {one} row
           </option>
           <option value="one_to_one">One to one</option>
+          <option value="many_to_many">
+            Many to many: a {many} row can match several {one} rows, and the other way round
+          </option>
         </Select>
       </Field>
-      <Field label="Filters" htmlFor="rel-cross">
+      <Field label="Filters" htmlFor="rel-cross" hint={rel.crossFilter === "both" ? counted(one, many) : undefined}>
         <Select
           id="rel-cross"
           value={rel.crossFilter}
           onChange={(e) => {
+            if (e.target.value === "turned") {
+              onChange({ ...rel, from: rel.to, to: rel.from, crossFilter: "single", securityFilter: "single" });
+              return;
+            }
             const crossFilter = e.target.value as FullRelationship["crossFilter"];
             // Security can travel both ways only when filters do.
             onChange({ ...rel, crossFilter, securityFilter: crossFilter === "single" ? "single" : rel.securityFilter });
@@ -172,6 +182,12 @@ function Settings({
           <option value="single">
             One way: filters on {one} filter {many}
           </option>
+          {/* Neither side of a many-to-many relationship is the one side, so either can filter. */}
+          {several && (
+            <option value="turned">
+              One way: filters on {many} filter {one}
+            </option>
+          )}
           <option value="both">Both ways: filters on {many} also filter {one}</option>
         </Select>
       </Field>
@@ -311,11 +327,13 @@ function NewRelationship({ model, start, onClose, onSaved }: { model: WorkspaceM
       <ErrorNote error={check.error} />
       {checked && draft && (
         <>
-          <p className="text-sm">
-            <span className="font-medium">{labelOf(model, checked.relationship.from.table)}</span> is the many side and{" "}
-            <span className="font-medium">{labelOf(model, checked.relationship.to.table)}</span> the one side
-            {checked.swapped ? " (swapped: the second key is the unique one)" : ""}.
-          </p>
+          {checked.relationship.cardinality !== "many_to_many" && (
+            <p className="text-sm">
+              <span className="font-medium">{labelOf(model, checked.relationship.from.table)}</span> is the many side and{" "}
+              <span className="font-medium">{labelOf(model, checked.relationship.to.table)}</span> the one side
+              {checked.swapped ? " (swapped: the second key is the unique one)" : ""}.
+            </p>
+          )}
           <Evidence check={checked} />
           <Settings model={model} rel={draft} onChange={setDraft} />
           <p className="text-xs text-zinc-500">{checked.note} It is saved as {checked.id}.</p>

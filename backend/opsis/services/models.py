@@ -28,7 +28,7 @@ from opsis.db.models import Dataset, SemanticModelVersion, Snapshot, User, Works
 from opsis.errors import ApiError
 from opsis.semantic import model as semantic
 from opsis.semantic import workspace as ws
-from opsis.semantic.relationships import grouping_steps, shortest_paths
+from opsis.semantic.relationships import usable
 from opsis.services import model_yaml
 from opsis.services import workspace_model as wm
 from opsis.settings import Settings
@@ -114,20 +114,24 @@ def _fields(table: str, model: semantic.Model, related: bool) -> list[dict[str, 
 
 def fields_of(state: wm.State, allowed: wm.Visible, table: str) -> list[dict[str, Any]]:
     """The fields a query on `table` can use: its own, and the dimensions of every
-    table it reaches through active many-to-one relationships by one shortest path
-    (never through a restricted dataset, and none of a table the person may not use)."""
+    table it reaches through active many-to-one relationships, or whose filters reach it,
+    by one shortest path (never through a restricted dataset, and none of a table the
+    person may not use). `several` marks those of which one row may have several values."""
     entry = state.effective["tables"].get(table)
     if entry is None or table not in allowed:
         return []
     fields = _fields(table, semantic.parse_model(table, entry), related=False)
     restricted = {n for n, d in state.datasets.items() if d.restricted}
     relationships = ws.relationships_of(state.effective)
-    reach = shortest_paths(table, grouping_steps(relationships), blocked=restricted)
-    for other in sorted(reach.paths, key=lambda t: (len(reach.paths[t]), t)):
+    paths = usable(table, relationships, restricted).paths
+    for other in sorted(paths, key=lambda t: (len(paths[t]), t)):
         other_entry = state.effective["tables"].get(other)
         if other_entry is None or other not in allowed or other not in state.datasets:
             continue
-        fields += _fields(other, semantic.parse_model(other, other_entry), related=True)
+        found = _fields(other, semantic.parse_model(other, other_entry), related=True)
+        if any(step.spreads for step in paths[other]):
+            found = [{**entry, "several": True} for entry in found]
+        fields += found
     return fields
 
 

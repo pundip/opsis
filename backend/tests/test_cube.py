@@ -20,6 +20,7 @@ from typing import Any
 import duckdb
 import pytest
 
+from opsis.dashboards.tables import Tables
 from opsis.errors import ApiError
 from opsis.query.duckdb_engine import DuckDBEngine
 from opsis.query.engine import TableRef
@@ -303,6 +304,10 @@ def test_a_cube_answers_as_the_query_does_for_any_choice(tmp_path: Path, rules: 
 
         if ask(own) is None:
             continue  # the model does not allow this tile
+        reaches = Tables(workspace.models, workspace.relationships).reaches
+        blocks = reaches.blocks(measures)
+        if any(reaches.across(b, ref.partition(".")[0]) for b in blocks for ref, _ in groups):
+            continue  # a file leaves such a tile as it is (ADR-052)
         read = reader(workspace, user)
         (shape,) = read.shapes(own, list(needs.values()))
         try:

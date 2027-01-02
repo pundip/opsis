@@ -1107,3 +1107,29 @@ So a network of its own is not enough, above all on a laptop, where Opsis asks n
 - **One table in which each row says from when to when it held.** It is smaller when little changes, but it needs a key, and every old version would have to be put together from it first.
 - **Bringing back a transform's table:** the next build would replace it. Its definition has versions of its own, which can be brought back.
 - **The rules of that day for old versions:** somebody who may no longer see a region would still see it in them.
+
+## ADR-052: A row counts once for each of its values
+- **Status:** built in L8, for your review.
+
+**Decision:** a relationship can be many-to-many (`cardinality: many_to_many`). Grouped by a field of the other side, a row counts once for each different value it is related to. Without that grouping each row counts once, so the grand total is right, and the values can add up to more than it. The visual then says so.
+
+**As built:**
+- **What a value shows is what a filter on that value shows.** This one rule settles the rest: a row that is related to the same value twice counts once for it, and a click on a bar gives the bar's number everywhere else.
+- **Direction:** filters go from `to` to `from`, as in every relationship, so `from` can be grouped by the fields of `to`. With `crossFilter: both` it is also the other way round.
+- **Back along a relationship that filters both ways** a table can now be grouped too, as in Power BI. So a table in between (people, memberships, programs) needs no many-to-many relationship: give the one between memberships and people `crossFilter: both`, and people can be grouped by program. Before, Opsis refused that question.
+- **Nothing that worked before changes.** A table that is reached many-to-one is always read that way, however long the path. Only a table that is not reached so is read in the new way, along the path that its filters take, and never through a restricted table.
+- **Rows without a match** in a many-to-many relationship stay, with empty fields, or are left out, as `joinType` says. A filter for empty values finds the same rows. Back along a relationship that filters both ways, only rows with a match are found, as for its filters.
+- **How:** the tables behind the first step that can find several rows are read together, as each key with each of its different values once, and joined to the base table. Filters on those tables go in there. Everything else is as before.
+- **Row-level security** needed no change: rules travel as `EXISTS`, which never multiplies rows.
+- **The note** (`overlap` in the answer) is there only when a row on the screen does count for several values, and only for sums, counts and distinct counts. A filter to one value makes it go away.
+- **Suggestions and checks** say many-to-many where neither key is unique, and what that means for the numbers. There is no warning about repeated keys then, as they are meant to repeat.
+
+**Cost:** on 10 million gifts, by a tag from a short list took 0.2 seconds, and by program through 3 million memberships 0.7 seconds, within the memory limit for queries (1 GB). Grouping by a field of the table itself took under 0.1.
+
+**Good to know**
+- **Exported interactive files** cannot work this out. A tile that is grouped, or can be filtered, through a many-to-many relationship always shows what it shows now, and says so. Filters and slicers that are kept as they are do not count, so keeping them makes the other tiles work.
+- The older per-table model page leaves many-to-many relationships alone and does not show them.
+
+**Not chosen**
+- **Sharing a row out** among its values (half a gift for each of two tags): the total would add up, but no value would be what a filter on it shows, and no count would be a whole number.
+- **A hidden table in between,** as Power BI makes for two lists that repeat: it would be one more thing to explain, and gives the same numbers.

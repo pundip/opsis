@@ -39,7 +39,7 @@ def test_the_engine_is_tested_with_what_the_server_answers_now() -> None:
     """When this fails because a rule was meant to change, write the cases again (the
     docstring of `offline_cases.py` says how) and run the engine's tests."""
     kept = json.loads(gzip.decompress(offline_cases.KEPT.read_bytes()))
-    made = json.loads(gzip.decompress(offline_cases.written(offline_cases.make(16, 1))))
+    made = json.loads(gzip.decompress(offline_cases.written(offline_cases.make(16, 3))))
     for name, rules in made["rules"].items():
         assert kept["rules"][name] == rules, name
     assert len(kept["dashboards"]) == len(made["dashboards"])

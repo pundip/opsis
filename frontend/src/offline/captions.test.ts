@@ -7,12 +7,12 @@ const about = {
   calendar: { timezone: "Australia/Melbourne", weekStart: "monday", fiscalYearStartMonth: 7, fiscalYearLabel: "fy_end_year" },
 } as const;
 const item = (id: string, page?: string): Item => ({ id, visual: "bar", page, position: { x: 0, y: 0, w: 6, h: 4 } });
-const items = [item("a", "one"), item("b", "one"), item("kept", "one"), item("text", "two"), item("text2", "two")];
+const items = [item("a", "one"), item("b", "one"), item("kept", "one"), item("text", "two"), item("text2", "two"), item("tags", "two")];
 const spec: Spec = { specVersion: 2, title: "T", layout: { columns: 12, rowHeight: 40 }, pages: [{ id: "one", title: "1" }, { id: "two", title: "2" }], items };
 const model = {
   spec,
   asAt: { a: "2027-01-01T19:30+00:00", b: "2026-12-31T22:00+00:00", kept: "2027-01-01T19:30+00:00" },
-  still: { kept: "kept", text: "empty", text2: "formula" },
+  still: { kept: "kept", text: "empty", text2: "formula", tags: "several" },
 };
 const view = (interactive: boolean) => ({ interactive, layout: "desktop", page: null, pages: "all" }) as const;
 const captions = new Captions(about, view(true), model, (id) => id === "b" || id === "kept");
@@ -37,6 +37,7 @@ describe("what an exported file says", () => {
     expect(captions.tile(items[1]!)).toContain("Numbers marked ≈ are within about 2%.");
     expect(captions.tile(items[2]!)).toMatch(/Kept as it was: filters and slicers do not change it\.$/);
     expect(captions.tile(items[4]!)).toMatch(/a file cannot work out its formula\.$/);
+    expect(captions.tile(items[5]!)).toMatch(/a file cannot work out a many-to-many relationship\.$/);
   });
 
   it("nothing of that where nobody can choose anything: in a PDF or a picture", () => {

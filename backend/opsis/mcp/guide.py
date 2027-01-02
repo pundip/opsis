@@ -37,7 +37,9 @@ pick a measure. If the one you need is missing, add it with patch_semantic_model
 - **Field ref**: always `dataset.field`. Take refs from describe_dataset.
 - **Relationship**: links two tables, from the many side to the one side (`gifts.donor_id` to \
 `donors.id`). A visual on gifts may group by `donors.region` through it. get_workspace_model \
-lists the relationships.
+lists the relationships. Where a row can have several values of a field (describe_dataset marks \
+it `severalPerRow`), it counts once for each of them, so the parts can add up to more than the \
+total.
 
 ## A dashboard spec
 ```json
@@ -153,7 +155,10 @@ get_workspace_model gives the tables, the relationships and the model's `version
 `base_version`:
 - link two tables: `{"op": "add", "path": "/relationships/gifts__donors", "value": {"from": \
 {"table": "gifts", "columns": ["donor_id"]}, "to": {"table": "donors", "columns": ["id"]}}}` \
-(`from` is the many side; the key in `to` should be unique)
+(`from` is the many side; the key in `to` should be unique). When both sides repeat, add \
+`"cardinality": "many_to_many"`: `from` can then be grouped and filtered by the fields of `to`. \
+For a table in between (memberships, with `person_id` and `program_id`), relate it to both \
+many-to-one and give the one to people `"crossFilter": "both"`: people then group by programs
 - add a measure: `{"op": "add", "path": "/tables/gifts/measures/avg_amount", "value": \
 {"agg": "avg", "column": "amount", "label": "Average gift"}}`
 validate_workspace_model checks a change without saving it. Tell the user about any `warnings`.

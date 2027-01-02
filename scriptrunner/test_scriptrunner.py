@@ -11,6 +11,7 @@ import io
 import json
 import os
 import socket
+import sys
 import textwrap
 import unittest
 from pathlib import Path
@@ -352,4 +353,8 @@ class Packages(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=1)
+    passed = unittest.main(verbosity=1, exit=False).result.wasSuccessful()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # As harness.py ends: a library's threads can bring a process down while it ends.
+    os._exit(0 if passed else 1)

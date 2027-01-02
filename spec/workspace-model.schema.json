@@ -231,17 +231,17 @@
       "additionalProperties": false,
       "required": ["from", "to"],
       "properties": {
-        "from": { "$ref": "#/$defs/relationshipEnd", "description": "The many side (either side of a one-to-one): drawn with *." },
-        "to": { "$ref": "#/$defs/relationshipEnd", "description": "The one side: its key should be unique, and a warning says how many values repeat. Drawn with 1." },
+        "from": { "$ref": "#/$defs/relationshipEnd", "description": "The many side (either side of a one-to-one): drawn with *. In a many-to-many relationship, the table that filters travel to, and that can be grouped by the other's fields." },
+        "to": { "$ref": "#/$defs/relationshipEnd", "description": "The one side: its key should be unique, and a warning says how many values repeat. Drawn with 1, or with * in a many-to-many relationship." },
         "cardinality": {
-          "enum": ["many_to_one", "one_to_one"],
+          "enum": ["many_to_one", "one_to_one", "many_to_many"],
           "default": "many_to_one",
-          "description": "Many-to-many is on the backlog (ADR-031)."
+          "description": "many_to_many: both sides repeat. Grouped by a field of the other side, a row counts once for each of its values, and once in the total (ADR-052)."
         },
         "crossFilter": {
           "enum": ["single", "both"],
           "default": "single",
-          "description": "single: filters on the one side filter the many side. both: filters on the many side also filter the one side."
+          "description": "single: filters on the one side filter the many side. both: filters on the many side also filter the one side, which can then be grouped by the many side's fields too: a row counts once for each of its values."
         },
         "securityFilter": {
           "enum": ["single", "both"],
@@ -256,7 +256,7 @@
         "joinType": {
           "enum": ["left", "inner"],
           "default": "left",
-          "description": "left keeps rows of the many side with no match (their fields from the one side are empty). inner drops them, like v1 inner joins and Power BI's Assume referential integrity."
+          "description": "left keeps rows of the `from` table with no match (their fields from the other are empty). inner drops them, like v1 inner joins and Power BI's Assume referential integrity."
         },
         "description": { "type": "string", "maxLength": 1000 }
       },

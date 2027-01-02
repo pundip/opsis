@@ -203,6 +203,9 @@ export interface ItemData {
   rowCount: number;
   truncated: boolean;
   rlsBypassed: boolean;
+  /** The columns of which a row has several values here, so that the parts add up to more
+   * than the total. Left out when no row does. */
+  overlap?: string[];
   comparison?: { mode: string; range: { from: string; to: string }; rows: unknown[][] };
   /** The selected part of the same columns, when the item highlights it (Edit interactions). */
   highlight?: { rows: unknown[][]; truncated: boolean };

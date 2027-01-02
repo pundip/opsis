@@ -222,7 +222,7 @@ def _unknown_field(tables: Tables, bases: Sequence[str], ref: str, kind: str) ->
     near = [base for base in bases if base in tables] or list(tables)
     measures = [f"{table}.{name}" for table in near for name in tables[table].measures]
     dimensions = [f"{table}.{name}" for table in near for name in tables[table].dimensions]
-    reached = set.intersection(*(tables.grouping(base) for base in near)) if bases else set()
+    reached = set.intersection(*(tables.usable(base) for base in near)) if bases else set()
     for other in sorted(reached - set(near)):
         dimensions += [f"{other}.{name}" for name in tables[other].dimensions]
     known = (

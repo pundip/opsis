@@ -20,10 +20,10 @@ from opsis.semantic.model import Model
 from opsis.semantic.relationships import (
     Reach,
     Relationship,
-    filter_steps,
+    filtering_paths,
     grouping_steps,
     shortest_paths,
-    turned,
+    usable,
     with_override,
 )
 
@@ -46,6 +46,7 @@ class Reaches:
         self._by_id = {rel.id: rel for rel in self.relationships}
         self._grouping: dict[Block, Reach] = {}
         self._filtering: dict[Block, Reach] = {}
+        self._usable: dict[Block, Reach] = {}
 
     def _active(self, block: Block) -> tuple[Relationship, ...]:
         override = self._by_id.get(block[1]) if block[1] else None
@@ -61,9 +62,30 @@ class Reaches:
     def filtering(self, block: Block) -> Reach:
         """The tables whose filters reach the block, each with its path from the block."""
         if block not in self._filtering:
-            steps = turned(filter_steps(self._active(block)))
-            self._filtering[block] = shortest_paths(block[0], steps, blocked=self.restricted)
+            self._filtering[block] = filtering_paths(block[0], self._active(block), self.restricted)
         return self._filtering[block]
+
+    def usable(self, block: Block) -> Reach:
+        """The tables whose fields the block can be grouped by: those of `grouping`, and
+        those of which one row may have several values (`relationships.usable`)."""
+        if block not in self._usable:
+            self._usable[block] = usable(block[0], self._active(block), self.restricted)
+        return self._usable[block]
+
+    def across(self, block: Block, table: str) -> bool:
+        """Whether the block can be grouped by `table` with one row in several groups."""
+        return table != block[0] and not self._one_row(block, table)
+
+    def through_many(self, block: Block, table: str) -> bool:
+        """Whether filters on `table` reach the block's rows through a many-to-many
+        relationship, before anything else that may find several rows for one."""
+        path = self.filtering(block).paths.get(table, ())
+        first = next((step for step in path if step.spreads), None)
+        return first is not None and first.forward and not self._one_row(block, table)
+
+    def _one_row(self, block: Block, table: str) -> bool:
+        found = self.grouping(block)
+        return table in found.paths or table in found.ambiguous
 
     def _aggregated(self, ref: str, stack: tuple[str, ...] = ()) -> Iterator[Block]:
         table, _, name = ref.partition(".")
@@ -83,14 +105,16 @@ class Reaches:
         """The blocks the compiler reads these measures in."""
         return list(dict.fromkeys(block for ref in measures for block in self._aggregated(ref)))
 
-    def base(self, tables: Iterable[str]) -> str | None:
+    def base(self, tables: Iterable[str], *, several: bool = False) -> str | None:
         """The first of the tables that reaches all the others many-to-one: the one a
-        query with no measures lists their values from."""
+        query with no measures lists their values from. With `several`, or else the first
+        whose rows can be listed with the others' values, where one may have several."""
         wanted = list(dict.fromkeys(tables))
-        for candidate in wanted:
-            reach = self.grouping((candidate, None))
-            if all(table == candidate or table in reach.paths for table in wanted):
-                return candidate
+        for reached in (self.grouping, self.usable) if several else (self.grouping,):
+            for candidate in wanted:
+                paths = reached((candidate, None)).paths
+                if all(table == candidate or table in paths for table in wanted):
+                    return candidate
         return None
 
     def related(self, blocks: Iterable[Block], tables: Collection[str]) -> bool:

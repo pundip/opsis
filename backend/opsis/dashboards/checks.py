@@ -223,7 +223,7 @@ def _check_filters(add: Add, path: str, item: Mapping[str, Any], tables: Tables)
 
     def check(where: str, ref: str) -> None:
         table = table_of(ref)
-        reached = any(table == base or table in tables.grouping(base) for base in bases)
+        reached = any(table == base or table in tables.usable(base) for base in bases)
         if tables.dimension(ref) is None or not reached:
             add(f"{where}/field", f"{ref!r} is not a dimension that {bases[0]!r} can use.")
 

@@ -1,8 +1,9 @@
 """Relationships between tables, and the paths queries and security take along them
-(ADR-031, ADR-032).
+(ADR-031, ADR-032, ADR-052).
 
 A relationship goes from the many side (`from_table`) to the one side (`to_table`), as
-in Power BI. Queries use the active ones:
+in Power BI. In a `many_to_many` one, both sides repeat, and filters go from `to_table`
+to `from_table` as in the others. Queries use the active ones:
 
 - **Grouping:** a query may group by a field of any table its base table reaches by
   following active relationships from the many side to the one side, any number of
@@ -12,6 +13,10 @@ in Power BI. Queries use the active ones:
 - **Filtering:** a filter on a table that is not on such a path still applies when a
   filter path leads from it to the base table: each step goes from the one side to
   the many side, or the other way along a relationship with `crossFilter: both`.
+- **Grouping where one row has several values:** a field of any other table whose filters
+  reach the base table can be grouped by too, along the path its filters take (`usable`).
+  A row then counts once for each different value it is related to. What a value shows is
+  what a filter on that value shows.
 - **Security (R2):** see `opsis.semantic.security`.
 
 v1's joins become relationships by the migration's rules (`from_v1_joins`): a
@@ -30,19 +35,21 @@ from typing import Any
 from opsis.errors import ApiError
 from opsis.semantic.model import Model
 
-CARDINALITIES = ("many_to_one", "one_to_one")
+MANY_TO_MANY = "many_to_many"
+CARDINALITIES = ("many_to_one", "one_to_one", MANY_TO_MANY)
 
 
 @dataclass(frozen=True)
 class Relationship:
-    """From the many side (`from_table`) to the one side (`to_table`)."""
+    """From the many side (`from_table`) to the one side (`to_table`). Both sides of a
+    many-to-many one repeat: its `from_table` is the one that filters travel to."""
 
     id: str
     from_table: str
     from_columns: tuple[str, ...]
     to_table: str
     to_columns: tuple[str, ...]
-    cardinality: str = "many_to_one"  # many_to_one | one_to_one
+    cardinality: str = "many_to_one"  # many_to_one | one_to_one | many_to_many
     active: bool = True
     join_type: str = "left"  # left | inner
     cross_filter: str = "single"  # single | both
@@ -226,6 +233,11 @@ class Step:
         return self.rel.to_table if self.forward else self.rel.from_table
 
     @property
+    def spreads(self) -> bool:
+        """Whether it may find several rows for one row of its start."""
+        return not self.forward or self.rel.cardinality == MANY_TO_MANY
+
+    @property
     def start_columns(self) -> tuple[str, ...]:
         return self.rel.from_columns if self.forward else self.rel.to_columns
 
@@ -302,11 +314,11 @@ def shortest_paths(
 
 
 def grouping_steps(relationships: Iterable[Relationship]) -> dict[str, list[Step]]:
-    """The steps a query may take to group by another table's fields: along active
-    relationships from the many side to the one side."""
+    """The steps that find one row at most of another table: along active relationships
+    from the many side to the one side. A table reached by them is joined as it is."""
     steps: dict[str, list[Step]] = {}
     for rel in relationships:
-        if rel.active and rel.from_table != rel.to_table:
+        if rel.active and rel.from_table != rel.to_table and rel.cardinality != MANY_TO_MANY:
             steps.setdefault(rel.from_table, []).append(Step(rel, True))
     return steps
 
@@ -322,6 +334,43 @@ def filter_steps(relationships: Iterable[Relationship]) -> dict[str, list[Step]]
         if rel.cross_filter == "both":
             steps.setdefault(rel.from_table, []).append(Step(rel, True))
     return steps
+
+
+def filtering_paths(
+    start: str, relationships: Sequence[Relationship], blocked: Collection[str] = ()
+) -> Reach:
+    """The tables whose filters reach `start`, each with its path from there."""
+    return shortest_paths(start, turned(filter_steps(relationships)), blocked=blocked)
+
+
+def usable(
+    start: str, relationships: Sequence[Relationship], blocked: Collection[str] = ()
+) -> Reach:
+    """The tables whose fields a query on `start` may group by: those it reaches many-to-one,
+    and any other whose filters reach it. The first way comes first, however long it is, so
+    that a relationship of the second kind never changes what a query showed without it."""
+    found = shortest_paths(start, grouping_steps(relationships), blocked=blocked)
+    others = filtering_paths(start, relationships, blocked)
+    known = {*found.paths, *found.ambiguous}
+    return Reach(
+        {**found.paths, **{t: path for t, path in others.paths.items() if t not in known}},
+        {**found.ambiguous, **{t: two for t, two in others.ambiguous.items() if t not in known}},
+    )
+
+
+def two_ways(
+    start: str, relationships: Sequence[Relationship], blocked: Collection[str] = ()
+) -> dict[str, tuple[Path, Path]]:
+    """The tables that a query on `start` cannot group by because two paths are as short as
+    each other, when a model means one to be there: along many-to-one relationships, or
+    through a many-to-many one. (That a filter both ways leads there twice is no fault.)"""
+    plain = shortest_paths(start, grouping_steps(relationships), blocked=blocked).ambiguous
+    return {
+        table: paths
+        for table, paths in usable(start, relationships, blocked).ambiguous.items()
+        if table in plain
+        or any(step.rel.cardinality == MANY_TO_MANY for path in paths for step in path)
+    }
 
 
 def turned(steps: Mapping[str, Sequence[Step]]) -> dict[str, list[Step]]:

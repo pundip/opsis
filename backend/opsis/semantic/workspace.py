@@ -28,6 +28,7 @@ from opsis.semantic import expressions
 from opsis.semantic import model as semantic
 from opsis.semantic.model import Model, Problem, TableContext, schema_problems, schema_validator
 from opsis.semantic.relationships import (
+    MANY_TO_MANY,
     Relationship,
     describe_path,
     grouping_steps,
@@ -36,6 +37,7 @@ from opsis.semantic.relationships import (
     refused_loops,
     relationship_entry,
     shortest_paths,
+    two_ways,
 )
 from opsis.semantic.security import Security, Source
 
@@ -440,11 +442,10 @@ def structure_warnings(
     relationships = relationships_of(full)
     found: list[dict[str, Any]] = []
     restricted = {n for n, d in datasets.items() if d.restricted}
-    steps = grouping_steps(relationships)
     reported: set[tuple[str, str]] = set()
     for table in sorted(full["tables"]):
-        reach = shortest_paths(table, steps, blocked=restricted)
-        for target, (one, other) in sorted(reach.ambiguous.items()):
+        ambiguous = two_ways(table, relationships, restricted)
+        for target, (one, other) in sorted(ambiguous.items()):
             if (table, target) in reported:
                 continue
             reported.add((table, target))
@@ -572,12 +573,16 @@ def from_v1_models(
 
 def _view_ids(document: Mapping[str, Any], table: str) -> list[str]:
     """The relationships one table's v1 view shows as its joins: its active ones, and
-    the inactive ones into it (v1's `one_to_many` joins, turned round)."""
+    the inactive ones into it (v1's `one_to_many` joins, turned round). Many-to-many ones
+    are not among them, as v1 has no such join: they are left as they are."""
     return [
         rid
         for rid, rel in (document.get("relationships") or {}).items()
-        if (rel["from"]["table"] == table and rel.get("active", True))
-        or (rel["to"]["table"] == table and not rel.get("active", True))
+        if rel.get("cardinality") != MANY_TO_MANY
+        and (
+            (rel["from"]["table"] == table and rel.get("active", True))
+            or (rel["to"]["table"] == table and not rel.get("active", True))
+        )
     ]
 
 

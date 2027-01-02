@@ -286,7 +286,7 @@ def _relationship(**extra: Any) -> dict[str, Any]:
     ("schema", "document"),
     [
         ("workspace-model.schema.json", _relationship(securityFilter="both")),
-        ("workspace-model.schema.json", _relationship(cardinality="many_to_many")),
+        ("workspace-model.schema.json", _relationship(cardinality="one_to_many")),
         ("workspace-model.schema.json", {"modelVersion": 2, "tables": {"a": {"label": "A"}}}),
         ("workspace-model.schema.json", {"modelVersion": 1}),
         ("dashboard.schema.json", _dashboard({k: v for k, v in SLICER.items() if k != "slicer"})),

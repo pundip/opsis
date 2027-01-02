@@ -16,7 +16,7 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 | L5 History | Done, waiting for your review |
 | L6 Sensitive datasets and secure erase | Open (one thing to settle first, see L0) |
 | L7 Google Drive and S3-type storage | Open |
-| L8 Many-to-many relationships | Open |
+| L8 Many-to-many relationships | Done, waiting for your review |
 | L9 Large tables and release | Open |
 
 ## How the v3 run works (agreed on 2027-01-02)
@@ -24,6 +24,39 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 - Everything is on the branch `v3-lakehouse`, in the folder `.claude/worktrees/v3-lakehouse`, pushed after each milestone. `main`, your stack on port 8080, your `.env` and the user guide's branch are not touched.
 - The milestones follow each other without a stop, until the work is done or 90% of the week's limit is used. Each has its own commit, so you can review them one by one.
 - Tests in this folder run with `OPSIS_TEST_PROJECT=opsis-v3` and `OPSIS_TEST_PORT_OFFSET=20000`, which keeps them off the other folder's.
+
+## v3, L8: many-to-many relationships (waiting for your review)
+
+Two tables can be related where both sides repeat, and a visual can be grouped by a field of which a row has several values (BUILD_BRIEF_V3 section 10, ADR-052). It needs no database migration, and no question that had an answer before has another one now. It was built before L6 and L7, which need something from you first.
+
+### What L8 built
+
+- **Many to many** as a third kind of relationship on the **Model** page. Opsis finds out by itself when both keys repeat, and the form says what that means for the numbers. You choose which side filters the other, or both.
+- **A row counts once for each of its values, and once in the total.** A gift with the tags City and Culture counts for City and for Culture. What a bar shows is what the dashboard shows after a click on it.
+- **Parts overlap:** a visual says this when its numbers add up to more than the total. A click or a tap on it explains it.
+- **Tables in between** (people, memberships, programs) need nothing new: let filters go both ways between memberships and people, and people can be grouped by program. Before, Opsis refused that.
+- **Row-level security, filters and slicers** travel along these relationships as along the others.
+- **The assistant and other agents** are told which fields can have several values for a row, and when the numbers of an answer add up to more than the total.
+
+### How L8 was checked
+
+- **The brief's "done when":** the answers were compared with plain SQL, for tables, relationships, groups and filters made at random, half of them with row-level security. All of more than 17,000 questions had the same answer, with measures from one table and from two.
+- **A bar and a filter on its value** gave the same number for every value of every field, also for empty ones.
+- **Exported files:** 300 dashboards made at random gave the same answers in the file as on the server. What a file cannot work out stays as it is, and says so (see below).
+- **Speed:** on 10 million gifts, by tag took 0.2 seconds, and by program through 3 million memberships 0.7 seconds.
+- **Do the tests notice mistakes?** I broke the code on purpose in 19 ways, one at a time: values that count twice, rows without a match, filters beside the relationship, row-level security, the note, the model's checks, and exported files. Eighteen were noticed. For the last one, a path that leads through a restricted table, there was no test yet. There is one now.
+- **Faults found and fixed on the way:** when a restricted table was in the way, the message advised to add a relationship that was already there. And one of the test runs for L5 was marked as failed although all its tests had passed, because the script container's test program broke down after its last test. It ends properly now.
+- **Tests:** all 873 backend tests (20 of them new), 337 in the frontend (2 new), and the browser tests in all three places (54 at the root, 54 under `/opsis`, 59 in server mode; 1 new). In the full run the new browser test failed because of a mistake in the test itself. I corrected it and repeated it in all three places.
+
+### What to look at in the review
+
+- The words on the **Model** page when both keys repeat, and the note **Parts overlap** on a visual.
+- Whether a row should count fully for each of its values, as it does now. Sharing it out (half a gift for each of two tags) would make the parts add up, but then no bar would show what a filter on it shows.
+- **Good to know:** in an exported interactive file, a visual that is grouped by such a field, or that can be filtered through a many-to-many relationship, always shows what it showed when the file was made, and says so. If you keep the slicer as it is in the Export dialog, the others work again.
+
+### Docs to update (the user guide, after the review)
+
+- "Joins": many-to-many, tables in between, and **Parts overlap**. "Export": what stays as it is.
 
 ## v3, L5: history (waiting for your review)
 

@@ -33,7 +33,7 @@ from opsis.errors import ApiError
 from opsis.query.engine import CompiledQuery, QueryError
 from opsis.semantic import workspace as ws
 from opsis.semantic.compiler import Source, UserContext, repeated_keys
-from opsis.semantic.relationships import Relationship
+from opsis.semantic.relationships import MANY_TO_MANY, Relationship
 from opsis.semantic.workspace import Workspace
 from opsis.services import query as queries
 from opsis.services import replacements
@@ -87,6 +87,8 @@ def check(
     for rel in workspace.relationships:
         if not shown(rel.id) or rel.from_table not in allowed or rel.to_table not in allowed:
             continue
+        if rel.cardinality == MANY_TO_MANY:
+            continue  # its keys are meant to repeat
         repeated = _repeated_key(settings, runtime, workspace, rel, user)
         if repeated is not None:
             found.append(repeated)

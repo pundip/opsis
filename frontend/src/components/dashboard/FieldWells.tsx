@@ -99,7 +99,7 @@ export function FieldWells({ item, manifest, dataset, datasets, fields, onChange
               <li
                 key={field.ref}
                 draggable
-                title={field.ref}
+                title={field.several ? `${field.ref}: a row can have several of these` : field.ref}
                 onDragStart={(event) => {
                   event.dataTransfer.setData("text/plain", field.ref);
                   event.dataTransfer.effectAllowed = "copy";

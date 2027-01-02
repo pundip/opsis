@@ -19,9 +19,9 @@ def table_of(ref: str) -> str:
 class Tables(Mapping[str, Model]):
     """The tables a dashboard may use, by name, and which others each one reaches.
 
-    - An item's own fields (bindings, its filters) may be dimensions of any table its
-      table reaches through active many-to-one relationships, by one shortest path and
-      never through a restricted table, as queries group (`grouping`).
+    - An item's own fields (bindings, its filters) may be dimensions of any table that its
+      table reaches through active many-to-one relationships, or whose filters reach it, by
+      one shortest path and never through a restricted table, as queries group (`usable`).
     - A filter, a slicer or a selection applies to an item when the model relates its
       field to the item's query (`related`), as the compiler decides it.
 
@@ -42,7 +42,7 @@ class Tables(Mapping[str, Model]):
         )
         self.restricted = frozenset(restricted)
         self.reaches = Reaches(self._models, self.relationships, self.restricted)
-        self._grouping: dict[str, set[str]] = {}
+        self._usable: dict[str, set[str]] = {}
 
     def __getitem__(self, name: str) -> Model:
         return self._models[name]
@@ -53,11 +53,11 @@ class Tables(Mapping[str, Model]):
     def __len__(self) -> int:
         return len(self._models)
 
-    def grouping(self, base: str) -> set[str]:
-        if base not in self._grouping:
-            paths = self.reaches.grouping((base, None)).paths
-            self._grouping[base] = {t for t in paths if t in self._models and t != base}
-        return self._grouping[base]
+    def usable(self, base: str) -> set[str]:
+        if base not in self._usable:
+            paths = self.reaches.usable((base, None)).paths
+            self._usable[base] = {t for t in paths if t in self._models and t != base}
+        return self._usable[base]
 
     def dimension(self, ref: str) -> Dimension | None:
         model = self._models.get(table_of(ref))
@@ -96,7 +96,7 @@ def usable_field(
         return None
     if name in model.dimensions:
         tables = tables_of(models)
-        if bases is None or all(table == b or table in tables.grouping(b) for b in bases):
+        if bases is None or all(table == b or table in tables.usable(b) for b in bases):
             return "dimension", model.dimensions[name]
         return None
     if name in model.measures and (bases is None or table in bases):
@@ -149,7 +149,8 @@ def item_bases(item: Mapping[str, Any], models: Mapping[str, Model]) -> list[str
     measured = list(dict.fromkeys(table_of(ref) for ref in refs if tables.is_measure(ref)))
     if measured:
         return measured
-    base = tables.reaches.base(table_of(r) for r in refs if tables.dimension(r) is not None)
+    named = [table_of(ref) for ref in refs if tables.dimension(ref) is not None]
+    base = tables.reaches.base(named, several=True)
     return [base] if base is not None else []
 
 

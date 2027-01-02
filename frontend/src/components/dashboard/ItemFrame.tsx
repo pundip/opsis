@@ -24,7 +24,7 @@ import { renderers } from "../../visuals/registry";
 import type { Selection } from "../../visuals/sandbox/messages";
 import { Modal } from "../Sheet";
 import { CloseIcon, ExpandIcon } from "../icons";
-import { Caption, Captions, Loading, RlsBadge, TileError, TileMessage } from "./Tile";
+import { Caption, Captions, Loading, OverlapBadge, RlsBadge, TileError, TileMessage } from "./Tile";
 
 const ImportedVisual = lazy(() => import("./ImportedVisual"));
 
@@ -170,6 +170,12 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
   const colours = { borderColor: theme.axis, color: theme.inkSecondary };
   const control = (sides: string) =>
     `rgl-no-drag rounded border text-xs print:hidden ${view === "full" ? "min-h-11 px-3" : `${sides} py-0.5 touch:min-h-10 touch:px-2.5`}`;
+  const badges = (data.data?.rlsBypassed || data.data?.overlap) && (
+    <>
+      {data.data.rlsBypassed && <RlsBadge />}
+      <OverlapBadge data={data.data} />
+    </>
+  );
   const updating = data.isFetching && data.data && <span className="text-xs text-zinc-500">Updating</span>;
   const controls = (
     <>
@@ -216,7 +222,7 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
               Filtering by {own.label} <span aria-hidden>×</span>
             </button>
           )}
-          {data.data?.rlsBypassed && <RlsBadge />}
+          {badges}
           {updating}
         </div>
         <button type="button" aria-label="Close full screen" className="-mr-2 grid size-11 shrink-0 place-items-center self-start" onClick={onClose}>
@@ -225,7 +231,7 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
       </div>
     );
   } else if (view === "phone") {
-    header = (title || data.data?.rlsBypassed) && (
+    header = (title || badges) && (
       <div className={`flex min-h-5 items-center gap-2 ${canOpen ? "mb-4" : "mb-1"}`}>
         <h3 className="mr-auto min-w-0 flex-1 text-sm font-medium" style={{ color: theme.inkSecondary }}>
           {canOpen ? (
@@ -247,11 +253,11 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
             <span className="line-clamp-3 print:line-clamp-none">{title}</span>
           )}
         </h3>
-        {data.data?.rlsBypassed && <RlsBadge />}
+        {badges}
       </div>
     );
   } else {
-    header = (title || canDrill || data.data?.rlsBypassed) && (
+    header = (title || canDrill || badges) && (
       <div className="mb-1.5 flex min-h-5 items-center gap-2">
         <h3
           className="mr-auto truncate text-sm font-medium print:overflow-visible print:whitespace-normal touch:line-clamp-2 touch:whitespace-normal"
@@ -260,7 +266,7 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
         >
           {title}
         </h3>
-        {data.data?.rlsBypassed && <RlsBadge />}
+        {badges}
         {updating}
         {controls}
         {canOpen && (

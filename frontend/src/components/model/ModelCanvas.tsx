@@ -163,7 +163,7 @@ function RelationshipEdge({
   });
   const rel = data?.relationship;
   if (!rel) return null;
-  // Filters travel from the one side (target) to the many side (source).
+  // Filters travel from `to` (target), the one side, to `from` (source).
   const angle = (Math.atan2(sourceY - targetY, sourceX - targetX) * 180) / Math.PI;
   const end = (x: number, y: number, position: Position, text: string) => {
     const right = position === Position.Right;
@@ -191,7 +191,7 @@ function RelationshipEdge({
         )}
       </g>
       {end(sourceX, sourceY, sourcePosition, rel.cardinality === "one_to_one" ? "1" : "*")}
-      {end(targetX, targetY, targetPosition, "1")}
+      {end(targetX, targetY, targetPosition, rel.cardinality === "many_to_many" ? "*" : "1")}
     </>
   );
 }

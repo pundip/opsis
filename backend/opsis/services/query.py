@@ -284,6 +284,7 @@ def execute(
         ) from exc
 
     data = [column.to_pylist() for column in result.table.columns]
+    overlaps = data.pop() if compiled.overlap else []  # not one of the query's own columns
     rows = [[_json(column[i]) for column in data] for i in range(result.row_count)]
     body: dict[str, Any] = {
         "columns": [column_dict(c) for c in columns],
@@ -297,6 +298,10 @@ def execute(
         "rlsBypassed": compiled.rls_bypassed,
         "snapshots": {t.alias: t.snapshot_id for t in compiled.tables},
     }
+    if any(overlaps):
+        # Something here counts for more than one value of these fields, so the numbers add
+        # up to more than the total. The UI says so.
+        body["overlap"] = list(compiled.overlap)
     return compiled, body
 
 

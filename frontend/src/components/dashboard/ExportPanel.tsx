@@ -155,19 +155,23 @@ const Warning = ({ children }: { children: ReactNode }) => (
 
 function Notes({ estimate, spec }: { estimate: Estimate; spec: Spec }) {
   const catalog = useCatalog();
-  const still = new Set(estimate.parts.filter((part) => part.still?.startsWith("formula")).map((part) => part.id));
-  const names = spec.items.filter((item) => still.has(item.id)).map((item) => itemName(item, catalog));
+  const stay = (why: string, text: (names: string) => string) => {
+    const still = new Set(estimate.parts.filter((part) => part.kind === "tile" && part.still?.startsWith(why)).map((part) => part.id));
+    const names = spec.items.filter((item) => still.has(item.id)).map((item) => itemName(item, catalog));
+    if (names.length === 0) return null;
+    return (
+      <p>
+        {text(names.join(", "))} {names.length === 1 ? "It always shows what it shows" : "They always show what they show"} now.
+      </p>
+    );
+  };
   return (
     <>
       {estimate.rlsBypassed && (
         <Warning>Row-level security does not apply to your role, so the file has every row, and not only those that others may see.</Warning>
       )}
-      {names.length > 0 && (
-        <p>
-          A file cannot work out the formula of {names.join(", ")}. {names.length === 1 ? "It always shows" : "They always show"} what{" "}
-          {names.length === 1 ? "it shows" : "they show"} now.
-        </p>
-      )}
+      {stay("formula", (names) => `A file cannot work out the formula of ${names}.`)}
+      {stay("several", (names) => `A file cannot work out the many-to-many relationship that ${names} can be grouped or filtered through.`)}
       {estimate.approximate.length > 0 && (
         <p>
           To keep the file small, {estimate.approximate.map(fieldName).join(", ")} will be within about 2% once something else is chosen in it.

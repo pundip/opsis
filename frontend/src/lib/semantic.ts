@@ -28,6 +28,8 @@ export interface Field {
   dataset: string;
   grains?: Grain[];
   format?: string | null;
+  /** One row of the table being asked about can have several of these values. */
+  several?: boolean;
 }
 
 /** Something a model saves with, but that may give surprising numbers or access. */
@@ -90,6 +92,12 @@ export interface ResultColumn {
   grain: Grain | null;
 }
 
+/** What is said where one row counts for several of the values beside each other. */
+export function overlapText(columns: ResultColumn[], overlap: string[]): string {
+  const names = overlap.map((name) => `more than one ${columns.find((c) => c.name === name)?.label ?? name}`);
+  return `One row can count for ${names.join(" and ")}, so these numbers add up to more than the total.`;
+}
+
 export interface QueryResult {
   columns: ResultColumn[];
   rows: unknown[][];
@@ -98,6 +106,7 @@ export interface QueryResult {
   elapsedMs: number;
   cacheHit: boolean;
   rlsBypassed: boolean;
+  overlap?: string[];
   sql?: string;
 }
 

@@ -31,14 +31,14 @@ from opsis.errors import ApiError
 from opsis.query.engine import CompiledQuery, QueryError, TableRef
 from opsis.semantic import workspace as ws
 from opsis.semantic.relationships import (
+    MANY_TO_MANY,
     Path,
     Relationship,
     describe_path,
-    grouping_steps,
     new_id,
     refused_loops,
     relationship_entry,
-    shortest_paths,
+    two_ways,
 )
 from opsis.semantic.security import Source, UserContext, key_value, snapshot_scan
 from opsis.semantic.workspace import Workspace
@@ -298,12 +298,11 @@ def overlap(
 def _ambiguous(
     relationships: Sequence[Relationship], tables: Collection[str], blocked: Collection[str]
 ) -> dict[tuple[str, str], tuple[Path, Path]]:
-    steps = grouping_steps(relationships)
-    found: dict[tuple[str, str], tuple[Path, Path]] = {}
-    for table in sorted(tables):
-        for target, paths in shortest_paths(table, steps, blocked=blocked).ambiguous.items():
-            found[(table, target)] = paths
-    return found
+    return {
+        (table, target): paths
+        for table in sorted(tables)
+        for target, paths in two_ways(table, relationships, blocked).items()
+    }
 
 
 def inactive_reason(
@@ -479,7 +478,7 @@ def check_pair(
             f"{_named(one, one_columns)} and {_named(many, many_columns)} are both unique"
         )
     else:
-        cardinality = "many_to_one"
+        cardinality = "many_to_one" if one_stats.unique else MANY_TO_MANY
         if one_stats.unique:
             evidence.append(f"{_named(one, one_columns)} is unique")
         else:
@@ -487,9 +486,11 @@ def check_pair(
                 {
                     "code": "no_unique_side",
                     "message": f"Neither {_named(a_table, a_columns)} nor "
-                    f"{_named(b_table, b_columns)} is unique, so this would be many-to-many, "
-                    "which Opsis does not support yet: totals would count rows more than "
-                    "once. Relate on columns that pick out one row on one side.",
+                    f"{_named(b_table, b_columns)} is unique, so this is many-to-many: a row of "
+                    f"{many!r} can match several rows of {one!r}. Grouped by a field of "
+                    f"{one!r}, it counts once for each of its values, and once in the total. "
+                    "If you meant each row to match one, relate on columns that pick out one "
+                    "row on one side.",
                 }
             )
     if swapped:

@@ -129,9 +129,11 @@ describe("the same answers as the server", () => {
 
   /** Everything that is not as Opsis shows it, in words. */
   async function differences(engine: Engine, item: Item, state: Model["state"], shown: Shown): Promise<string[]> {
-    const { spec, still, kept } = engine.model;
+    const { spec, still, kept, parts } = engine.model;
     const offered = isSlicer(item);
-    if (offered ? kept.slicers.includes(selectionKey(item)) : item.id in still) {
+    // One that lists a field of which a row may have several values offers what it did.
+    const static_ = offered && !shown.error && !(item.id in parts.slicer);
+    if (static_ || (offered ? kept.slicers.includes(selectionKey(item)) : item.id in still)) {
       left++; // it stays as it was
       return [];
     }

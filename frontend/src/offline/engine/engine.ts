@@ -113,6 +113,8 @@ export class Engine implements Offline {
     const item = this.itemOf(slicerId)!;
     // One that stays as it was has no list of its other values in the file.
     if (this.fixed(slicerId)) return { kind: "values", values: [], truncated: false, label: part?.labels[0] ?? null };
+    // One that lists what it did when the file was made has nothing for each of its values.
+    if (!part && path.length > 0) return { kind: "values", values: [], truncated: false };
     if (!part || (path.length === 0 && !search && this.asAtFirst(item, state))) return asItWas(this.model.answers.slicer[slicerId]);
     const cube = await this.cube(part.cubes[0]!);
     return this.inTurn(() => this.offerOf(item, part, cube, state, path, search));

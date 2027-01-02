@@ -389,6 +389,8 @@ def describe_dataset(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any
                 entry["grains"] = item.get("grains") or []
             if owner != dataset.name:
                 entry["fromDataset"] = owner
+                if item.get("several"):
+                    entry["severalPerRow"] = True
                 joined.append(entry)
                 continue
             values = samples.get(column_of.get(name, name))
@@ -422,6 +424,11 @@ def describe_dataset(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any
             '{"field": "' + _first_time(dimensions, dataset.name) + '", "grain": "month"}.'
         ),
     }
+    if any(entry.get("severalPerRow") for entry in joined):
+        result["usage"] += (
+            " One row can have several values of a field marked severalPerRow: it counts once "
+            "for each of them, so the parts can add up to more than the total."
+        )
     raw_name = (detail.get("raw") or {}).get("sqlName")
     if raw_name and not restricted:
         result["rawData"] = raw_name
@@ -845,6 +852,15 @@ def run_query(ctx: ToolContext, db: Session, args: dict[str, Any]) -> Any:
         result["note"] = (
             f"Only the first {body['rowCount']} rows are shown. Add filters, a date range, "
             "a sort and a smaller limit to get the rows that matter."
+        )
+    if body.get("overlap"):
+        fields = " and ".join(body["overlap"])
+        result["note"] = " ".join(
+            [
+                *([result["note"]] if "note" in result else []),
+                f"A row can count for more than one value of {fields} here, so these numbers add "
+                "up to more than the total. For the total, run the query without that field.",
+            ]
         )
     return result
 

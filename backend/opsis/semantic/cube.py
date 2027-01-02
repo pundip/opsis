@@ -192,6 +192,11 @@ class _CubeCompiler(_Compiler):
         table = need.ref.partition(".")[0]
         return block.reaches(table) or table in self._filtered_by(block).paths
 
+    def _through_many(self, block: _Block, table: str) -> bool:
+        path = self._filtered_by(block).paths.get(table, ())
+        first = next((step for step in path if step.spreads), None)
+        return first is not None and first.forward
+
     def _drops(self, block: _Block, need: Need) -> bool:
         """Whether joining the field's table leaves rows out."""
         path = block.reach.paths.get(need.ref.partition(".")[0], ())
@@ -275,6 +280,8 @@ class _CubeCompiler(_Compiler):
         tree = _Tree()
         for condition in conditions:
             if not all(block.reaches(table) for table in condition.tables):
+                if self._through_many(block, condition.tables[0]):
+                    continue  # no list has fields of that side (see exports/plan.py)
                 node = self._node(tree, block, condition.tables[0])
                 if node is not None:
                     node.conditions.extend(condition.build({node.table: node.alias}) or [])

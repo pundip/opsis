@@ -11,7 +11,7 @@ import { TablePanel } from "../components/model/TablePanel";
 import { ProblemList, WarningList } from "../components/model/lists";
 import { Button, Card, ErrorNote, PageHeader } from "../components/ui";
 import type { Me } from "../lib/config";
-import { complete, describeRelationship, useWorkspaceModel } from "../lib/workspaceModel";
+import { CARDINALITIES, complete, describeRelationship, useWorkspaceModel } from "../lib/workspaceModel";
 
 const ModelCanvas = lazy(() => import("../components/model/ModelCanvas"));
 
@@ -145,7 +145,7 @@ export function ModelView({ me }: { me: Me }) {
                       <span className="font-mono text-xs text-zinc-500">{id}</span>
                       <span>{describeRelationship(rel)}</span>
                       <span className="text-xs text-zinc-500">
-                        {full.cardinality === "one_to_one" ? "one to one" : "many to one"}
+                        {CARDINALITIES[full.cardinality]}
                         {full.crossFilter === "both" ? ", filters both ways" : ""}
                         {full.securityFilter === "both" ? ", security both ways" : ""}
                         {full.active ? "" : ", inactive"}

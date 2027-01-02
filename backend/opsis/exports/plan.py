@@ -8,6 +8,10 @@ dashboard is open is worked out here once, for every tile, slicer and filter:
   everything that can filter it, at the coarsest grain of dates that will do;
 - how its measures, limits and comparison are worked out from them.
 
+A cube has each row once. So what counts a row for several values of a field (ADR-052)
+stays as it is now: a tile that is grouped that way, or that something in the file could
+filter through a many-to-many relationship.
+
 What a person chose to keep as it is now ("fixed") is applied here, in SQL, like a tile's
 own filters, and is not in the cubes. That is how a file that is too big is made smaller.
 """
@@ -24,7 +28,14 @@ from opsis.dashboards import interactions, slicers
 from opsis.dashboards import spec as specs
 from opsis.dashboards.interactions import FILTER, Reaching
 from opsis.dashboards.manifests import Manifest, can, manifest_of
-from opsis.dashboards.tables import Tables, bound_fields, filter_fields, item_bases
+from opsis.dashboards.tables import (
+    Tables,
+    bound_fields,
+    filter_fields,
+    item_bases,
+    item_blocks,
+    table_of,
+)
 from opsis.errors import ApiError
 from opsis.exports.formulas import NotOffline, tree_of
 from opsis.semantic.calendar import CalendarConfig
@@ -173,6 +184,9 @@ class Planner:
         ]
         # What a tile that stays as it is shows cannot be chosen from.
         self.still = {part.id for _, part in tiles if part.still is not None}
+        for part in [p for item, p in tiles if p.still is None and self._chosen_through_many(item)]:
+            part.still = "several"
+        self.still = {part.id for _, part in tiles if part.still is not None}
         for item, part in tiles:
             if part.still is None:
                 self._data(item, part)
@@ -260,6 +274,9 @@ class Planner:
         except NotOffline as exc:
             part.still = f"formula: {exc}"
             return part
+        if self._grouped_across(item, query):
+            part.still = "several"
+            return part
         groups = [[ref, None] for ref in query.get("dimensions") or []]
         time = query.get("timeDimension")
         if time is not None:
@@ -283,6 +300,35 @@ class Planner:
         if query.get("sort"):
             part.file["sort"] = query["sort"]
         return part
+
+    def _grouped_across(self, item: Item, query: Mapping[str, Any]) -> bool:
+        """Whether a row of a tile may count for several values of a field it is grouped by."""
+        blocks, reaches = item_blocks(item, self.tables), self.tables.reaches
+        fields = [*(query.get("dimensions") or [])]
+        if query.get("timeDimension") is not None:
+            fields.append(query["timeDimension"]["field"])
+        return any(reaches.across(block, table_of(ref)) for block in blocks for ref in fields)
+
+    def _chosen_through_many(self, item: Item) -> bool:
+        """Whether something in the file can filter a tile through a many-to-many
+        relationship. What is kept as it is now cannot, as nobody can choose it."""
+        reach = interactions.reaching(self.spec, item, self.tables, self.known)
+        refs = [
+            self.controls[name]["field"]
+            for name in reach.controls
+            if name not in self.keep.controls
+        ]
+        for key, (slicer, _) in reach.slicers.items():
+            if key not in self.keep.slicers:
+                refs += [level.field for level in slicers.levels(slicer)]
+        for source, (_, fields) in reach.visuals.items():
+            if source not in self.still:
+                refs += fields
+        return self._through_many(item, refs)
+
+    def _through_many(self, item: Item, refs: Iterable[str]) -> bool:
+        blocks, reaches = item_blocks(item, self.tables), self.tables.reaches
+        return any(reaches.through_many(block, table_of(ref)) for block in blocks for ref in refs)
 
     def _measures(self, query: Mapping[str, Any]) -> dict[str, Any]:
         """The formula of each measure a query shows or filters by."""
@@ -385,6 +431,8 @@ class Planner:
             listing = slicers.options(slicer)["type"] not in ("between", "date")
             if not slicer.get("filters") or not listing or not bases:
                 return None
+            if self._spread(slicer):
+                return None
             found.append({"dataset": bases[0], "filters": slicer["filters"]})
         return found
 
@@ -457,7 +505,10 @@ class Planner:
         if slicers.selection_key(slicer) in self.keep.slicers:
             part.still = "kept"
             return part
-        reach = interactions.reaching(self.spec, slicer, self.tables, self.known)
+        if self._spread(slicer):
+            part.still = "several"  # it goes on offering what it offers now
+            return part
+        reach = self._narrowing(slicer)
         fields = _Fields(self)
         fixed = [*(slicer.get("filters") or []), *self._reached(reach, part, fields)]
         bounds: tuple[Need, ...] = ()
@@ -472,6 +523,32 @@ class Planner:
         except ApiError:
             part.still = "error"
         return part
+
+    def _spread(self, slicer: Item) -> bool:
+        """Whether a row may have several values of a field that a slicer lists."""
+        reaches, blocks = self.tables.reaches, item_blocks(slicer, self.tables)
+        tables = [table_of(level.field) for level in slicers.levels(slicer)]
+        return any(reaches.across(block, table) for block in blocks for table in tables)
+
+    def _narrowing(self, slicer: Item) -> Reaching:
+        """What can narrow what a slicer offers. In a file, nothing does so through a
+        many-to-many relationship: it then offers more, and none of it is wrong."""
+        found = interactions.reaching(self.spec, slicer, self.tables, self.known)
+        return replace(
+            found,
+            controls=tuple(
+                name
+                for name in found.controls
+                if name in self.keep.controls
+                or not self._through_many(slicer, [self.controls[name]["field"]])
+            ),
+            slicers={
+                key: (one, how)
+                for key, (one, how) in found.slicers.items()
+                if key in self.keep.slicers
+                or not self._through_many(slicer, [level.field for level in slicers.levels(one)])
+            },
+        )
 
     def _options(self, control: Mapping[str, Any]) -> Part:
         """What a filter of the filter bar lists. Nothing else that is chosen narrows it, so

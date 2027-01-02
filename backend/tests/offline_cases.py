@@ -12,7 +12,7 @@ be equal. `offline_cases.json.gz` beside this file has a few of them, and
 `test_offline_cases.py` checks that they are still what the server answers. To write it
 again, and to ask many more (the engine's tests read OPSIS_CASES):
 
-    python -m tests.offline_cases 16 1 > tests/offline_cases.json.gz
+    python -m tests.offline_cases 16 3 > tests/offline_cases.json.gz
     python -m tests.offline_cases 300 2 > /tmp/more.json.gz
 """
 

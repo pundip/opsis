@@ -46,6 +46,10 @@ class CompiledQuery:
     # caller knows them: SQL that people wrote is built with its inputs' files listed.
     # None: the files the query's own read_parquet calls name, each a snapshot file.
     files: tuple[str, ...] | None = None
+    # The grouped fields of which one row may have several values (ADR-052). The result
+    # then has a last column, not among the query's own, that says for each row whether
+    # something in it also counts for another.
+    overlap: tuple[str, ...] = ()
 
     def cache_key(self) -> str:
         """Identifies the result. The SQL already contains everything that can

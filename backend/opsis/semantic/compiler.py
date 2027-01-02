@@ -1,6 +1,6 @@
 """Compile a semantic query into DuckDB SQL, as a sqlglot syntax tree.
 
-Rules (brief section 6, ADR-031 and ADR-032):
+Rules (brief section 6, ADR-031, ADR-032 and ADR-052):
 - User input is never concatenated into SQL. Field references are looked up in
   the model, values become literals in the tree, and sqlglot renders the text.
 - Every table is read through its secured rows (`Security.scan`): its own rules
@@ -10,13 +10,23 @@ Rules (brief section 6, ADR-031 and ADR-032):
   along active relationships from the many side to the one side, any number of
   steps. The shortest path wins, two shortest paths are refused with both named,
   a path never goes through a restricted table, and after a left join the rest
-  of the path stays left. Grouping by a table on the many side is refused, as it
-  would count the base's rows more than once.
+  of the path stays left.
+- **Grouping where a row has several values:** by a field of a table that only filters
+  the base (through a many-to-many relationship, or back along one that filters both
+  ways), a row counts once for each different value it is related to. The tables behind
+  the first step that may find several rows are read together as a *side*: each key with
+  each of its different values once, joined to the base. What a value shows is always
+  what a filter on that value shows, and without the grouping each row counts once. A
+  result in which a row counts more than once says so (`CompiledQuery.overlap`).
 - **Filtering:** a filter on a table the base reaches that way is a condition on
   the joined table, as in v1. Otherwise it applies along relationships in their
   filter direction, as a semi-join (`EXISTS`), which never multiplies rows. The
   conditions on one table are applied together, as Power BI filters a table and
-  then the tables it filters.
+  then the tables it filters. Conditions behind a step that the query groups across
+  are applied inside that side, to the same rows as the values.
+- **No match:** a many-to-many relationship that keeps rows without a match (`joinType`
+  left) shows them as empty, and a filter for empty values finds them. Back along a
+  relationship that filters both ways, only rows that have a match are found.
 - **Measures** may come from several tables. The measures of each table (and of
   each relationship a measure names, as USERELATIONSHIP) are computed in a block
   of their own, every block grouped by the same fields, and the blocks are joined
@@ -63,10 +73,10 @@ from opsis.semantic.relationships import (
     Relationship,
     Step,
     describe_path,
-    filter_steps,
+    filtering_paths,
     grouping_steps,
     shortest_paths,
-    turned,
+    usable,
     with_override,
 )
 from opsis.semantic.security import (
@@ -110,6 +120,11 @@ AGGREGATES: dict[str, type[exp.Func]] = {
     "min": exp.Min,
     "max": exp.Max,
 }
+# The last column of a result that is grouped by a field of which a row may have several
+# values: whether something in the row of the result counts for another one too.
+OVERLAP = "_opsis_overlap"
+# The aggregates whose values over all groups people add up.
+ADDS_UP = {"sum", "count", "count_distinct"}
 FILTER_DIRECTION = (
     "along active relationships in their filter direction (from the one side to the many "
     "side, and back where crossFilter is both)"
@@ -190,7 +205,57 @@ def _towards_base(path: Path) -> str:
     return " → ".join(reversed(tables))
 
 
+def _of_nothing(test: exp.Expr) -> bool | None:
+    """What a condition says of a row whose fields are all empty. None: neither yes nor no,
+    as SQL has it, so the row does not pass."""
+    if isinstance(test, exp.Paren):
+        return _of_nothing(test.this)
+    if isinstance(test, exp.Boolean):
+        return bool(test.this)
+    if isinstance(test, exp.Is) and isinstance(test.expression, exp.Null):
+        return True
+    if isinstance(test, exp.Not):
+        inside = _of_nothing(test.this)
+        return None if inside is None else not inside
+    if isinstance(test, exp.And | exp.Or):
+        stops = isinstance(test, exp.Or)  # an answer that settles it
+        both = [_of_nothing(test.this), _of_nothing(test.expression)]
+        return stops if stops in both else None if None in both else not stops
+    return None
+
+
 # ---- what a query is made of ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Joined:
+    """A table joined inside a side."""
+
+    step: Step
+    start: str  # the alias of the table it is joined to
+    alias: str
+    kind: str
+
+
+@dataclass
+class _Side:
+    """The tables behind a step that may find several rows for one row of the block, read
+    together. `step` starts at the block's base or at a table joined to it."""
+
+    step: Step
+    name: str  # what the block calls it
+    alias: str  # its first table, inside
+    joins: dict[str, _Joined] = field(default_factory=dict)
+    where: list[exp.Expr] = field(default_factory=list)
+    # Whether a row of the block that finds nothing stays, with empty fields, and whether
+    # such a row passes every condition.
+    kept: bool = False
+    empty: bool = True
+    grouped: bool = False
+    shown: list[exp.Expr] = field(default_factory=list)  # the values the block is grouped by
+
+    def alias_of(self, table: str) -> str:
+        return self.alias if table == self.step.end else self.joins[table].alias
 
 
 @dataclass
@@ -206,6 +271,7 @@ class _Block:
     where: list[exp.Expr] = field(default_factory=list)
     aggregates: dict[tuple[str, str], str] = field(default_factory=dict)  # (table, measure): column
     filtered_by: Reach | None = None  # the tables that filter the base, found from it
+    sides: dict[str, _Side] = field(default_factory=dict)  # by the table each starts with
 
     def reaches(self, table: str) -> bool:
         return table == self.base or table in self.joins or table in self.reach.paths
@@ -380,9 +446,13 @@ class _Compiler:
         table, base, ref = group.table, block.base, group.ref
         if table in block.reach.ambiguous:
             return self._two_ways(ref, table, base, *block.reach.ambiguous[table])
+        found = self._filtered_by(block)
+        if table in found.ambiguous:
+            return self._two_ways(ref, table, base, *found.ambiguous[table])
         steps = grouping_steps(block.relationships)
         free = shortest_paths(base, steps)
-        if table in free.paths or table in free.ambiguous:
+        others = filtering_paths(base, block.relationships)
+        if any(table in way for r in (free, others) for way in (r.paths, r.ambiguous)):
             return (
                 f"{ref!r} is in {table!r}, which {base!r} reaches only through a restricted "
                 "dataset, and a path never goes through one."
@@ -392,7 +462,8 @@ class _Compiler:
             return (
                 f"{ref!r} is on the many side of {base!r}: grouping by it would count rows "
                 f"of {base!r} more than once. Group by fields of the tables {base!r} "
-                f"reaches many-to-one, or use measures of {table!r}."
+                f"reaches many-to-one, or use measures of {table!r}. Or let the relationship "
+                "filter both ways: a row then counts once for each of its values."
             )
         if several:
             return (
@@ -763,9 +834,122 @@ class _Compiler:
         """The tables whose filters reach the block's base, each with its path from
         the base."""
         if block.filtered_by is None:
-            steps = turned(filter_steps(block.relationships))
-            block.filtered_by = shortest_paths(block.base, steps, blocked=self.restricted)
+            block.filtered_by = filtering_paths(block.base, block.relationships, self.restricted)
         return block.filtered_by
+
+    def _side(self, block: _Block, table: str) -> _Side:
+        """Read `table`, which the block does not reach many-to-one, in the side it is on:
+        behind the first step of its filters' path that may find several rows.
+
+        A many-to-many step leads to the other table's rows as a query on that table reads
+        them, each joined as its relationship says. Back along a relationship that filters
+        both ways, only rows that have a match all the way count, as its filters have it."""
+        path = self._filtered_by(block).paths[table]
+        at = next(index for index, step in enumerate(path) if step.spreads)
+        first = path[at]
+        side = block.sides.get(first.end)
+        if side is None:
+            self._join(block, first.start)
+            side = _Side(first, f"_opsis_x{len(block.sides) + 1}", self._alias())
+            side.kept = first.forward and first.rel.join_type == "left"
+            block.sides[first.end] = side
+            self._use(first.end)
+        kept_left = False
+        for step in path[at + 1 :]:
+            if step.end not in side.joins:
+                left = kept_left or not step.forward or step.rel.join_type == "left"
+                side.joins[step.end] = _Joined(
+                    step,
+                    side.alias_of(step.start),
+                    self._alias(),
+                    "left" if first.forward and left else "inner",
+                )
+                self._use(step.end)
+            kept_left = kept_left or side.joins[step.end].kind == "left"
+        return side
+
+    def _side_rows(
+        self, side: _Side, values: Sequence[exp.Expr], conditions: Sequence[exp.Expr]
+    ) -> exp.Select:
+        """The side's rows that pass: the keys the block meets them on, and `values`."""
+        start, end = self.sources[side.step.start], self.sources[side.step.end]
+        keys = [
+            exp.alias_(self._key(end, b, side.alias, start, a), f"_k{index}", quoted=True)
+            for index, (a, b) in enumerate(
+                zip(side.step.start_columns, side.step.end_columns, strict=True)
+            )
+        ]
+        rows = exp.select(*keys, *values).from_(self._read(end, side.alias))
+        for table, joined in side.joins.items():
+            rows = rows.join(
+                self._read(self.sources[table], joined.alias),
+                on=self._match(joined.step, joined.start, joined.alias),
+                join_type=joined.kind,
+            )
+        return rows.where(exp.and_(*conditions)) if conditions else rows
+
+    def _meets(self, side: _Side, name: str) -> exp.Expr:
+        """The condition a row of the block and a row of the side meet on."""
+        start, end = self.sources[side.step.start], self.sources[side.step.end]
+        return exp.and_(
+            *[
+                exp.EQ(
+                    this=self._key(start, a, side.step.start, end, b),
+                    expression=_col(name, f"_k{index}"),
+                )
+                for index, (a, b) in enumerate(
+                    zip(side.step.start_columns, side.step.end_columns, strict=True)
+                )
+            ]
+        )
+
+    def _on_side(self, side: _Side, conditions: Sequence[exp.Expr]) -> exp.Expr:
+        """Whether a row of the block finds a row of the side that passes."""
+        name = self._alias()
+        rows = self._side_rows(side, [], conditions)
+        found = (
+            exp.select(exp.Literal.number(1))
+            .from_(rows.subquery(exp.to_identifier(name, quoted=True)))
+            .where(self._meets(side, name))
+        )
+        return exp.Exists(this=found)
+
+    def _join_side(self, statement: exp.Select, side: _Side) -> exp.Select:
+        """Join a side that the block is grouped by: each key with each of its different
+        values once, and how many values the key has."""
+        values = [
+            exp.alias_(value, f"_x{index}", quoted=True) for index, value in enumerate(side.shown)
+        ]
+        rows = self._side_rows(side, values, side.where).distinct()
+        keys = [
+            exp.column(f"_k{index}", quoted=True) for index in range(len(side.step.rel.to_columns))
+        ]
+        count = exp.Window(this=exp.Count(this=exp.Star()), partition_by=keys)
+        counted = exp.select(exp.Star(), exp.alias_(count, "_n", quoted=True)).from_(
+            rows.subquery(exp.to_identifier(self._alias(), quoted=True))
+        )
+        stays = side.kept and side.empty
+        statement = statement.join(
+            counted.subquery(exp.to_identifier(side.name, quoted=True)),
+            on=self._meets(side, side.name),
+            join_type="left" if stays else "inner",
+        )
+        if stays and side.where:  # not a row whose matches the conditions leave out
+            found = exp.Not(this=exp.Is(this=_col(side.name, "_k0"), expression=exp.null()))
+            none = exp.Not(this=self._on_side(side, []))
+            statement = statement.where(exp.or_(found, none))
+        return statement
+
+    def _overlap(self, block: _Block) -> exp.Expr | None:
+        """Whether a row that is counted in a group counts in another one too."""
+        tests = [
+            exp.GT(this=_col(side.name, "_n"), expression=exp.Literal.number(1))
+            for side in block.sides.values()
+            if side.grouped
+        ]
+        if not tests:
+            return None
+        return exp.Coalesce(this=exp.LogicalOr(this=exp.or_(*tests)), expressions=[exp.false()])
 
     def _node(self, tree: _Tree, block: _Block, table: str) -> _Node | None:
         """A table's place among those that filter the block, with the tables on the way
@@ -819,6 +1003,13 @@ class _Compiler:
                     "of the relationships inactive.",
                 )
                 continue
+            first = next((step for step in found.paths.get(table, ()) if step.spreads), None)
+            if first is not None and (first.forward or first.end in block.sides):
+                side = self._side(block, table)
+                tests = condition.build({table: side.alias_of(table)}) or []
+                side.where.extend(tests)
+                side.empty = side.empty and all(_of_nothing(test) is True for test in tests)
+                continue
             node = self._node(tree, block, table)
             if node is None:
                 reached[-1] = False
@@ -826,6 +1017,12 @@ class _Compiler:
             node.conditions.extend(condition.build({table: node.alias}) or [])
         for table in tree.roots:
             block.where.append(self._exists(tree.nodes, table, block.base))
+        for side in block.sides.values():
+            if side.where and not side.grouped:
+                passes = self._on_side(side, side.where)
+                if side.kept and side.empty:
+                    passes = exp.or_(passes, exp.Not(this=self._on_side(side, [])))
+                block.where.append(exp.Paren(this=passes))
         return reached
 
     def _exists(self, nodes: Mapping[str, _Node], table: str, outer: str) -> exp.Expr:
@@ -846,7 +1043,7 @@ class _Compiler:
         table, ref = condition.tables[0], condition.refs[0]
         restricted = ""
         for block in blocks:
-            free_filters = shortest_paths(block.base, turned(filter_steps(block.relationships)))
+            free_filters = filtering_paths(block.base, block.relationships)
             free_groups = shortest_paths(block.base, grouping_steps(block.relationships))
             if table in free_filters.paths or table in free_groups.paths:
                 restricted = " (a path never goes through a restricted dataset)"
@@ -972,9 +1169,20 @@ class _Compiler:
             for group in groups:
                 if block.reaches(group.table):
                     self._join(block, group.table)
+                elif self._several_values(block, group.table):
+                    self._side(block, group.table).grouped = True
                 else:
                     self.problems.add(group.path, self._not_grouped(block, group, len(blocks) > 1))
         return blocks
+
+    def _several_values(self, block: _Block, table: str) -> bool:
+        """Whether a row of the block may have several values of a field of `table`, which
+        it can be grouped by all the same."""
+        return (
+            not block.reaches(table)
+            and table not in block.reach.ambiguous
+            and table in self._filtered_by(block).paths
+        )
 
     def _filter(self, blocks: Sequence[_Block], conditions: Sequence[_Condition]) -> None:
         """Put each condition in every block it reaches: at least one of them."""
@@ -985,15 +1193,17 @@ class _Compiler:
 
     def _infer_base(self, groups: Sequence[_Group]) -> str | None:
         """With no measures and no `dataset`: the first grouped field's table that
-        reaches all the others."""
+        reaches all the others, if there is one many-to-one."""
         tables = list(dict.fromkeys(group.table for group in groups))
         if not tables:
             return None
         steps = grouping_steps(self.relationships)
-        for candidate in tables:
-            reach = shortest_paths(candidate, steps, blocked=self.restricted)
-            if all(table == candidate or table in reach.paths for table in tables):
-                return candidate
+        plain = {t: shortest_paths(t, steps, blocked=self.restricted) for t in tables}
+        others = {t: usable(t, self.relationships, self.restricted) for t in tables}
+        for reached in (plain, others):
+            for candidate, reach in reached.items():
+                if all(table == candidate or table in reach.paths for table in tables):
+                    return candidate
         self.problems.add(
             "/dimensions",
             f"None of {', '.join(repr(t) for t in tables)} reaches all the others through "
@@ -1008,9 +1218,13 @@ class _Compiler:
         projections: list[exp.Expr] = []
         columns: list[ResultColumn] = []
         for index, group in enumerate(groups):
-            if not block.reaches(group.table):
+            side = None
+            if self._several_values(block, group.table):
+                side = self._side(block, group.table)
+            elif not block.reaches(group.table):
                 continue  # reported
-            sql = self._dimension_or_problem(group.path, group.source, group.dimension)
+            alias = None if side is None else side.alias_of(group.table)
+            sql = self._dimension_or_problem(group.path, group.source, group.dimension, alias)
             if sql is None:
                 continue
             if group.grain:
@@ -1026,8 +1240,11 @@ class _Compiler:
                     "dimension",
                     label=group.dimension.label,
                 )
-            alias = f"_g{index}" if positional else group.ref
-            projections.append(exp.alias_(sql, alias, quoted=True))
+            if side is not None:  # worked out there, where its different values are found
+                side.shown.append(sql)
+                sql = _col(side.name, f"_x{len(side.shown) - 1}")
+            name = f"_g{index}" if positional else group.ref
+            projections.append(exp.alias_(sql, name, quoted=True))
             columns.append(column)
         return projections, columns
 
@@ -1039,6 +1256,9 @@ class _Compiler:
                 on=self._match(step, step.start, step.end),
                 join_type=kind,
             )
+        for side in block.sides.values():
+            if side.grouped:
+                statement = self._join_side(statement, side)
         if block.where:
             statement = statement.where(exp.and_(*block.where))
         return statement
@@ -1084,6 +1304,7 @@ class _Compiler:
         columns: list[ResultColumn],
         timeout_s: float,
         max_rows: int,
+        overlap: tuple[str, ...] = (),
     ) -> tuple[CompiledQuery, tuple[ResultColumn, ...]]:
         limit = min(int(self.query.get("limit") or DEFAULT_LIMIT), max_rows)
         if order:
@@ -1094,8 +1315,29 @@ class _Compiler:
             statement = statement.offset(int(self.query["offset"]))
         text = statement.sql(dialect=DIALECT, comments=False)
         tables = tuple(self.sources[name].table for name in self.used)
-        compiled = CompiledQuery(text, (), tables, limit, timeout_s, self.rls_bypassed)
+        compiled = CompiledQuery(
+            text, (), tables, limit, timeout_s, self.rls_bypassed, overlap=overlap
+        )
         return compiled, tuple(columns)
+
+    def _overlapping(
+        self,
+        blocks: Sequence[_Block],
+        groups: Sequence[_Group],
+        selected: Sequence[tuple[str, str, Source, Measure]],
+    ) -> tuple[str, ...]:
+        """The grouped fields of which one row may have several values, when the query
+        shows something that people add up."""
+        adds = any(
+            aggregate.agg in ADDS_UP
+            for _, path, source, measure in selected
+            for _, aggregate in self._aggregates(path, source, measure)
+        )
+        return tuple(
+            group.ref
+            for group in groups
+            if adds and any(self._several_values(block, group.table) for block in blocks)
+        )
 
     def _single(
         self,
@@ -1114,6 +1356,10 @@ class _Compiler:
                 projections.append(exp.alias_(sql, ref, quoted=True))
                 columns.append(_measure_column(ref, source, measure))
         self._repeated(columns)
+        overlap = self._overlapping([block], groups, selected)
+        more = self._overlap(block) if overlap else None
+        if more is not None:
+            projections.append(exp.alias_(more, OVERLAP, quoted=True))
         having: list[exp.Expr] = []
         for index, spec, source, measure in measure_filters:
             path = f"/filters/{index}"
@@ -1131,7 +1377,7 @@ class _Compiler:
             statement = statement.group_by(*[exp.Literal.number(i + 1) for i in range(group_count)])
         if having:
             statement = statement.having(exp.and_(*having))
-        return self._finish(statement, order, columns, timeout_s, max_rows)
+        return self._finish(statement, order, columns, timeout_s, max_rows, overlap)
 
     def _several(
         self,
@@ -1152,6 +1398,8 @@ class _Compiler:
         ctes: list[tuple[str, exp.Select]] = []
         columns: list[ResultColumn] = []
         fields: list[str] = []
+        overlap = self._overlapping(blocks, groups, selected)
+        overlaps: list[exp.Expr] = []
         for block, name in zip(blocks, names, strict=True):
             aggregates: list[exp.Expr] = []
             for path, source, measure in wanted:
@@ -1169,6 +1417,10 @@ class _Compiler:
             projections, block_columns = self._group_projections(block, groups, positional=True)
             if not ctes:
                 columns, fields = block_columns, [p.alias for p in projections]
+            more = self._overlap(block) if overlap else None
+            if more is not None:
+                aggregates.append(exp.alias_(more, "_more", quoted=True))
+                overlaps.append(exp.Coalesce(this=_col(name, "_more"), expressions=[exp.false()]))
             statement = self._from(block, [*projections, *aggregates])
             if projections:
                 statement = statement.group_by(
@@ -1235,6 +1487,8 @@ class _Compiler:
                 where.append(test)
         order = self._order(columns)
         self.problems.raise_if_any()
+        if overlaps:
+            projections.append(exp.alias_(exp.or_(*overlaps), OVERLAP, quoted=True))
 
         statement = exp.select(*projections).from_(exp.table_(names[0], quoted=True))
         for position in range(1, len(names)):
@@ -1256,7 +1510,7 @@ class _Compiler:
             statement = statement.with_(exp.to_identifier(name, quoted=True), as_=cte)
         if where:
             statement = statement.where(exp.and_(*where))
-        return self._finish(statement, order, columns, timeout_s, max_rows)
+        return self._finish(statement, order, columns, timeout_s, max_rows, overlap)
 
 
 def _measure_column(ref: str, source: Source, measure: Measure) -> ResultColumn:

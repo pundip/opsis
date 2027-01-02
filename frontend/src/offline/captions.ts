@@ -11,6 +11,7 @@ import type { ExportedFile, Model } from "./engine/file";
 function stays(why: string): string | null {
   if (why === "kept") return "Kept as it was: filters and slicers do not change it.";
   if (why.startsWith("formula")) return "Filters and slicers do not change it: a file cannot work out its formula.";
+  if (why === "several") return "Filters and slicers do not change it: a file cannot work out a many-to-many relationship.";
   return null;
 }
 

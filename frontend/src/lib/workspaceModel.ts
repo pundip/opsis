@@ -9,10 +9,12 @@ export interface RelationshipEnd {
   columns: string[];
 }
 
+/** `from` is the many side and `to` the one side. In a many-to-many relationship both repeat,
+ * and filters on `to` filter `from`. */
 export interface Relationship {
-  from: RelationshipEnd; // the many side
-  to: RelationshipEnd; // the one side
-  cardinality?: "many_to_one" | "one_to_one";
+  from: RelationshipEnd;
+  to: RelationshipEnd;
+  cardinality?: "many_to_one" | "one_to_one" | "many_to_many";
   crossFilter?: "single" | "both";
   securityFilter?: "single" | "both";
   active?: boolean;
@@ -369,6 +371,12 @@ export function complete(rel: Relationship): FullRelationship {
     joinType: rel.joinType ?? "left",
   };
 }
+
+export const CARDINALITIES: Record<FullRelationship["cardinality"], string> = {
+  many_to_one: "many to one",
+  one_to_one: "one to one",
+  many_to_many: "many to many",
+};
 
 export function describeRelationship(rel: Relationship): string {
   return `${rel.from.table} (${rel.from.columns.join(", ")}) to ${rel.to.table} (${rel.to.columns.join(", ")})`;
