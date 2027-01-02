@@ -19,14 +19,21 @@ class ApiError(Exception):
     """A failure with an HTTP-style status, a stable code and a message for people.
 
     `details` is a list of {"path": "/json/pointer", "message": "..."} items so
-    that a person or an agent can find exactly what to fix.
+    that a person or an agent can find exactly what to fix. `headers` go with an HTTP answer.
     """
 
     def __init__(
-        self, status: int, code: str, message: str, details: list[dict[str, Any]] | None = None
+        self,
+        status: int,
+        code: str,
+        message: str,
+        details: list[dict[str, Any]] | None = None,
+        *,
+        headers: dict[str, str] | None = None,
     ) -> None:
         self.status = status
         self.code = code
         self.message = message
         self.details = details or []
+        self.headers = headers
         super().__init__(message)

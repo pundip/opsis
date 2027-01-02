@@ -1001,7 +1001,7 @@ So a network of its own is not enough, above all on a laptop, where Opsis asks n
 - **DuckDB can write such files itself only with its `httpfs` extension loaded**, which brings OpenSSL. So L6 would put that extension into the image, load it only on the connection that writes, and never on the one that runs queries. That has to be tried first. Until then this decision is open.
 
 ## ADR-048: Other tools read through Opsis, not from its files
-- **Status:** proposed, for L4.
+- **Status:** built in L4, for your review.
 
 **Decision:** tables are offered over HTTPS, and every request goes through the secured scan of all other queries. Files on disk, or a share of them, would pass by row-level security, restrictions and the audit log.
 
@@ -1009,6 +1009,25 @@ So a network of its own is not enough, above all on a laptop, where Opsis asks n
 - **Power BI and Excel:** the [Parquet connector](https://learn.microsoft.com/en-us/power-query/connectors/parquet) supports local files and Azure storage only. So they get CSV, a basic sign-in with the token as the password, and a query text that sets the column types.
 - **Apps Script** can send a token in a header, and takes [50 MB a call](https://developers.google.com/apps-script/guides/services/quotas). So large tables are paged.
 - **`IMPORTDATA` in Google Sheets** takes an address and nothing else. It would need the token in the address, where logs keep it, so it is not offered.
+
+**As built:**
+- **Who:** people whose role builds (editors and admins) and who may export (ADR-030). A table with restricted data, directly or through a transform, is read only by its owner or an admin, as with an exported dashboard (ADR-044): whoever gets the rows can pass them on. Row-level security applies as everywhere. Each reading is in the audit log before its first row leaves, with the columns of a filter but not its values, which can be about a person.
+- **A token for chosen tables** opens those tables and nothing else: no page, no other address, no MCP. That is the one to put into a report or a spreadsheet, where others may find it. A basic sign-in works only for tables.
+- **A file that breaks off never looks whole.** Rows leave while they are read, so an error can come when half of them are gone. The connection then closes without the mark that ends an answer, and every tool reports an error. This did not work at first: the web framework's usual way of adding headers to each answer (`@app.middleware`) ended a broken answer properly. `api/guard.py` takes its place, for all of Opsis. HTTP/1.0 has no such mark, so tables are refused over it, and the message says what to set in nginx.
+- **Parts that fit together:** a table that is read in parts (`limit`, `offset`) comes in the same order each time, and `version` refuses a part when a refresh came between.
+- **Four tables at a time,** apart from the dashboards' queries. Others wait up to 45 seconds and are then told to come back. A reading ends when nobody takes its rows for a minute, and after an hour at the latest (`TABLE_READ_MAX_MINUTES`).
+- **CSV** has quotes around text only, so that an empty text differs from no value. Times that are an instant are in UTC, with a Z. **Parquet** keeps every type, and is packed with Snappy, which every reader knows. **JSON** is a list with one object for each row.
+- **The texts** set each column's type, as CSV has none. The one for Google Sheets marks text columns as text before it fills them, so that 0800 keeps its zero and no text becomes a formula.
+
+**Cost:** a million rows of 13 columns take Opsis less than a second and at most 320 MB, of which it holds about 160 MB anyway. Ten million rows take 5 to 6 seconds and no more than 345 MB. Many columns need more: with 100 columns of text, 560 MB for CSV, 670 MB for Parquet and 1.2 GB for JSON.
+
+**Good to know**
+- In a CSV file that is opened with a double click, Excel takes a text that starts with `=`, `+`, `-` or `@` for a formula. Opsis does not change data to prevent that. Through the text for Excel on the page, it stays text.
+- A table that takes longer to send than three refreshes can break off, because its files are then removed. The tool reports an error and can start again.
+
+**Not chosen**
+- **A database address** (the PostgreSQL protocol, or ODBC with a driver of Opsis's own): a second way in, with a sign-in and an SQL door of its own to guard, for tools that can all read a web address.
+- **Excel files:** they hold a million rows at most, and what the text for Excel loads can be refreshed there.
 
 ## ADR-049: Raw data is what the table is made from
 - **Status:** built in L2, for your review.
@@ -1050,7 +1069,7 @@ So a network of its own is not enough, above all on a laptop, where Opsis asks n
 - **Deleted rows** go only if the dataset says so, and only in a merge. After the new rows are read, Opsis reads the key of every row in the source and removes the rows that are not there. Salesforce lists what it deleted in the last 15 days, so there only that list is read, from 10 minutes before the last time on, as clocks differ. When the list does not reach back far enough, the keys are compared.
 - **Raw data** keeps the keys of the rows that went, in their place among the loads. So a table that is made again has the same rows. If the key is given another type, those keys say nothing any more, and the table is loaded from its source instead.
 - **Several files, one table:** each change reads all files again. They are small next to what a database holds, and the types of the columns depend on all of them. The rule is the same as for columns: matched by name, without regard to letter case or outer spaces, and a column that ends as text is read as it is written in every file, so that 1.50 stays 1.50. CSV files and workbooks cannot be one table.
-- **4 threads** for a merge. With the 32 of your server it was no faster and needed twice the memory.
+- **4 threads** for a merge. With 32, as many as your server has, it was no faster and needed twice the memory. That was tried on the development computer, not on your server.
 
 **Cost:** 200,000 changed rows, spread over all of a table of 10 million, took 10 to 13 seconds and 1.2 GB of memory. Comparing all 10 million keys took 14 to 18 seconds and 1.3 GB, without the time that the source needs to send them. In a table of 100 text columns, writing 1 million rows again took 17 seconds and 1.7 GB.
 

@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     feature_backups: bool = False
     # SQL Lab (V3): unset means on locally and off on a server.
     feature_sql_lab: bool | None = None
+    # Tables for other tools (v3 L4): /api/tables, for those who may export.
+    feature_table_api: bool = True
     # PDF and PNG exports (V7), made by the renderer service (Compose profile "render").
     feature_static_export: bool = False
     # Python scripts as sources (v3 L1), run by the scriptrunner service (Compose profile
@@ -201,6 +203,8 @@ class Settings(BaseSettings):
     # how long the renderer may take over a PDF or a PNG.
     export_max_mb: int = Field(default=25, ge=1, le=200)
     export_render_seconds: float = Field(default=60, ge=5, le=600)
+    # Tables for other tools (v3 L4): the longest that reading one table may take.
+    table_read_max_minutes: int = Field(default=60, ge=1, le=1440)
     # Scripts (v3 L1): the longest that a script may be given, and what one run may use. Two
     # can run at once (a job and a test), so SCRIPT_MEMORY_LIMIT, the service's own limit in
     # compose.yml, is twice as much.

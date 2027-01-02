@@ -10,6 +10,7 @@ const FEATURE_LABELS: Record<keyof Features, string> = {
   sqlLab: "SQL Lab",
   staticExport: "PDF and PNG exports",
   scripts: "Python scripts",
+  tableApi: "Tables for other tools",
 };
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {

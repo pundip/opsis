@@ -185,7 +185,7 @@ An install on a laptop can be opened on that laptop only, so a phone needs Opsis
 
 - Editors and admins may export, and viewers may not. An admin changes that for a person or a group under **Users**, **Export**. Interactive files can be switched off, and their limit changed, under **Settings**.
 - A dashboard with data of a restricted dataset is exported only by the owner of that dataset or an admin.
-- Every export is in the audit log: who, which dashboard, the format, the rows and the size. Access tokens, share links and AI agents cannot export.
+- Every export is in the audit log: who, which dashboard, the format, the rows and the size. Access tokens, share links and AI agents cannot export a dashboard.
 
 Chromium gets its security fixes when its image is built again. Do that now and then:
 
@@ -193,6 +193,29 @@ Chromium gets its security fixes when its image is built again. Do that now and 
 docker compose build --pull --no-cache renderer
 docker compose up -d renderer
 ```
+
+### Tables in other tools
+
+Python, Power BI, Excel, Google Sheets and anything else that can read a web address can read the tables in Opsis. They cannot change anything.
+
+- **The easy way:** open a dataset, and under **Use in other tools** choose the tool (a transform has a tab for it). You get a text to paste, with the table's address and the type of each column, and the steps for signing in. **Download CSV** and **Download Parquet** are there too.
+- **Signing in** is with an access token, as a bearer token or as the password of a basic sign-in, which Power BI and Excel use (any user name will do). Under **Account**, **Access tokens** you can make one that reads only the tables you choose, and opens nothing else in Opsis. A token never belongs in an address.
+- **Who may:** editors and admins, unless an admin took the right to export from them (see above). They get the rows that they may see in Opsis, as row-level security applies here too. A table with restricted data is read only by the owner of that data or an admin. Every reading is in the audit log.
+
+`/api/tables` lists the tables. The address of one is `/api/tables/<name>.csv`, `.json` or `.parquet`, and after a `?` it takes:
+
+| Option | For example | What it does |
+|---|---|---|
+| `columns` | `columns=id,amount` | Only these columns, in this order |
+| `filter` | `filter=amount:gte:100` | Only rows that match. Several filters must all match. The comparisons are `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts`, `in` (`fund:in:Arts\|Science`), `null` and `notnull` (`fund:null`) |
+| `sort` | `sort=-amount,id` | The order; a minus sign puts the highest first |
+| `limit`, `offset` | `limit=1000&offset=2000` | A part of the rows |
+| `version` | `version=` and what the answer header `Opsis-Version` said | Refuses the next part if the table was refreshed since the first one, so that parts always fit together |
+| `bom` | `bom=true` | For a CSV file that is opened in Excel with a double click |
+
+A table of any size goes out bit by bit, so it does not need much memory in Opsis. If something goes wrong on the way, the connection breaks off, and a tool reports an error instead of working with half a table. For that, a proxy in front of Opsis has to speak HTTP/1.1 with it, as in the examples here (in nginx: `proxy_http_version 1.1`).
+
+Google Sheets fetches from Google's computers, so Opsis needs an address on the internet for it. To switch all of this off, set `FEATURE_TABLE_API=false`.
 
 ### Imported visuals
 
@@ -315,7 +338,7 @@ With `AUTH_MODE=local` (email and password) or `AUTH_MODE=full` (also Sign in wi
 - **Share links** (server mode, `FEATURE_PUBLIC_SHARE_LINKS=true`): a public, read-only link to the published version, optionally with an expiry and a password, revocable, with a view count. Row-level security shows nothing through a link unless its maker chose otherwise.
 - **View as:** an admin can look at a dashboard's data as a particular person, or as a viewer with given attributes, to check row-level security.
 - **Audit log:** sign-ins, people and group changes, sharing, links, publishing and every change made through MCP, for admins.
-- **Access tokens** (**Account**, **Access tokens**) work for MCP clients and for scripts on the REST API, with the scopes read, edit, publish and admin; a token never does more than its owner may.
+- **Access tokens** (**Account**, **Access tokens**) work for MCP clients and for scripts on the REST API, with the scopes read, edit, publish and admin; a token never does more than its owner may. One that is made for chosen tables only reads those, from another tool (see Tables in other tools).
 
 Filter values, cross-filters and drill levels are kept in the address bar, so a filtered view can be bookmarked or sent.
 
@@ -417,6 +440,8 @@ Everything is set in `.env`. The two templates document each value. After a chan
 | `FEATURE_SQL_LAB` | SQL Lab: read-only SQL for editors and admins | `true` | `false` |
 | `SQL_LAB_MAX_ROWS` | Most rows a SQL Lab query returns | `1000` | same |
 | `TRANSFORM_TIMEOUT_SECONDS`, `TRANSFORM_MEMORY_LIMIT_MB` | Limits of one transform build (a transform may set lower ones) | `600`, `2048` | same |
+| `FEATURE_TABLE_API` | An address for each table, for other tools, and downloads | `true` | same |
+| `TABLE_READ_MAX_MINUTES` | The longest that reading one table may take | `60` | same |
 | `FEATURE_STATIC_EXPORT` | Dashboards as PDF and PNG files, with the `render` profile | `false` | `false` |
 | `EXPORT_MAX_MB`, `EXPORT_RENDER_SECONDS` | How large an interactive file may be until an admin chooses a limit (1 to 200), and how long a PDF or a PNG may take | `25`, `60` | same |
 | `FEATURE_SCRIPTS` | Python scripts as sources, written by admins, with the `scripts` profile | `false` | `false` |

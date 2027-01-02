@@ -23,7 +23,8 @@ def _body(code: str, message: str, details: list[dict[str, Any]] | None = None) 
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
-        return JSONResponse(_body(exc.code, exc.message, exc.details), status_code=exc.status)
+        body = _body(exc.code, exc.message, exc.details)
+        return JSONResponse(body, status_code=exc.status, headers=exc.headers)
 
     @app.exception_handler(ConnectorError)
     async def _connector_error(_: Request, exc: ConnectorError) -> JSONResponse:

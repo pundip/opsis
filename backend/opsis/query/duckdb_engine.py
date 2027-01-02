@@ -18,12 +18,47 @@ from pathlib import Path
 from typing import ClassVar
 
 import duckdb
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from opsis.connectors.base import ColumnSpec
 from opsis.connectors.tabular import column_type_of
 from opsis.query import locked
 from opsis.query.engine import CompiledQuery, QueryError, QueryResult, QueryTimeoutError, TableRef
+
+
+class DuckDBRows:
+    """A query's rows, a batch at a time (`RowStream`), on a connection of its own."""
+
+    def __init__(self, conn: duckdb.DuckDBPyConnection, sql: str, rows: int) -> None:
+        self._conn = conn
+        self._sql = sql
+        self._rows = rows
+        self._reader: pa.RecordBatchReader | None = None
+
+    def open(self) -> pa.Schema:
+        try:
+            self._reader = self._conn.execute(self._sql).to_arrow_reader(self._rows)
+        except duckdb.Error as exc:
+            raise QueryError(str(exc)) from exc
+        return self._reader.schema
+
+    def next(self) -> pa.RecordBatch | None:
+        if self._reader is None:
+            raise QueryError("The query has not been opened.")
+        try:
+            return self._reader.read_next_batch()
+        except StopIteration:
+            return None
+        except (duckdb.Error, pa.ArrowException, OSError) as exc:
+            raise QueryError(str(exc)) from exc
+
+    def stop(self) -> None:
+        self._conn.interrupt()
+
+    def close(self) -> None:
+        self._reader = None
+        self._conn.close()
 
 
 class DuckDBEngine:
@@ -45,7 +80,9 @@ class DuckDBEngine:
         # Where snapshots are (the data folder): a query reads no file outside it.
         self._data_root = data_root
 
-    def _connect(self, query: CompiledQuery) -> duckdb.DuckDBPyConnection:
+    def _connect(
+        self, query: CompiledQuery, threads: int | None = None
+    ) -> duckdb.DuckDBPyConnection:
         conn = locked.connect()
         try:
             files = query.files
@@ -57,7 +94,7 @@ class DuckDBEngine:
                 conn,
                 files,
                 memory_limit_mb=self._memory_limit_mb,
-                threads=self._threads,
+                threads=threads or self._threads,
                 temp_dir=self._temp_dir,
             )
         except locked.LockError as exc:
@@ -95,6 +132,9 @@ class DuckDBEngine:
             table = table.slice(0, query.row_limit)
         elapsed = (time.monotonic() - started) * 1000
         return QueryResult(table, table.num_rows, truncated, round(elapsed, 1))
+
+    def read(self, query: CompiledQuery, rows: int, *, threads: int | None = None) -> DuckDBRows:
+        return DuckDBRows(self._connect(query, threads), query.sql, rows)
 
     def describe(self, table: TableRef) -> list[ColumnSpec]:
         first = sorted(Path(table.path).glob("part-*.parquet"))[0]

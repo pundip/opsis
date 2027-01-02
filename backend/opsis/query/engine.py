@@ -75,6 +75,25 @@ class QueryResult:
     cache_hit: bool = False
 
 
+class RowStream(Protocol):
+    """A query's rows, a batch at a time, for results too large to hold. Taking them slowly
+    makes the engine wait; it does not make it keep more."""
+
+    def open(self) -> pa.Schema:
+        """Run the query up to its first rows."""
+        ...
+
+    def next(self) -> pa.RecordBatch | None:
+        """The next rows, or None after the last."""
+        ...
+
+    def stop(self) -> None:
+        """Interrupt the query, from any thread."""
+        ...
+
+    def close(self) -> None: ...
+
+
 class QueryError(Exception):
     """Base class for engine failures."""
 
@@ -93,6 +112,11 @@ class QueryEngine(Protocol):
         Must enforce row_limit and timeout_s, and must be safe to call from
         several threads at once.
         """
+        ...
+
+    def read(self, query: CompiledQuery, rows: int, *, threads: int | None = None) -> RowStream:
+        """The query's rows, about `rows` at a time. It has no row limit and no time limit:
+        whoever reads stops and closes it."""
         ...
 
     def describe(self, table: TableRef) -> list[ColumnSpec]:

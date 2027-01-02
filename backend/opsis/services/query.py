@@ -35,6 +35,8 @@ from opsis.services import workspace_model
 from opsis.settings import Settings
 from opsis.storage import snapshots
 
+TABLE_READS = 4
+
 
 @dataclass
 class QueryRuntime:
@@ -50,9 +52,13 @@ class QueryRuntime:
     cache: ResultCache
     max_concurrent: int = 4
     slots: threading.BoundedSemaphore = field(init=False)
+    # Whole tables being read by other tools (api/tables.py). They take as long as the other
+    # side needs to receive them, so they have slots of their own and never hold up a dashboard.
+    readers: threading.BoundedSemaphore = field(init=False)
 
     def __post_init__(self) -> None:
         self.slots = threading.BoundedSemaphore(self.max_concurrent)
+        self.readers = threading.BoundedSemaphore(TABLE_READS)
 
     def execute(
         self, compiled: CompiledQuery, wait_seconds: float, *, keep: bool = True

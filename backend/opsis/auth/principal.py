@@ -62,6 +62,11 @@ class Principal:
     # None means not limited by token scopes (a signed-in person, or MCP_AUTH=none).
     # A personal access token sets this to its scopes: read, edit, publish, admin.
     scopes: frozenset[str] | None = None
+    # None means not limited. An access token made for chosen tables sets this to their ids,
+    # and opens nothing but /api/tables (v3 L4).
+    tables: frozenset[str] | None = None
+    # The first characters of the access token behind this request, to recognise it.
+    token: str | None = None
     # The browser session behind this request (its stored id), if any.
     session_id: str | None = None
     must_change_password: bool = False

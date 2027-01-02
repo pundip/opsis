@@ -590,8 +590,8 @@ class VisualPackage(Base):
 
 
 class AccessToken(Base):
-    """A personal access token for the MCP server. Only a hash is stored;
-    the token itself is shown once, when it is created."""
+    """A personal access token, for the MCP server, scripts and other tools. Only a hash is
+    stored; the token itself is shown once, when it is created."""
 
     __tablename__ = "access_tokens"
 
@@ -603,6 +603,9 @@ class AccessToken(Base):
     # The first characters of the token, to recognise it in a list.
     prefix: Mapped[str] = mapped_column(String(20))
     scopes: Mapped[list[str]] = mapped_column(JSONB)  # read | edit | publish | admin
+    # The ids of the only datasets it may read, through /api/tables and nowhere else (v3 L4).
+    # NULL: not limited to tables.
+    tables: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

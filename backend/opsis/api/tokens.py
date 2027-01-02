@@ -1,4 +1,4 @@
-"""REST routes for a user's own personal access tokens (used by MCP clients)."""
+"""REST routes for a user's own personal access tokens (used by MCP clients and other tools)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ class TokenIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     scopes: list[str] = Field(min_length=1, max_length=len(tokens.SCOPES))
     days: int = Field(default=90, ge=1, le=tokens.MAX_DAYS)
+    # Datasets: the token then reads those, and does nothing else.
+    tables: list[uuid.UUID] | None = Field(default=None, min_length=1, max_length=tokens.MAX_TABLES)
 
 
 @router.get("/tokens")
@@ -43,7 +45,7 @@ def create_token(
 ) -> dict[str, Any]:
     """The response is the only time the token itself is returned."""
     described, secret = tokens.create(
-        db, principal, name=body.name, scopes=body.scopes, days=body.days
+        db, principal, name=body.name, scopes=body.scopes, days=body.days, tables=body.tables
     )
     return {**described, "token": secret}
 

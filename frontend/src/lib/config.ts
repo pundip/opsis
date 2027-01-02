@@ -13,6 +13,8 @@ export interface Features {
   staticExport: boolean;
   /** Python scripts as sources, which need the service that runs them. */
   scripts: boolean;
+  /** Tables for other tools: an address for each table, and downloads. */
+  tableApi: boolean;
 }
 
 export interface AppConfig {

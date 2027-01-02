@@ -157,7 +157,7 @@ def where(
     return exp.and_(*parts) if parts else None
 
 
-def _secured(
+def own_rows(
     db: Session, settings: Settings, principal: Principal, dataset: Dataset
 ) -> tuple[Any, Any, bool]:
     """The table's source and the person's rows of it, as a FROM clause."""
@@ -191,7 +191,7 @@ def rows(
     """One page of the person's rows, and how many rows match."""
     from opsis.services import query as queries
 
-    source, secured, limited = _secured(db, settings, principal, dataset)
+    source, secured, limited = own_rows(db, settings, principal, dataset)
     db.rollback()
     columns = dict(source.columns)
     limit = max(1, min(int(limit), MAX_PAGE))
@@ -239,7 +239,7 @@ def profile(
     from opsis.services import datasets
     from opsis.services import query as queries
 
-    source, secured, limited = _secured(db, settings, principal, dataset)
+    source, secured, limited = own_rows(db, settings, principal, dataset)
     if column not in source.columns:
         raise ApiError(404, "not_found", f"{dataset.name} has no column {column!r}.")
     kind = source.columns[column]

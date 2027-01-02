@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-03 (v3 L3 is built on the branch `v3-lakehouse`; `main` and your stack are at 2.0.1)
+Last updated: 2027-01-03 (v3 L4 is built on the branch `v3-lakehouse`; `main` and your stack are at 2.0.1)
 
 Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.md` (v2, V0 to V7, done) and `BUILD_BRIEF_V3.md` (v3, L0 to L9). A fresh session resumes v3 from this file, `BUILD_BRIEF_V3.md` and ADR-045 onwards in `docs/DECISIONS.md`. The detail behind v2 is in `docs/V2_DESIGN.md`.
 
@@ -12,7 +12,7 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 | L1 Python scripts | Done, waiting for your review |
 | L2 Raw data, and editing a dataset | Done, waiting for your review |
 | L3 Growing tables | Done, waiting for your review |
-| L4 Tables for other tools | Open |
+| L4 Tables for other tools | Done, waiting for your review |
 | L5 History | Open |
 | L6 Sensitive datasets and secure erase | Open (one thing to settle first, see L0) |
 | L7 Google Drive and S3-type storage | Open |
@@ -24,6 +24,40 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 - Everything is on the branch `v3-lakehouse`, in the folder `.claude/worktrees/v3-lakehouse`, pushed after each milestone. `main`, your stack on port 8080, your `.env` and the user guide's branch are not touched.
 - The milestones follow each other without a stop, until the work is done or 90% of the week's limit is used. Each has its own commit, so you can review them one by one.
 - Tests in this folder run with `OPSIS_TEST_PROJECT=opsis-v3` and `OPSIS_TEST_PORT_OFFSET=20000`, which keeps them off the other folder's.
+
+## v3, L4: tables for other tools (waiting for your review)
+
+Python, Power BI, Excel and Google Sheets can read the tables in Opsis, with the same rules as everywhere else (BUILD_BRIEF_V3 section 6, ADR-048). It adds one database migration (0020).
+
+### What L4 built
+
+- **Use in other tools** on a dataset's page, and as a tab for a transform. You choose a tool and get a text to paste, with the table's address and each column's type, and the steps for signing in.
+- **Download CSV** and **Download Parquet** in the same place.
+- **An address for each table,** as CSV, JSON or Parquet, with a choice of columns, filters, order and parts. The README has all of it under "Tables in other tools".
+- **Access tokens for chosen tables.** Such a token reads those tables and opens nothing else, so it is the one to put into a report or a spreadsheet. Your other tokens work too.
+- **Who may:** editors and admins who may export. Row-level security applies. A table with restricted data is read only by its owner or an admin. Each reading is in the audit log.
+
+### How L4 was checked
+
+- **The brief's "done when":**
+  - The Python text was copied from the page and run as it is, in a container of its own, through the proxy and with a token for one table. A million rows arrived as Parquet in about 2 seconds, three times, with their types. Opsis needed 50 to 120 MB for that. Without the web in between, ten million rows took hardly more memory than one million.
+  - Somebody with row-level security got only their own rows, as CSV, JSON and Parquet, signed in on the page, with a bearer token and with a basic sign-in.
+  - **Power BI: not checked, as it cannot run here.** This is yours to try once, and so are Excel and Google Sheets. The script for Google Sheets was run against stand-ins for Google's services.
+- **A file that breaks off** never looks whole, in all three formats, against a real server. I also removed a table's files while it was being read: the reading broke off with an error.
+- **Do the tests notice mistakes?** I broke the code on purpose in eight ways, one at a time: everybody's rows for everybody, restricted data, tokens that open too much, the role and the right to export, values in the audit log, and a broken file that ends as if it was whole. Seven were noticed at once. For the role there was no test that could, so I wrote one, and now all eight are.
+- **Faults found and fixed on the way:** an answer that broke off half-way looked complete, because of how Opsis added headers to its answers. That part is replaced, for all of Opsis. A table with many columns took far too much memory, so its rows are now read in smaller pieces.
+- **Tests:** all 835 backend tests (18 of them new), 330 in the frontend (7 new), and the browser tests in all three places (52 at the root, 52 under `/opsis`, 57 in server mode; 2 new).
+
+### What to look at in the review
+
+- **Try Power BI once:** open a dataset, choose Power BI, and follow the steps on the page.
+- The words on **Use in other tools**, and the choice on the **Access tokens** page.
+- Whether it should be on from the start, as it is now (`FEATURE_TABLE_API=true`).
+- **Google Sheets** needs an Opsis with an address on the internet. The page says so when yours has none.
+
+### Docs to update (the user guide, after the review)
+
+- "Datasets" and "Transforms": **Use in other tools**. "Access tokens": tokens for chosen tables. "Users", **Export**: the right covers tables too.
 
 ## v3, L3: growing tables (waiting for your review)
 

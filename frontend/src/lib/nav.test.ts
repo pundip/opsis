@@ -23,6 +23,7 @@ const config: AppConfig = {
     sqlLab: false,
     staticExport: false,
     scripts: false,
+    tableApi: true,
   },
   calendar: {
     timezone: "Australia/Melbourne",

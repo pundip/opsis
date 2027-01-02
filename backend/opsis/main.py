@@ -10,11 +10,10 @@ unchanged, so the app owns the prefix and anything outside it is a 404.
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, FastAPI
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from starlette.routing import Route
@@ -35,6 +34,7 @@ from opsis.api import (
     sharing,
     sql_lab,
     system,
+    tables,
     tokens,
     transforms,
     user_guide,
@@ -42,8 +42,8 @@ from opsis.api import (
     workspace_model,
 )
 from opsis.api.errors import install_error_handlers
+from opsis.api.guard import Guard
 from opsis.assistant.runs import Runs
-from opsis.auth import cookies
 from opsis.jobs.worker import InlineRunner
 from opsis.mcp.server import OpsisMcp
 from opsis.query.duckdb_engine import DuckDBEngine, ResultCache
@@ -53,16 +53,6 @@ from opsis.services.scripts import ScriptTests
 from opsis.settings import Settings, load_settings
 
 log = logging.getLogger("opsis")
-
-# No inline scripts: the injected config is a JSON data block, not executable. frame-src is
-# for imported visuals, and also keeps one from sending its frame to another site.
-CSP = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
-    "frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-)
-# Served the same to everyone: a cache in between may keep them.
-WITHOUT_COOKIE = ("visual-frames/", "assets/")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -133,39 +123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.assistant_transport = None
     install_error_handlers(app)
 
-    @app.middleware("http")
-    async def security(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        path = request.url.path
-        inside = path == base or path.startswith(f"{base}/")
-        if (
-            request.method in cookies.UNSAFE_METHODS
-            and path.startswith(f"{base}/api/")
-            and not cookies.csrf_ok(request)
-        ):
-            response: Response = JSONResponse(
-                {
-                    "error": {
-                        "code": "csrf_failed",
-                        "message": "Missing or invalid CSRF token. Reload the page and try again.",
-                        "details": [],
-                    }
-                },
-                status_code=403,
-            )
-        else:
-            response = await call_next(request)
-        headers = response.headers
-        headers.setdefault("X-Content-Type-Options", "nosniff")
-        headers.setdefault("X-Frame-Options", "DENY")
-        headers.setdefault("Referrer-Policy", "same-origin")
-        if not path.startswith(f"{base}/api/docs"):
-            headers.setdefault("Content-Security-Policy", CSP)
-        # No HSTS: it applies to the whole domain, so it is the proxy's decision.
-        if inside and not path.removeprefix(f"{base}/").startswith(WITHOUT_COOKIE):
-            cookies.ensure_csrf_cookie(request, response, settings)
-        return response
+    app.add_middleware(Guard, settings=settings)
 
     api = APIRouter(prefix=base)
     api.include_router(system.health_router)
@@ -194,6 +152,8 @@ def register_feature_routers(api: APIRouter, settings: Settings) -> None:
     api.include_router(visuals.router)
     api.include_router(visuals.frames_router)
     api.include_router(tokens.router)
+    if settings.feature_table_api:
+        api.include_router(tables.router)
     api.include_router(admin.audit_router)
     api.include_router(user_guide.router)
     if settings.sign_in:

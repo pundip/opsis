@@ -56,7 +56,8 @@ def get_principal(
             raise ApiError(
                 401,
                 "invalid_token",
-                "The access token is not valid. It may be mistyped, expired or revoked.",
+                "The access token is not valid here. It may be mistyped, expired or revoked, or "
+                "made for reading chosen tables, which it does at /api/tables only.",
             )
         return principal
     if settings.auth_mode == "none":

@@ -133,7 +133,7 @@ export function App() {
         <Route path="/" element={<Home config={config.data} me={me.data} />} />
         <Route path="/login" element={<Navigate to="/" replace />} />
         <Route path="/account" element={<Account config={appConfig} me={user} />} />
-        <Route path="/tokens" element={<Tokens />} />
+        <Route path="/tokens" element={<Tokens config={config.data} />} />
         <Route path="/docs/guide/:page?" element={<Guide />} />
         {items.map((item) => (
           <Route

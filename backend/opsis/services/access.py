@@ -405,7 +405,9 @@ def _refuse_exposure(
     )
 
 
-def check_export(db: Session, actor: Principal, datasets: Iterable[str]) -> None:
+def check_export(
+    db: Session, actor: Principal, datasets: Iterable[str], *, what: str = "This dashboard"
+) -> None:
     """Refuse a file with data of a restricted dataset (or of a transform that reads one)
     to anyone but its owner and admins: whoever gets the file can read it."""
     held = [r for r in restrictions(db, datasets) if not r.may_open_up(actor)]
@@ -416,7 +418,7 @@ def check_export(db: Session, actor: Principal, datasets: Iterable[str]) -> None
     raise ApiError(
         403,
         "restricted_data",
-        f"This dashboard uses restricted data: {named}. Whoever gets an exported file can read "
+        f"{what} uses restricted data: {named}. Whoever gets an exported file can read "
         "what is in it, so only the dataset's owner or an admin can export it.",
         [
             {

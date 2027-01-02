@@ -7,6 +7,7 @@ import { ScheduleCard } from "../components/ScheduleCard";
 import { ColumnChangesCard } from "../components/dataset/ColumnChanges";
 import { EditDataset } from "../components/dataset/EditDataset";
 import { FilesCard } from "../components/dataset/Files";
+import { OtherToolsCard } from "../components/dataset/OtherTools";
 import { RawDataCard } from "../components/dataset/RawData";
 import type { GridColumn } from "../components/table/DataGrid";
 import { TableView } from "../components/table/TableView";
@@ -256,6 +257,10 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
           maxUploadMb={config.maxUploadMb}
           timezone={timezone}
         />
+      )}
+
+      {config.features.tableApi && data.snapshot && (
+        <OtherToolsCard name={data.name} snapshotId={data.snapshot.id} config={config} />
       )}
 
       <ColumnTypes dataset={data} />

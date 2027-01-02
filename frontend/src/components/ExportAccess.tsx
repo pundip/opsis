@@ -31,10 +31,11 @@ export function ExportAccess() {
       <ErrorNote error={access.error ?? grant.error} />
       {data && (
         <Card className="mb-5 p-4">
-          <h2 className="mb-1 font-medium">Who may export dashboards</h2>
+          <h2 className="mb-1 font-medium">Who may export</h2>
           <p className="mb-3 text-sm text-zinc-600 dark:text-zinc-400">
-            An exported file has its data in it, and Opsis cannot take it back. Editors and admins may export, and viewers may not, unless
-            you say otherwise here. What you choose for a person comes before their groups, and for groups a no comes before a yes. A change
+            An exported file has its data in it, and Opsis cannot take it back. This is for dashboards as files, and for tables that are
+            downloaded or read by other tools, which only editors and admins can do. Editors and admins may export, and viewers may not,
+            unless you say otherwise here. What you choose for a person comes before their groups, and for groups a no comes before a yes. A change
             takes effect at once. {data.static ? "The size limit is" : "Whether files can be interactive, and how large, is"} on the{" "}
             <Link to="/settings" className="text-brand underline">
               Settings
@@ -58,7 +59,7 @@ export function ExportAccess() {
             <Empty>No people yet.</Empty>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full" aria-label="Who may export dashboards">
+              <table className="w-full" aria-label="Who may export">
                 <thead>
                   <tr>
                     <th className={TH}>Person</th>
