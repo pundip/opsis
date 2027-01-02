@@ -32,12 +32,13 @@ def test_a_table_that_opsis_generated_never_stops_a_save(
     source: dict[str, Any],  # noqa: F811
 ) -> None:
     """A save stores the tables that somebody wrote, so nothing about the generated ones
-    may refuse it: not a heading that is a whole note, and not more columns than a table
-    of the model may have (500)."""
+    may refuse it: not a heading that is a whole note, not one that is too long for a
+    column's name in the model (300), and not more columns than a table may have (500)."""
     client = client_for()
     load(client, source)
     note = "Note on closed accounts:\n1. Their orders stay.\n2. " + "They stay closed. " * 11
-    for name, headings in {"noted": ["id", note], "wide": [f"c{n}" for n in range(501)]}.items():
+    wide = [f"c{n}" for n in range(500)] + [note * 2]
+    for name, headings in {"noted": ["id", note], "wide": wide}.items():
         rows = (",".join(f'"{h}"' for h in headings), ",".join("1" for _ in headings))
         file = upload(client, f"{name}.csv", "\n".join(rows).encode())["file"]
         make_dataset(client, connect(client, "file", {"file": file}, name=name), name, name=name)
@@ -69,8 +70,9 @@ def test_a_table_that_opsis_generated_never_stops_a_save(
     # One that somebody changes is stored from then on, so it has to fit.
     change("/tables/noted/label", "Closed accounts")
     refused = change("/tables/wide/label", "Wide", status=422)
-    too_many = {"/tables/wide/dimensions", "/tables/wide/measures"}  # a total for each number
-    assert {p["path"] for p in refused["error"]["details"]} == too_many
+    paths = {p["path"] for p in refused["error"]["details"]}
+    assert all(path.startswith("/tables/wide/") for path in paths)
+    assert "/tables/wide/dimensions" in paths and any(path.endswith("/column") for path in paths)
     assert "noted" not in generated() and "wide" in generated()
 
 

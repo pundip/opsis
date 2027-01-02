@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-02 (v2 is complete: V7 reviewed; your stack runs it, as version 2.0.0)
+Last updated: 2027-01-02 (v2 is complete: V7 reviewed; your stack runs version 2.0.1, which fixes a fault in saving the model)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -16,6 +16,18 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V5 Visual SDK | Done, reviewed (ADR-042 accepted); your stack upgraded, no result changed |
 | V6 Mobile | Done, reviewed (ADR-043 accepted); your stack upgraded, the fixed names included, no result changed |
 | V7 Export | Done, reviewed (ADR-044 accepted); your stack upgraded, with PDF and PNG, no result changed |
+
+## After V7: version 2.0.1, saving the model (2027-01-02)
+
+A fault found while the candlestick chart was installed on your stack, and fixed at your request.
+
+- **What was wrong:** every save of the model was refused, whatever was changed: on the Model page, as model files, by an agent. Before a save Opsis checked the whole model, the tables it generates itself included. One of those had a label of more than 200 characters, made from a column heading that is a whole note. Dashboards and data were not affected. It is as old as the workspace model (V2).
+- **The fix:** a label made from a heading is put on one line and shortened to 200 characters, and a save no longer checks the generated tables that nobody changed, since it does not store them (ADR-039). That second part also covers a source with more than 500 columns and a heading of more than 300 characters, which stopped every save in the same way, and the check of a rule that replaces an inherited one.
+- **What stays:** a table with more than 500 columns, or with a heading of more than 300 characters, can be used as it is but not changed on the Model page. The message names it.
+- **Tests:** three that failed before the fix (one of them does what was tried on your stack), and all others: 738 in the backend, 307 in the frontend, 70 of the visual SDK, 16 of the scripts, and the browser tests in all three places (43 at the root, 43 under `/opsis`, 48 in server mode).
+- **Your stack:** backed up first (`/backups/opsis-20270102-194232.tar`, 16.4 MB, and a copy with the same SHA-256, `3c4abfad...ca1238`, in `C:\Users\prakashm\opsis-backups\pre-2.0.1\`). The backup command keeps the newest seven, so the one from before V2 has left the volume; its copy in `C:\Users\prakashm\opsis-backups\pre-v2\` still has the fingerprint recorded at the time. All results were recorded in `/data/upgrade/results-digest-20270102-084246.json`. Rebuilt from `main` at 0030038; away for 7.8 seconds. "No result changed", neither against that record nor against the one from before V7. The log has no errors.
+- **Your model** has no problems now, and can be saved: the model file of the sample share prices was imported, which made version 2 of the model and changed nothing else in it. The sample dashboard uses the kit's measures now: the price of the chosen company, and the average of all four with none chosen, both checked against the file.
+- **Going back to 2.0.0:** the image is kept as `opsis/app:pre-2.0.1`, and there is no migration to undo: `docker tag opsis/app:pre-2.0.1 opsis/app:dev`, then `docker compose up -d --no-build --wait api`.
 
 ## v2, V7: export (reviewed)
 
@@ -198,7 +210,7 @@ V5 lets an admin add visuals that Opsis does not come with, written by hand or b
 
 ### How to run it
 
-Your stack at http://localhost:8080 has **Visuals** in the menu, and the candlestick chart installed since 2027-01-02, at your request: version 1.0.0, with its made-up share prices as the dataset `stock_prices` and a draft dashboard, **Share prices (sample)**. Clicking a candle and dragging over several were tried there, and no other result changed. The model file of the share prices is not imported yet (see the fault under "Exact next step"), so the dashboard adds prices up when no company is chosen. The demo on made-up data that stood beside it for the review is removed.
+Your stack at http://localhost:8080 has **Visuals** in the menu, and the candlestick chart installed since 2027-01-02, at your request: version 1.0.0, with its made-up share prices as the dataset `stock_prices` and a draft dashboard, **Share prices (sample)**. Clicking a candle and dragging over several were tried there, and no other result changed. Their model file could be imported only after the fix in 2.0.1 (above): since then the dashboard shows prices in dollars, and their average when no company is chosen. The demo on made-up data that stood beside it for the review is removed.
 
 ### What V5 built
 
@@ -949,7 +961,6 @@ From v1, still open:
 1. **The in-app guide** (`docs/guide`) still describes v1. The brief leaves it to a run of its own, when you ask for it; what each milestone made out of date is under "Docs to update".
 2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
 3. **Still yours from M8:** steps 1 and 3 below. Step 2 is done but for one thing.
-4. **A fault to fix (found 2027-01-02, not fixed yet): one long column heading stops every save of the model.** Opsis makes a field's label from the column's heading as it is, up to 300 characters, while a label may have 200 (`starter_definition` in `backend/opsis/semantic/model.py`, and the limit in `spec/workspace-model.schema.json`). Every save checks the whole model, so all of them are refused, whatever was changed, with a message about that label. One dataset on your stack has such a heading. Nothing is lost, dashboards work, and giving that field a shorter label on the Model page clears it. The fix: make the label short enough, on one line. Then import `stock-prices.yml` on your stack and give the sample dashboard the kit's measures.
 
 Your part of M8, then the M8 review:
 
