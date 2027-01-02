@@ -28,6 +28,7 @@ x-app: &app
     - opsisdata:/data
     - backups:/backups
     - render:/run/renderer:ro # the renderer's socket, when it runs
+    - scripts:/run/scripts:ro # the script service's socket, when it runs
   restart: unless-stopped
 
 services:
@@ -113,6 +114,39 @@ services:
       start_interval: 1s
     restart: unless-stopped
 
+  # Runs the Python scripts that admins write (FEATURE_SCRIPTS, ADR-046). Scripts reach the
+  # internet and your network, and not Opsis: this service has a network of its own, none of
+  # Opsis's secrets or files, a read-only disk, and next to no rights. NET_ADMIN is for
+  # start.sh, which blocks the ways to Opsis and to this computer, and then gives it up.
+  scriptrunner:
+    image: opsis/scriptrunner:${OPSIS_VERSION:-dev}
+    build: ./scriptrunner
+    profiles: ["scripts"]
+    networks: ["scripts"]
+    read_only: true
+    cap_drop: ["ALL"]
+    cap_add: ["NET_ADMIN", "SETUID", "SETGID", "SETPCAP"]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    mem_limit: ${SCRIPT_MEMORY_LIMIT:-4g}
+    pids_limit: 600
+    environment:
+      SCRIPT_BLOCKED_NETWORKS: ${SCRIPT_BLOCKED_NETWORKS:-}
+      SCRIPT_ALLOWED_NETWORKS: ${SCRIPT_ALLOWED_NETWORKS:-}
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    volumes:
+      - scripts:/run/scripts
+      - scriptwork:/work
+    healthcheck:
+      test: ["CMD", "python", "-I", "-B", "/app/server.py", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+      start_interval: 1s
+    restart: unless-stopped
+
   caddy:
     image: caddy:2-alpine
     profiles: ["caddy"]
@@ -180,11 +214,17 @@ services:
       timeout: 5s
       retries: 40
 
+# The script service's own. It cannot reach the other one, where Opsis is.
+networks:
+  scripts:
+
 volumes:
   pgdata:
   opsisdata:
   backups:
   render:
+  scripts:
+  scriptwork:
   caddy_data:
   caddy_config:
   ollama:

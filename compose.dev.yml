@@ -61,6 +61,8 @@ services:
       - ./docs/guide:/app/guide:ro
       # The kit for writing visuals: its examples and the cases it shares with Opsis.
       - ./sdk/visuals:/repo/sdk/visuals:ro
+      # The service that runs scripts: tests run it in their own process, unconfined.
+      - ./scriptrunner:/repo/scriptrunner:ro
       - ./.env.local.example:/repo/.env.local.example:ro
       - ./.env.server.example:/repo/.env.server.example:ro
     depends_on:

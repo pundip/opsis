@@ -405,6 +405,67 @@ class TransformVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class Script(Base):
+    """A Python script that fills datasets (v3 L1, ADR-046). Its name and its keys are those
+    of its connection (connector "script"), which its datasets point to as to any other."""
+
+    __tablename__ = "scripts"
+
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("connections.id", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(Integer)  # the current one, in script_versions
+    timeout_minutes: Mapped[int] = mapped_column(Integer)
+    # What its last successful run wants to remember (opsis.state), for the next one.
+    state: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # The tables of its last run that gave any: name, rows, columns.
+    tables: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ScriptVersion(Base):
+    """An unchangeable copy of a script's code and packages, written on every save that
+    changes them. Restoring makes a new version."""
+
+    __tablename__ = "script_versions"
+    __table_args__ = (UniqueConstraint("connection_id", "version"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scripts.connection_id", ondelete="CASCADE")
+    )
+    version: Mapped[int] = mapped_column(Integer)
+    code: Mapped[str] = mapped_column(Text)
+    packages: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    note: Mapped[str | None] = mapped_column(String(500))
+    author_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ScriptRun(Base):
+    """What a run of a script said, for admins only: the job itself is for everybody."""
+
+    __tablename__ = "script_runs"
+
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scripts.connection_id", ondelete="CASCADE"), index=True
+    )
+    version: Mapped[int] = mapped_column(Integer)
+    from_start: Mapped[bool] = mapped_column(default=False, server_default=false())
+    log: Mapped[str] = mapped_column(Text, default="", server_default="")  # without its keys
+    error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    stop_requested: Mapped[bool] = mapped_column(default=False, server_default=false())
+
+
 class SqlLabQuery(Base):
     """One query someone ran in SQL Lab: their history."""
 
@@ -799,8 +860,8 @@ class Schedule(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     key: Mapped[str] = mapped_column(String(200), unique=True)
-    kind: Mapped[str] = mapped_column(String(30))  # refresh | snapshot | backup | cleanup
-    target_id: Mapped[uuid.UUID | None] = mapped_column()  # the dataset or dashboard
+    kind: Mapped[str] = mapped_column(String(30))  # refresh | script | snapshot | backup | cleanup
+    target_id: Mapped[uuid.UUID | None] = mapped_column()  # the dataset, script or dashboard
     # For a snapshot: the person it is emailed to, and whose access it is built with.
     owner_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True

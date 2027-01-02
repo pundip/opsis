@@ -45,7 +45,7 @@ test("the demo dashboard is used with fingers only: filters, slicers, charts, fu
   };
   const all = await gifts();
   const shown = tile(page, "Gifts");
-  const expectGifts = async (number: string) => expect(shown).toContainText(new RegExp(`Gifts${number}(?![\\d,])`));
+  const expectGifts = async (number: string) => expect(shown.getByText(number, { exact: true })).toBeVisible(); // not the text beside it, which can begin with a digit ("0%")
 
   await test.step("its tiles are one column, as wide as the screen", async () => {
     await page.goto(`dashboards/${id}`);

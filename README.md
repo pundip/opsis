@@ -199,6 +199,33 @@ Versions stay side by side, and a dashboard keeps the one it was made with until
 
 **What an imported visual can do.** It is somebody else's code, so each runs in a closed frame of its own in the browser: no network, no cookies or storage, nothing of the page around it, and only the rows of its own tile, after row-level security. One that crashes or takes too long shows an error in its tile, and the dashboard carries on. The exception is a visual stuck in an endless loop in Firefox or Safari: it freezes the page, and from the next visit on it is left undrawn until you press **Reload** (Chrome and Edge stop it by itself). So try a visual in the playground before installing it. The details are in ADR-042 in [docs/DECISIONS.md](docs/DECISIONS.md).
 
+### Python scripts
+
+For a source that Opsis has no connection for, such as an API, an admin can write a script. It is switched off at first: set `FEATURE_SCRIPTS=true`, add `scripts` to `COMPOSE_PROFILES`, and run `docker compose up -d --build`. That adds a container with Python, requests, pandas and a few more.
+
+```python
+import opsis, requests
+
+since = opsis.state.get("since", "2000-01-01")
+answer = requests.get(
+    "https://api.example.com/orders",
+    params={"updated_since": since},
+    headers={"Authorization": "Bearer " + opsis.secret("API_KEY")},
+)
+answer.raise_for_status()
+rows = answer.json()
+opsis.save("orders", rows)                     # a table; a script can save several
+if rows:
+    opsis.state["since"] = max(row["updated_at"] for row in rows)  # for the next run
+```
+
+1. Under **Scripts**, press **New script**, choose an example and change it. Set its keys on the right: they are stored encrypted, and dots take their place in everything the script prints.
+2. **Test** runs the code on the screen and shows its output and the first rows. It loads nothing.
+3. **Save** it, then press **Make a dataset** beside a table. Each run can replace its rows, add to them, or update them by a key.
+4. **Run now**, or give it a schedule (every 15 minutes at most). A run that fails changes no table.
+
+Scripts reach the internet and your network, but not Opsis, its database or the computer it runs on. Opsis checks that before each run. On a server, put the server's own address into `SCRIPT_BLOCKED_NETWORKS`. Editors and AI agents can refresh a script's datasets, but only an admin who is signed in can read or change a script.
+
 ### Working with an AI agent (MCP)
 
 Opsis has an MCP server at `/mcp` (for example `http://localhost:8080/mcp`). Through it an agent can look at datasets, run queries, and build or change dashboards. Everything it saves is a normal version marked as made by the assistant, and an open editor shows the change at once with an **Undo** button.
@@ -332,6 +359,7 @@ TRUSTED_PROXIES=172.16.0.0/12
 |---|---|
 | (none) | `api` and `postgres` |
 | `server` | `worker`, needed for `JOB_RUNNER=worker` |
+| `scripts` | The service that runs Python scripts (with `FEATURE_SCRIPTS=true`) |
 | `render` | The renderer, which makes PDF and PNG files of dashboards (with `FEATURE_STATIC_EXPORT=true`) |
 | `caddy` | A bundled Caddy proxy with TLS, for installs with no reverse proxy of their own |
 | `tunnel` | Cloudflare Tunnel |
@@ -381,6 +409,9 @@ Everything is set in `.env`. The two templates document each value. After a chan
 | `TRANSFORM_TIMEOUT_SECONDS`, `TRANSFORM_MEMORY_LIMIT_MB` | Limits of one transform build (a transform may set lower ones) | `600`, `2048` | same |
 | `FEATURE_STATIC_EXPORT` | Dashboards as PDF and PNG files, with the `render` profile | `false` | `false` |
 | `EXPORT_MAX_MB`, `EXPORT_RENDER_SECONDS` | How large an interactive file may be until an admin chooses a limit (1 to 200), and how long a PDF or a PNG may take | `25`, `60` | same |
+| `FEATURE_SCRIPTS` | Python scripts as sources, written by admins, with the `scripts` profile | `false` | `false` |
+| `SCRIPT_MEMORY_MB`, `SCRIPT_DISK_MB`, `SCRIPT_MAX_MINUTES` | What one script may use, and the longest time limit that an admin may give it. The container has `SCRIPT_MEMORY_LIMIT` (`4g`) for a run and a test side by side | `2048`, `10000`, `120` | same |
+| `SCRIPT_BLOCKED_NETWORKS`, `SCRIPT_ALLOWED_NETWORKS` | Networks that scripts cannot reach, in addition to Docker's own (a server should add its own address, such as `192.168.1.50/32`), and networks within those that they may reach | empty | your server's address |
 | `ENCRYPTION_KEY` | Encrypts saved connection passwords, and sign-in cookies for Google and share links | empty (generated and kept in the data volume) | required |
 | `ADMIN_EMAIL`, `ADMIN_INITIAL_PASSWORD` | The first admin, created on the first start (sign-in modes) | not used | required, then ignored |
 | `SESSION_IDLE_HOURS`, `SESSION_MAX_DAYS` | A session ends after this long unused, and after this long anyway | `12`, `14` | same |

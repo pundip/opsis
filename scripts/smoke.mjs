@@ -20,8 +20,9 @@
 // Other arguments go to Playwright, for example -g "assistant".
 // The assistant answers from a scripted fake model (e2e/fake-llm.mjs): Ollama's
 // API at the root and the sub-path (compose.fakellm.yml), Claude's in server mode.
-// Without other arguments, the service that makes PDF and PNG files is tested as well, on
-// its own and in its container (renderer/server.test.mjs), once in each project.
+// Without other arguments, the services that make PDF and PNG files and that run Python
+// scripts are tested as well, each on its own and in its container (renderer/server.test.mjs,
+// scriptrunner/test_scriptrunner.py), once in each project.
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -36,9 +37,9 @@ const dryRun = args.includes("--dry-run");
 let build = !args.includes("--no-build");
 const extra = args.filter((arg) => !FLAGS.includes(arg));
 
-const AT_ROOT = { files: ["compose.yml", "compose.fakellm.yml"], profiles: ["render"] };
-const SUBPATH = { files: [...AT_ROOT.files, "compose.subpath.yml"], profiles: ["render", "proxytest"] };
-const SERVER = { files: ["compose.yml", "compose.servertest.yml"], profiles: ["server", "render", "proxytest"] };
+const AT_ROOT = { files: ["compose.yml", "compose.fakellm.yml"], profiles: ["render", "scripts"] };
+const SUBPATH = { files: [...AT_ROOT.files, "compose.subpath.yml"], profiles: ["render", "scripts", "proxytest"] };
+const SERVER = { files: ["compose.yml", "compose.servertest.yml"], profiles: ["server", "render", "scripts", "proxytest"] };
 
 const admin = { email: "admin@smoke.test", initial: `Initial-${secret(12)}`, chosen: `Chosen-${secret(12)}` };
 // The workspace's Claude key, for the fake model only (it accepts any key). The tests
@@ -119,12 +120,20 @@ function up(stack, config) {
   build = false;
 }
 
-/** The renderer's own tests, in its container: with the rights and limits it runs with. */
-function testRenderer(stack, config, stage) {
+/** Services that have tests of their own, run in their container: with the rights and the
+ * limits it runs with. */
+const OWN_TESTS = {
+  renderer: ["node", "--test", "server.test.mjs"],
+  scriptrunner: ["python", "-I", "-B", "/app/test_scriptrunner.py"],
+};
+
+function testServices(stack, config, stage) {
   if (extra.length > 0) return; // a few tests were asked for
-  if (stack.compose(config, ["exec", "-T", "renderer", "node", "--test", "server.test.mjs"]) === 0) return;
-  failed.push(`${stage} (the renderer)`);
-  stack.compose(config, ["logs", "--no-color", "--tail", "60", "renderer"]);
+  for (const [service, command] of Object.entries(OWN_TESTS)) {
+    if (stack.compose(config, ["exec", "-T", service, ...command]) === 0) continue;
+    failed.push(`${stage} (the ${service})`);
+    stack.compose(config, ["logs", "--no-color", "--tail", "60", service]);
+  }
 }
 
 /** Chromium runs every test. Firefox and WebKit run those on what an imported visual cannot do,
@@ -148,7 +157,7 @@ try {
       const google = { OPSIS_FAKE_GOOGLE_URL: local.url("FAKE_GOOGLE_PORT", "") };
       if (run("--root")) {
         up(local, AT_ROOT);
-        testRenderer(local, AT_ROOT, "root");
+        testServices(local, AT_ROOT, "root");
         if (playwright(local, "root", local.url("HTTP_PORT"), google) !== 0) {
           failed.push("root");
           showLogs(local, AT_ROOT);
@@ -156,7 +165,7 @@ try {
       }
       if (run("--subpath")) {
         up(local, SUBPATH);
-        if (!run("--root")) testRenderer(local, SUBPATH, "sub-path");
+        if (!run("--root")) testServices(local, SUBPATH, "sub-path");
         if (playwright(local, "subpath", local.url("PROXYTEST_PORT", "/opsis/"), google) !== 0) {
           failed.push("sub-path");
           showLogs(local, SUBPATH);
@@ -170,7 +179,7 @@ try {
     try {
       server.compose(SERVER, ["down", "-v", "--remove-orphans"]);
       up(server, SERVER);
-      testRenderer(server, SERVER, "server mode");
+      testServices(server, SERVER, "server mode");
       const status = playwright(server, "server", server.url("PROXYTEST_PORT", "/opsis/"), {
         OPSIS_MODE: "server",
         OPSIS_ADMIN_EMAIL: admin.email,

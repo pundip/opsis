@@ -42,8 +42,8 @@ RUN groupadd --gid 10001 opsis \
     && useradd --uid 10001 --gid opsis --create-home opsis \
     && mkdir -p /app /data /backups \
     && chown opsis:opsis /data /backups \
-    # The folder of the renderer's socket, as in renderer/Dockerfile.
-    && install -d -o root -g opsis -m 0750 /run/renderer
+    # The folders of two sockets, as in renderer/Dockerfile and scriptrunner/Dockerfile.
+    && install -d -o root -g opsis -m 0750 /run/renderer /run/scripts
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --frozen --no-dev

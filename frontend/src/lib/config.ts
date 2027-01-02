@@ -11,6 +11,8 @@ export interface Features {
   sqlLab: boolean;
   /** Dashboards as PDF and PNG files, which needs the renderer service. */
   staticExport: boolean;
+  /** Python scripts as sources, which need the service that runs them. */
+  scripts: boolean;
 }
 
 export interface AppConfig {

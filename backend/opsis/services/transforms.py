@@ -32,13 +32,14 @@ from sqlglot import exp
 
 from opsis.auth.principal import Principal
 from opsis.connectors.tabular import column_type_of
+from opsis.db import locks
 from opsis.db.models import Dashboard, Dataset, Job, Snapshot, TransformVersion, User
 from opsis.errors import ApiError, JobError
 from opsis.jobs import queue
 from opsis.semantic import security
 from opsis.semantic.security import UserContext
 from opsis.semantic.workspace import Workspace
-from opsis.services import access, audit, refresh
+from opsis.services import access, audit, datasets, refresh
 from opsis.settings import Settings
 from opsis.storage import snapshots
 from opsis.transforms import build, compile, definition, gates
@@ -536,6 +537,7 @@ def run_build_job(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
         built = build.run_build(settings, dataset_id, checked, pinned)
     except build.BuildFailed as exc:
         raise JobError(exc.failure.summary(), {**base, "failure": exc.failure.as_dict()}) from None
+    locks.before_swap(db)
     locked_row = db.scalar(select(Dataset).where(Dataset.id == dataset_id).with_for_update())
     if locked_row is None:
         snapshots.remove_snapshot(settings, dataset_id, built.snapshot.snapshot_id)
@@ -620,14 +622,22 @@ def _changed_in_chain(db: Session, chain_id: uuid.UUID, names: Collection[str]) 
         return False
     found = db.scalar(
         select(Job.id)
-        .where(
-            Job.chain_id == chain_id,
-            Job.status == "succeeded",
-            Job.payload["dataset_id"].astext.in_(ids),
-        )
+        .where(Job.chain_id == chain_id, Job.status == "succeeded", datasets.jobs_of(ids))
         .limit(1)
     )
     return found is not None
+
+
+def _datasets_of(db: Session, job: Job) -> list[Dataset]:
+    """The datasets that a job refreshed or built. A script's run may have changed several,
+    and leaves those alone that it gave nothing for."""
+    if job.type == datasets.SCRIPT_JOB:
+        result = job.result if isinstance(job.result, dict) else {}
+        ids = [t["datasetId"] for t in result.get("tables") or [] if t.get("snapshotId")]
+    else:
+        ids = [job.payload["dataset_id"]] if job.payload.get("dataset_id") else []
+    found = [db.get(Dataset, uuid.UUID(str(i))) for i in ids]
+    return [dataset for dataset in found if dataset is not None]
 
 
 def continue_chain(db: Session, job: Job, settings: Settings, *, succeeded: bool) -> list[Job]:
@@ -639,17 +649,16 @@ def continue_chain(db: Session, job: Job, settings: Settings, *, succeeded: bool
     it, so a transform that reads two that this change rebuilds is built once, after
     both. After a failure, a transform is still built when another of its inputs changed
     in the same chain."""
-    dataset_id = job.payload.get("dataset_id")
-    dataset = db.get(Dataset, uuid.UUID(str(dataset_id))) if dataset_id else None
-    if dataset is None:
+    changed = _datasets_of(db, job)
+    if not changed:
         return []
     queued: list[Job] = []
-    if job.type == BUILD_JOB and dataset.kind == "transform" and _stale(db, job, dataset):
-        queued.append(request_build(db, dataset, None, chain_id=job.chain_id or job.id))
+    if job.type == BUILD_JOB and changed[0].kind == "transform" and _stale(db, job, changed[0]):
+        queued.append(request_build(db, changed[0], None, chain_id=job.chain_id or job.id))
         if succeeded:
             return queued  # its readers are built after the build that follows
     edges = graph(db)
-    readers = dependents(edges, dataset.name)
+    readers = {name for dataset in changed for name in dependents(edges, dataset.name)}
     if not readers:
         return queued
     chain_id = job.chain_id
@@ -657,7 +666,7 @@ def continue_chain(db: Session, job: Job, settings: Settings, *, succeeded: bool
         chain_id = job.id
         job.chain_id = chain_id
         db.commit()
-    order = downstream(edges, dataset.name)
+    order = [name for dataset in changed for name in downstream(edges, dataset.name)]
     rebuilt = set(order)
     for name in sorted(readers, key=order.index):
         target = by_name(db, name)

@@ -21,6 +21,8 @@ from opsis.errors import ApiError
 from opsis.services import audit, crypto
 from opsis.settings import Settings
 
+SCRIPT = "script"  # the connector id of Python scripts, which services/scripts.py looks after
+
 
 def uploads_dir(settings: Settings) -> Any:
     return settings.data_dir / "uploads"
@@ -175,24 +177,30 @@ def list_connections(db: Session, settings: Settings) -> list[dict[str, Any]]:
             select(Dataset.connection_id, func.count()).group_by(Dataset.connection_id)
         ).all()
     )
-    rows = db.scalars(select(Connection).order_by(Connection.name)).all()
+    # Scripts are connections too, with a page and rules of their own (services/scripts.py).
+    rows = db.scalars(
+        select(Connection).where(Connection.connector_id != SCRIPT).order_by(Connection.name)
+    ).all()
     return [serialize(settings, c, counts.get(c.id, 0)) for c in rows]
 
 
 def get(db: Session, connection_id: uuid.UUID) -> Connection:
     connection = db.get(Connection, connection_id)
-    if connection is None:
+    if connection is None or connection.connector_id == SCRIPT:
         raise ApiError(404, "not_found", "Connection not found.")
     return connection
 
 
-def _check_name(db: Session, name: str, ignore: uuid.UUID | None = None) -> str:
+def check_name(
+    db: Session, name: str, ignore: uuid.UUID | None = None, what: str = "connection"
+) -> str:
     name = name.strip()
     if not name:
-        raise ApiError(422, "invalid_request", "Give the connection a name.")
+        raise ApiError(422, "invalid_request", f"Give the {what} a name.")
     clash = db.scalar(select(Connection).where(func.lower(Connection.name) == name.lower()))
     if clash is not None and clash.id != ignore:
-        raise ApiError(409, "name_taken", f"A connection called {name!r} already exists.")
+        other = "script" if clash.connector_id == SCRIPT else "connection"
+        raise ApiError(409, "name_taken", f"A {other} called {name!r} already exists.")
     return name
 
 
@@ -207,7 +215,7 @@ def create(
 ) -> Connection:
     public, secrets = _split(settings, connector_id, config)
     connection = Connection(
-        name=_check_name(db, name),
+        name=check_name(db, name),
         connector_id=connector_id,
         config=public,
         secrets=crypto.encrypt(settings, secrets),
@@ -237,7 +245,7 @@ def update(
     config: dict[str, Any] | None,
 ) -> Connection:
     if name is not None:
-        connection.name = _check_name(db, name, ignore=connection.id)
+        connection.name = check_name(db, name, ignore=connection.id)
     if config is not None:
         try:
             existing = crypto.decrypt(settings, connection.secrets)

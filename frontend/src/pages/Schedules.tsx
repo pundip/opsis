@@ -1,10 +1,18 @@
 // Every schedule the person can see: dataset refreshes, their emailed dashboards,
-// and for admins everyone's, the backup and the clean-up. Each refresh is changed
-// on its dataset's page, each emailed dashboard on the dashboard (Email me).
+// and for admins everyone's, the scripts, the backup and the clean-up. Each refresh is
+// changed on its dataset's page, each script's on the script's, each emailed dashboard on
+// the dashboard (Email me).
 import { Link } from "react-router-dom";
 import { Card, Empty, ErrorNote, PageHeader, ROW, TD, TH } from "../components/ui";
-import { formatRun, useSchedules } from "../lib/operations";
+import { type ScheduleRow, formatRun, useSchedules } from "../lib/operations";
 import { timeAgo } from "../lib/format";
+
+/** Where the schedule is changed. */
+function pageOf(row: ScheduleRow): string | null {
+  if (row.datasetId) return `/datasets/${row.datasetId}`;
+  if (row.scriptId) return `/scripts/${row.scriptId}`;
+  return row.dashboardId ? `/dashboards/${row.dashboardId}` : null;
+}
 
 export function Schedules() {
   const schedules = useSchedules();
@@ -34,17 +42,15 @@ export function Schedules() {
               {rows.map((row) => (
                 <tr key={row.id} className={ROW}>
                   <td className={TD}>
-                    {row.datasetId || row.dashboardId ? (
-                      <Link
-                        to={row.datasetId ? `/datasets/${row.datasetId}` : `/dashboards/${row.dashboardId ?? ""}`}
-                        className="text-brand underline"
-                      >
+                    {pageOf(row) ? (
+                      <Link to={pageOf(row)!} className="text-brand underline">
                         {row.label}
                       </Link>
                     ) : (
                       row.label
                     )}
                     {row.kind === "refresh" && <span className="ml-1 text-xs text-zinc-500">refresh</span>}
+                    {row.kind === "script" && <span className="ml-1 text-xs text-zinc-500">script</span>}
                     {row.paused && <span className="mt-1 block text-xs text-amber-800 dark:text-amber-300">{row.paused}</span>}
                   </td>
                   <td className={`${TD} font-mono text-xs`}>{row.cron}</td>

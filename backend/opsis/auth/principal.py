@@ -26,6 +26,7 @@ class Permission(StrEnum):
     AUDIT_VIEW = "audit:view"
     CONNECTIONS_MANAGE = "connections:manage"
     VISUALS_MANAGE = "visuals:manage"  # imported visuals: other people's code
+    SCRIPTS_MANAGE = "scripts:manage"  # Python scripts as sources, and their keys
     DATASETS_EDIT = "datasets:edit"
     MODELS_EDIT = "models:edit"
     DASHBOARDS_EDIT = "dashboards:edit"

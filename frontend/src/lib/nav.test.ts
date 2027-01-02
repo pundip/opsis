@@ -22,6 +22,7 @@ const config: AppConfig = {
     backups: false,
     sqlLab: false,
     staticExport: false,
+    scripts: false,
   },
   calendar: {
     timezone: "Australia/Melbourne",
@@ -51,6 +52,14 @@ const admin: Me = {
 const paths = (c: AppConfig, me: Me | null) => navItems(c, me).map((item) => item.path);
 
 describe("navItems", () => {
+  it("shows scripts to those who may write them, when they are on", () => {
+    const on = { ...config, features: { ...config.features, scripts: true } };
+    const author = { ...admin, permissions: [...admin.permissions, "scripts:manage"] };
+    expect(paths(on, author)).toContain("/scripts");
+    expect(paths(config, author)).not.toContain("/scripts");
+    expect(paths(on, admin)).not.toContain("/scripts");
+  });
+
   it("shows nothing when nobody is signed in", () => {
     expect(paths(config, null)).toEqual([]);
   });

@@ -1,0 +1,4 @@
+*
+!*.py
+!start.sh
+!requirements.txt

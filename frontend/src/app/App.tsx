@@ -17,6 +17,8 @@ import { ModelView } from "../pages/ModelView";
 import { Models } from "../pages/Models";
 import { Placeholder } from "../pages/Placeholder";
 import { Schedules } from "../pages/Schedules";
+import { ScriptEditor } from "../pages/ScriptEditor";
+import { Scripts } from "../pages/Scripts";
 import { Settings } from "../pages/Settings";
 import { SqlLab } from "../pages/SqlLab";
 import { TransformEditor } from "../pages/TransformEditor";
@@ -92,7 +94,7 @@ export function App() {
       case "/datasets":
         return <Datasets />;
       case "/jobs":
-        return <Jobs config={appConfig} />;
+        return <Jobs config={appConfig} me={user} />;
       case "/model":
         return <ModelView me={user} />;
       case "/sql-lab":
@@ -109,6 +111,8 @@ export function App() {
         return <Audit config={appConfig} />;
       case "/schedules":
         return <Schedules />;
+      case "/scripts":
+        return <Scripts config={appConfig} />;
       case "/settings":
         return <Settings config={appConfig} />;
       default:
@@ -144,6 +148,7 @@ export function App() {
             <Route path="/transforms/:id" element={<TransformEditor config={appConfig} me={user} />} />
           </>
         )}
+        {allowed("/scripts") && <Route path="/scripts/:id" element={<ScriptEditor config={appConfig} />} />}
         {allowed("/dashboards") && (
           <>
             <Route path="/dashboards/:id" element={<DashboardPage config={appConfig} me={user} />} />

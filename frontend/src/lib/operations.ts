@@ -22,11 +22,12 @@ export interface Preset {
 
 export interface ScheduleRow extends Schedule {
   id: string;
-  kind: "refresh" | "snapshot" | "backup" | "cleanup";
+  kind: "refresh" | "script" | "snapshot" | "backup" | "cleanup";
   label: string;
   datasetId?: string;
   dataset?: string;
   dashboardId?: string;
+  scriptId?: string;
 }
 
 export const usePresets = () =>
@@ -52,13 +53,14 @@ export function useSchedulePreview(cron: string) {
   });
 }
 
-export function useSetSchedule(datasetId: string) {
+/** When a dataset is refreshed, or a script runs. */
+export function useSetSchedule(kind: "datasets" | "scripts", id: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (cron: string | null) =>
-      apiPut<{ schedule: Schedule | null }>(`/api/datasets/${datasetId}/schedule`, { cron }),
+      apiPut<{ schedule: Schedule | null }>(`/api/${kind}/${id}/schedule`, { cron }),
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["datasets", datasetId] });
+      void client.invalidateQueries({ queryKey: [kind, id] });
       void client.invalidateQueries({ queryKey: ["schedules"] });
     },
   });

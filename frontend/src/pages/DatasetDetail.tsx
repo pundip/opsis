@@ -37,7 +37,9 @@ export function JobRow({ job, timezone, name }: { job: Job; timezone: string; na
       {name !== undefined && <td className={TD}>{name}</td>}
       <td className={TD}>
         <StatusBadge status={job.status} />
-        {job.full && <span className="ml-1 text-xs text-zinc-500">full rebuild</span>}
+        {job.full && (
+          <span className="ml-1 text-xs text-zinc-500">{job.scriptId ? "from the beginning" : "full rebuild"}</span>
+        )}
       </td>
       <td className={TD}>
         <span title={timeAgo(job.createdAt)}>{formatDateTime(job.createdAt, timezone)}</span>
@@ -47,6 +49,12 @@ export function JobRow({ job, timezone, name }: { job: Job; timezone: string; na
       </td>
       <td className={`${TD} text-right tabular-nums`}>
         {job.result?.rowCount !== undefined ? formatNumber(job.result.rowCount) : ""}
+        {job.result?.tables?.map((table) => (
+          <span key={table.datasetId} className="block whitespace-nowrap">
+            <span className="text-xs text-zinc-500">{table.dataset}</span>{" "}
+            {table.rowCount !== undefined ? formatNumber(table.rowCount) : "as it was"}
+          </span>
+        ))}
         <JobQuality report={job.result?.dataQuality} />
       </td>
       <td className={`${TD} max-w-sm text-xs text-red-700 dark:text-red-400`}>{job.error}</td>
@@ -87,6 +95,15 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
   // A transform has a page of its own.
   if (data.kind === "transform") return <Navigate to={`/transforms/${id}`} replace />;
   const busy = isActive(data.lastJob);
+  const script = data.connectorId === "script";
+  const mayOpenScript = config.features.scripts && me.permissions.includes("scripts:manage");
+  const scriptName = mayOpenScript ? (
+    <Link to={`/scripts/${data.connectionId ?? ""}`} className="text-brand underline">
+      {data.connectionName}
+    </Link>
+  ) : (
+    data.connectionName
+  );
 
   /** A quick action starts a transform of this dataset: its rows, then the action. */
   async function startTransform(action: QuickAction, columns: GridColumn[]) {
@@ -116,7 +133,7 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
         title={data.label}
         description={
           <>
-            <span className="font-mono">{data.name}</span> from {data.connectionName},{" "}
+            <span className="font-mono">{data.name}</span> from {script ? <>the script {scriptName}</> : data.connectionName},{" "}
             {data.stream}
           </>
         }
@@ -128,7 +145,11 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
             {data.refreshMode !== "full" && (
               <Button
                 disabled={busy}
-                title="Reload every row from the source and reset the cursor"
+                title={
+                  script
+                    ? "Run the script from the beginning, and replace every table that it fills"
+                    : "Reload every row from the source and reset the cursor"
+                }
                 onClick={() => refresh.mutate({ id, full: true })}
               >
                 Full rebuild
@@ -151,7 +172,15 @@ export function DatasetDetail({ config, me }: { config: AppConfig; me: Me }) {
       {config.authMode !== "none" && (me.permissions.includes("settings:manage") || data.createdBy === me.id) && (
         <DatasetAccessPanel datasetId={id} />
       )}
-      {config.features.scheduledRefresh && <ScheduleCard key={data.schedule?.cron ?? "none"} datasetId={id} schedule={data.schedule} />}
+      {script && (
+        <p className="mb-5 text-sm text-zinc-600 dark:text-zinc-400">
+          The script {scriptName} fills this dataset. A refresh runs it, together with every other dataset that it
+          fills, and its schedule is the script's.
+        </p>
+      )}
+      {config.features.scheduledRefresh && !script && (
+        <ScheduleCard key={data.schedule?.cron ?? "none"} id={id} schedule={data.schedule} />
+      )}
 
       <Card className="mb-5 p-4">
         <dl className="grid grid-cols-2 gap-4 md:grid-cols-5">

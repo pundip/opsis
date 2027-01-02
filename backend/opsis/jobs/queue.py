@@ -7,6 +7,7 @@ and finish(); only the loop around them differs.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any
 
@@ -51,11 +52,23 @@ def enqueue(
     return job
 
 
-def claim_next(db: Session, worker_id: str) -> Job | None:
-    """Atomically take the next due job, or None. Safe with many concurrent claimers."""
+def claim_next(
+    db: Session,
+    worker_id: str,
+    *,
+    only: Collection[str] | None = None,
+    but: Collection[str] = (),
+) -> Job | None:
+    """Atomically take the next due job, or None. Safe with many concurrent claimers. `only`
+    and `but` are types of job, for the lanes of the runner (worker.py)."""
+    wanted = [Job.status == "queued", Job.run_after <= datetime.now(UTC)]
+    if only is not None:
+        wanted.append(Job.type.in_(only))
+    if but:
+        wanted.append(Job.type.not_in(but))
     job = db.scalars(
         select(Job)
-        .where(Job.status == "queued", Job.run_after <= datetime.now(UTC))
+        .where(*wanted)
         .order_by(Job.priority.desc(), Job.created_at)
         .limit(1)
         .with_for_update(skip_locked=True)

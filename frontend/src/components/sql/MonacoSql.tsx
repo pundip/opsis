@@ -1,6 +1,7 @@
-// Monaco for SQL (SQL Lab and the transform editor), bundled locally like the JSON and
-// YAML editors. It suggests the tables you may read, their columns (after "alias."
-// too) and the columns of `prev`, and marks where an error is.
+// Monaco for SQL (SQL Lab and the transform editor) and for Python scripts, bundled locally
+// like the JSON and YAML editors. In SQL it suggests the tables you may read, their columns
+// (after "alias." too) and the columns of `prev`, in Python what `opsis` offers. It marks
+// where an error is.
 import * as monaco from "monaco-editor/editor";
 import "monaco-editor/editor/browser/coreCommands";
 import "monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching";
@@ -16,9 +17,11 @@ import "monaco-editor/editor/contrib/linesOperations/browser/linesOperations";
 import "monaco-editor/editor/contrib/multicursor/browser/multicursor";
 import "monaco-editor/editor/contrib/suggest/browser/suggestController";
 import "monaco-editor/editor/contrib/wordOperations/browser/wordOperations";
+import "monaco-editor/languages/definitions/python/register";
 import "monaco-editor/languages/definitions/sql/register";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import { useEffect, useRef } from "react";
+import { OFFERED } from "../../lib/scripts";
 import { type SchemaTable, suggestionsAt } from "../../lib/transforms";
 
 const scope = globalThis as { MonacoEnvironment?: monaco.Environment };
@@ -63,7 +66,28 @@ function register() {
       };
     },
   });
+  monaco.languages.registerCompletionItemProvider("python", {
+    triggerCharacters: ["."],
+    provideCompletionItems(model, position) {
+      const word = model.getWordUntilPosition(position);
+      const before = model.getLineContent(position.lineNumber).slice(0, word.startColumn - 1);
+      if (!/\bopsis\.$/.test(before)) return { suggestions: [] };
+      const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
+      return {
+        suggestions: OFFERED.map((item) => ({
+          label: item.name,
+          kind: monaco.languages.CompletionItemKind.Function,
+          documentation: item.says,
+          insertText: item.insert,
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          range,
+        })),
+      };
+    },
+  });
 }
+
+const NO_TABLES: SchemaTable[] = [];
 
 export interface SqlMarker {
   line: number | null;
@@ -76,7 +100,8 @@ interface Props {
   onChange: (value: string) => void;
   dark: boolean;
   label: string;
-  schema: SchemaTable[];
+  language?: "sql" | "python";
+  schema?: SchemaTable[];
   prevColumns?: { name: string; type: string }[];
   /** Where the last run failed, marked in the text. */
   marker?: SqlMarker | null;
@@ -87,7 +112,7 @@ interface Props {
 }
 
 export default function MonacoSql({
-  value, onChange, dark, label, schema, prevColumns, marker, onRun, height = 220, readOnly,
+  value, onChange, dark, label, language = "sql", schema = NO_TABLES, prevColumns, marker, onRun, height = 220, readOnly,
 }: Props) {
   const element = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -101,12 +126,12 @@ export default function MonacoSql({
     register();
     const instance = monaco.editor.create(element.current!, {
       value,
-      language: "sql",
+      language,
       automaticLayout: true,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
       fontSize: 13,
-      tabSize: 2,
+      tabSize: language === "python" ? 4 : 2,
       wordWrap: "on",
       readOnly,
       ariaLabel: label,
@@ -168,7 +193,7 @@ export default function MonacoSql({
   return (
     <div
       ref={element}
-      data-testid="sql-editor"
+      data-testid={`${language}-editor`}
       style={{ height }}
       className="w-full overflow-hidden rounded-md border border-zinc-300 dark:border-zinc-700"
     />

@@ -21,7 +21,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from opsis.auth.principal import Principal
-from opsis.db.models import Connection, Dashboard, Dataset, Schedule
+from opsis.db.models import Connection, Dashboard, Dataset, Schedule, Script
 from opsis.errors import ApiError
 from opsis.jobs import queue
 from opsis.services import audit
@@ -156,6 +156,15 @@ def set_refresh(
             "A transform is built again whenever a dataset it reads is refreshed, so it has "
             "no schedule of its own. Schedule the refreshes of the datasets it reads.",
         )
+    from opsis.services.datasets import script_of
+
+    if script_of(db, dataset) is not None:
+        raise ApiError(
+            409,
+            "script_schedule",
+            "A script fills this dataset, so it has no schedule of its own. An admin can "
+            "schedule the script.",
+        )
     checked = check_cron(cron) if cron is not None else None
     row = put_schedule(
         db,
@@ -194,7 +203,38 @@ def ensure_system(db: Session, settings: Settings) -> None:
     db.commit()
 
 
+# ---- scripts ---------------------------------------------------------------------------------
+
+
+def script_key(script_id: uuid.UUID) -> str:
+    return f"script:{script_id}"
+
+
+def script_schedule(db: Session, settings: Settings, script_id: uuid.UUID) -> dict[str, Any] | None:
+    return describe(
+        settings, db.scalar(select(Schedule).where(Schedule.key == script_key(script_id)))
+    )
+
+
+def set_script(
+    db: Session, settings: Settings, actor: Principal, script_id: uuid.UUID, cron: str | None
+) -> dict[str, Any] | None:
+    """When a script runs. The caller commits, and has written it into the audit log."""
+    row = put_schedule(
+        db,
+        settings,
+        key=script_key(script_id),
+        kind="script",
+        cron=check_cron(cron) if cron is not None else None,
+        target_id=script_id,
+        created_by=actor.user_id,
+    )
+    return describe(settings, row)
+
+
 def _target_exists(db: Session, row: Schedule) -> bool:
+    if row.kind == "script":
+        return row.target_id is not None and db.get(Script, row.target_id) is not None
     if row.kind == "refresh":
         return row.target_id is not None and db.get(Dataset, row.target_id) is not None
     if row.kind == "snapshot":
@@ -220,6 +260,7 @@ def tick(db: Session, settings: Settings, now: datetime | None = None) -> int:
             continue
         enabled = {
             "refresh": settings.feature_scheduled_refresh,
+            "script": settings.feature_scheduled_refresh and settings.feature_scripts,
             "backup": settings.feature_backups,
             "snapshot": settings.feature_email,
             "cleanup": True,
@@ -235,6 +276,12 @@ def tick(db: Session, settings: Settings, now: datetime | None = None) -> int:
                     {"dataset_id": str(row.target_id), "scheduled": True},
                     dedupe_key=f"dataset:{row.target_id}",
                 )
+            elif row.kind == "script":
+                from opsis.services import scripts  # avoids an import cycle
+
+                connection = db.get(Connection, row.target_id)
+                assert connection is not None  # its script exists
+                scripts.request_run(db, connection, None, scheduled=True)
             elif row.kind == "backup":
                 queue.enqueue(db, BACKUP_JOB, {"scheduled": True}, dedupe_key="backup")
             elif row.kind == "cleanup":
@@ -268,5 +315,5 @@ def paused(db: Session, dataset_id: uuid.UUID | None) -> str | None:
 
 
 def forget(db: Session, target_id: uuid.UUID) -> None:
-    """Remove the schedules of a dataset or dashboard that is being deleted."""
+    """Remove the schedules of a dataset, script or dashboard that is being deleted."""
     db.execute(delete(Schedule).where(Schedule.target_id == target_id))

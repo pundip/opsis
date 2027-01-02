@@ -10,8 +10,8 @@ temporary name and renamed when complete:
 - datasets/<id>/<snapshot>/: each dataset's current snapshot, so dashboards work
   straight after a restore, before any source is reached.
 
-The backup runs as a job, and the runner runs one job at a time, so no refresh
-can swap a snapshot halfway through: the dump and the files always agree.
+No dataset gets a new snapshot while a backup is written (`opsis.db.locks`), so the
+dump and the files always agree. A refresh that is done meanwhile waits for it.
 Older backups beyond BACKUP_RETENTION are removed.
 
 Not in a backup: ENCRYPTION_KEY (it is in .env; without it the saved connection
@@ -43,6 +43,7 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from opsis import __version__
+from opsis.db import locks
 from opsis.db.models import Dataset, Job
 from opsis.errors import JobError
 from opsis.services.connections import uploads_dir
@@ -141,6 +142,7 @@ def create(db: Session, settings: Settings) -> dict[str, Any]:
     stamp = datetime.now(ZoneInfo(settings.workspace_timezone)).strftime("%Y%m%d-%H%M%S")
     target = folder / f"{PREFIX}{stamp}{SUFFIX}"
     partial = folder / f".{target.name}.partial"
+    locks.for_backup(db)
     current = db.execute(
         select(Dataset.id, Dataset.current_snapshot_id).where(
             Dataset.current_snapshot_id.is_not(None)

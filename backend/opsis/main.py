@@ -30,6 +30,7 @@ from opsis.api import (
     exports,
     ingestion,
     operations,
+    scripts,
     semantic,
     sharing,
     sql_lab,
@@ -48,6 +49,7 @@ from opsis.mcp.server import OpsisMcp
 from opsis.query.duckdb_engine import DuckDBEngine, ResultCache
 from opsis.services import accounts, subscriptions, users
 from opsis.services.query import QueryRuntime
+from opsis.services.scripts import ScriptTests
 from opsis.settings import Settings, load_settings
 
 log = logging.getLogger("opsis")
@@ -126,6 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.session_factory = session_factory
     app.state.query_runtime = runtime
     app.state.assistant_runs = runs
+    app.state.script_tests = ScriptTests()
     # Tests point every model call at a fake (an httpx2 transport); None in real use.
     app.state.assistant_transport = None
     install_error_handlers(app)
@@ -206,6 +209,8 @@ def register_feature_routers(api: APIRouter, settings: Settings) -> None:
         api.include_router(operations.schedules_router)
     if settings.feature_backups:
         api.include_router(operations.backups_router)
+    if settings.feature_scripts:
+        api.include_router(scripts.router)
     api.include_router(operations.demo_router)
     if settings.feature_email:
         api.include_router(operations.email_router)

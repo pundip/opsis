@@ -96,11 +96,27 @@ export interface Stream {
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
+/** What a script's run did with one of its tables. */
+export interface LoadedTable {
+  table: string;
+  dataset: string;
+  datasetId: string;
+  /** Rows that the script saved, and rows that the dataset has since. */
+  given?: number;
+  rowCount?: number;
+  mode?: string;
+  /** Left as it was: the run did not save this table, or nothing that is new. */
+  note?: "missing" | "unchanged" | "deleted";
+}
+
 export interface Job {
   id: string;
   type: string;
   status: JobStatus;
   datasetId: string | null;
+  /** A run of a Python script, which may fill several datasets. */
+  scriptId?: string | null;
+  script?: string | null;
   full: boolean;
   attempts: number;
   error: string | null;
@@ -114,6 +130,8 @@ export interface Job {
     /** A transform's build: the version built, and why it failed. */
     transformVersion?: number;
     failure?: import("./transforms").BuildFailure;
+    /** A script's run: the datasets it filled. */
+    tables?: LoadedTable[];
   } | null;
   /** The builds one change started share a chain: each runs after what it reads. */
   chainId?: string | null;

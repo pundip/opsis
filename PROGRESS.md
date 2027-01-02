@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-02 (v3 started on the branch `v3-lakehouse`; `main` and your stack are at 2.0.1)
+Last updated: 2027-01-03 (v3 L1 is built on the branch `v3-lakehouse`; `main` and your stack are at 2.0.1)
 
 Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.md` (v2, V0 to V7, done) and `BUILD_BRIEF_V3.md` (v3, L0 to L9). A fresh session resumes v3 from this file, `BUILD_BRIEF_V3.md` and ADR-045 onwards in `docs/DECISIONS.md`. The detail behind v2 is in `docs/V2_DESIGN.md`.
 
@@ -9,7 +9,7 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 | Milestone | Status |
 |---|---|
 | L0 Plan and proof | Done, waiting for your review |
-| L1 Python scripts | In progress |
+| L1 Python scripts | Done, waiting for your review |
 | L2 Raw data, and editing a dataset | Open |
 | L3 Growing tables | Open |
 | L4 Tables for other tools | Open |
@@ -24,6 +24,40 @@ Three briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done), `BUILD_BRIEF_V2.
 - Everything is on the branch `v3-lakehouse`, in the folder `.claude/worktrees/v3-lakehouse`, pushed after each milestone. `main`, your stack on port 8080, your `.env` and the user guide's branch are not touched.
 - The milestones follow each other without a stop, until the work is done or 90% of the week's limit is used. Each has its own commit, so you can review them one by one.
 - Tests in this folder run with `OPSIS_TEST_PROJECT=opsis-v3` and `OPSIS_TEST_PORT_OFFSET=20000`, which keeps them off the other folder's.
+
+## v3, L1: Python scripts (waiting for your review)
+
+A script is a source like any other: it pulls data from an API, a website or another system, and each table that it saves can be a dataset (BUILD_BRIEF_V3 section 3, ADR-046). It adds one database migration (0017), one container, and is off until `FEATURE_SCRIPTS=true`.
+
+### How to run it
+
+Not on your stack, which stays as it is. To try it beside yours, in the folder `.claude/worktrees/v3-lakehouse`, say so and I start a demo of it on a port of its own. Once it runs: **Scripts**, **New script**, choose an example, **Test**, **Save**, **Make a dataset**, **Run now**.
+
+### What L1 built
+
+- **The Scripts page** (admins): the code with an editor that knows Python, keys, packages, a time limit, a test that shows the output and the first 1,000 rows of each table, the tables and their datasets, a schedule, every run with its log, and every version of the code.
+- **The container** that runs them, with Python 3.12 and the usual packages. Others are added by name and exact version.
+- **Each table is a dataset** whose rows a run replaces, adds to or updates by key. Columns widen and are added as needed, and all tables of a run change together or not at all.
+- **Runs** have a lane of their own, so a slow script holds up nothing. They are on the Jobs and Schedules pages, and the transforms that read a table are built after them, once.
+
+### How L1 was checked
+
+- **The brief's "done when":** a script pulls three pages from a test API with a key, runs twice, and has each row once; it runs on its schedule, and a refresh goes through while a slow script runs; the database, Opsis, the computer, the files and the keys of others could not be reached; a search for the key in the log, errors, every answer of the API and the database found nothing; editors and access tokens are refused on all 19 routes.
+- **A control:** the same container without its blocked routes refused to run a script, and said that it could reach Opsis.
+- **A fault found and fixed:** a column that had only whole numbers lost a later 99.5. See "Types" in ADR-046.
+- **Size:** 5 million rows with 8 columns loaded in 6 seconds and were updated by key in 6, with 0.9 GB of memory in the api.
+- **A second fault found and fixed:** backups relied on jobs running one after the other, and scripts now run beside them. A backup written while a script changed a table could have been restored without that table's data. The two now wait for each other.
+- **Tests:** all 738 backend tests from before and 36 new ones, 18 of the script container itself, 313 in the frontend, 70 of the visual SDK, 16 of the scripts, and the browser tests in all three places (45 at the root, 45 under `/opsis`, 50 in server mode). The first run stopped at one old phone test, because of today's date: the demo data gave exactly "0%" beside a number, and the test read the two as one. The test reads the number alone now, and passes.
+
+### What to look at in the review
+
+- Whether the words on the page and the three examples suit you.
+- `SCRIPT_BLOCKED_NETWORKS` on your server: it needs the server's own address. Without it scripts refuse to run there.
+- Not tried: the container inside an LXC on Proxmox. It needs the right to set routes in its own network, which Docker normally has there.
+
+### Docs to update (the user guide, after the review)
+
+- A new chapter on scripts; the lists of pages for admins; "Schedules" and "Jobs", where script runs appear; a dataset filled by a script (no schedule of its own, **Full rebuild** runs the script from the beginning); the settings `FEATURE_SCRIPTS` and `SCRIPT_*`.
 
 ## v3, L0: plan and proof (waiting for your review)
 

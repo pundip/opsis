@@ -20,7 +20,17 @@ from opsis.api.errors import ApiError
 from opsis.auth.principal import Permission, Principal
 from opsis.db.models import Dashboard, Dataset, Schedule, User
 from opsis.jobs import queue
-from opsis.services import access, audit, backups, dashboards, datasets, demo, mail, schedules
+from opsis.services import (
+    access,
+    audit,
+    backups,
+    dashboards,
+    datasets,
+    demo,
+    mail,
+    schedules,
+    scripts,
+)
 from opsis.services import subscriptions as subs
 from opsis.settings import Settings
 
@@ -76,7 +86,9 @@ def list_schedules(
     titles = {id_: title for id_, title in db.execute(select(Dashboard.id, Dashboard.title))}
     people = {id_: name for id_, name in db.execute(select(User.id, User.display_name))}
     rows = []
-    for row in db.scalars(select(Schedule).order_by(Schedule.next_run_at)).all():
+    found = db.scalars(select(Schedule).order_by(Schedule.next_run_at)).all()
+    script_names = scripts.names_of(db, [r.target_id for r in found if r.target_id])
+    for row in found:
         entry = {"id": str(row.id), "kind": row.kind, **(schedules.describe(settings, row) or {})}
         if row.kind == "refresh":
             dataset = names.get(row.target_id) if row.target_id else None
@@ -88,6 +100,10 @@ def list_schedules(
                 "label": dataset.label,
                 "paused": schedules.paused(db, dataset.id),
             }
+        elif row.kind == "script":
+            if not principal.is_admin or row.target_id not in script_names:
+                continue
+            entry |= {"scriptId": str(row.target_id), "label": script_names[row.target_id]}
         elif row.kind in ("backup", "cleanup"):
             if not principal.is_admin:
                 continue

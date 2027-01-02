@@ -9,6 +9,7 @@ const FEATURE_LABELS: Record<keyof Features, string> = {
   email: "Email",
   sqlLab: "SQL Lab",
   staticExport: "PDF and PNG exports",
+  scripts: "Python scripts",
 };
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {

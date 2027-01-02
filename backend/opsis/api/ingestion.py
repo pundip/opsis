@@ -304,7 +304,7 @@ def refresh_dataset(
     job = datasets.request_refresh(
         db, actor, _allowed(db, dataset_id, actor), full=bool(body and body.full)
     )
-    return datasets.job_dict(job)
+    return datasets.job_dict(job, dataset_id=str(dataset_id))
 
 
 @router.put("/datasets/{dataset_id}/columns")
@@ -319,7 +319,7 @@ def set_column_types(
     dataset = _allowed(db, dataset_id, actor)
     job = datasets.set_overrides(db, actor, dataset, body.overrides)
     found = _detail(db, settings, actor, dataset)
-    found["job"] = datasets.job_dict(job) if job else None
+    found["job"] = datasets.job_dict(job, dataset_id=str(dataset_id)) if job else None
     if settings.feature_scheduled_refresh:
         found["schedule"] = schedules.refresh_schedule(db, settings, dataset)
     return found

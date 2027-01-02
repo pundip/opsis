@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from opsis.connectors.base import ConnectorError, ReadOptions, ReconnectNeeded, RefreshMode
 from opsis.connectors.convert import Conversion
+from opsis.db import locks
 from opsis.db.models import Connection, Dataset, Job, Snapshot
 from opsis.errors import JobError
 from opsis.services import connections
@@ -97,6 +98,7 @@ def run_refresh(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
         connector.close()
 
     # Swap the pointer. Committed by the caller together with the job status.
+    locks.before_swap(db)
     locked = db.scalar(select(Dataset).where(Dataset.id == dataset_id).with_for_update())
     if locked is None:
         snapshots.remove_snapshot(settings, dataset_id, built.snapshot_id)
@@ -137,8 +139,11 @@ def run_refresh(db: Session, job: Job, settings: Settings) -> dict[str, Any]:
 
 
 def prune_snapshots(db: Session, job: Job, settings: Settings) -> None:
+    prune(db, uuid.UUID(str(job.payload["dataset_id"])), settings)
+
+
+def prune(db: Session, dataset_id: uuid.UUID, settings: Settings) -> None:
     """Keep the newest SNAPSHOT_RETENTION snapshots of the dataset, delete the rest."""
-    dataset_id = uuid.UUID(str(job.payload["dataset_id"]))
     dataset = db.get(Dataset, dataset_id)
     if dataset is None:
         return

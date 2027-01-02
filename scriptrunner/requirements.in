@@ -1,0 +1,11 @@
+# What scripts can import without asking for it (ADR-046). Each works on a processor
+# without AVX2 (tried under emulation, ADR-045). After a change: npm run lock:scripts
+beautifulsoup4
+httpx
+lxml
+numpy
+openpyxl
+pandas
+pyarrow
+python-dateutil
+requests

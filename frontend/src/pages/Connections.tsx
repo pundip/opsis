@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { GooglePanel, GoogleStatus } from "../components/GoogleAccount";
 import { ApiError } from "../lib/api";
 import type { AppConfig, Me } from "../lib/config";
@@ -141,7 +141,21 @@ export function Connections({ config, me }: { config: AppConfig; me: Me }) {
     <div className="mx-auto max-w-5xl">
       <PageHeader
         title="Connections"
-        description="Sources that Opsis pulls data from. Passwords are stored encrypted and are never shown again."
+        description={
+          <>
+            Sources that Opsis pulls data from. Passwords are stored encrypted and are never shown again.
+            {config.features.scripts && me.permissions.includes("scripts:manage") && (
+              <>
+                {" "}
+                For a source that is not among them, such as an API,{" "}
+                <Link to="/scripts" className="text-brand underline">
+                  write a script
+                </Link>
+                .
+              </>
+            )}
+          </>
+        }
         actions={
           canManage &&
           !form && (

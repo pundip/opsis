@@ -961,7 +961,7 @@ V7 builds ADR-035 and `V2_DESIGN.md` section 6. These are the choices those left
 **Tried (L0), on an emulated Ivy Bridge processor** (QEMU, in a container that was thrown away): DuckDB 1.5.6 and pyarrow 26.0.1 as Opsis has them, and the packages for scripts (NumPy 2.6, pandas 3.1, lxml 6.2, pyarrow 27), all work. DuckDB 2.0.1 ends with signal 4, "Illegal instruction", which also shows that the emulation catches it.
 
 ## ADR-046: Python scripts run in a container of their own
-- **Status:** proposed; only admins write scripts, as agreed on 2027-01-02. Updated when L1 is built.
+- **Status:** built in L1, for your review. Only admins write scripts, as agreed on 2027-01-02.
 
 **Decision:** a service `scriptrunner` (Compose profile `scripts`, flag `FEATURE_SCRIPTS`, off by default) runs scripts. Opsis hands it the code, the script's own keys and what it remembers, over a Unix socket in a small volume, as with the renderer (ADR-044). It hands back the log and Parquet files.
 
@@ -975,6 +975,18 @@ V7 builds ADR-035 and `V2_DESIGN.md` section 6. These are the choices those left
 | The internet | reached | reached |
 
 So a network of its own is not enough, above all on a laptop, where Opsis asks nobody to sign in. The container therefore starts with the right to change routes, sends Docker's own networks, the computer it runs on and link-local addresses nowhere, and gives that right up before it runs anything. A script could not take the routes back ("Operation not permitted"). Before each run Opsis also names its own addresses, and a run only starts when none of them answers.
+
+**As built:**
+- **Rights.** The service itself is root with two rights left, to become another user. A script runs as one of two users without any, one for jobs and one for tests, and packages are installed by a third. So a script cannot read the service, its socket, or the files of the other place. Each run starts in an empty folder, and every process of its user is ended after it.
+- **Opsis's addresses** are its database, its own containers, its port on the computer as Docker sees it (`host.docker.internal` and the gateways), and `BIND_ADDRESS`. When an ordinary user in the container can reach one of them, the run is refused, and the message says which and what to do. A server has to add its own address to `SCRIPT_BLOCKED_NETWORKS`. The address that people type is not checked: it may be a proxy for more than Opsis or open to everybody, and it asks for a sign-in.
+- **Kept as a connection.** A script is a connection of its own kind, so its datasets, restrictions, lineage and refreshes work as for any source. Its code, versions, log and memory are in tables of their own, which only the scripts pages read. The pages and tools for connections do not know it.
+- **Two lanes.** A second thread runs scripts, one at a time, beside the other jobs. A backup relied on jobs running one after the other. So a table now waits with its change while a backup is written, and a backup waits for a change under way (a lock in Postgres).
+- **Types.** A script's rows arrive in the types that Python gave them, and one type is found for each column that holds all its values. A table that is added to follows the same rule: a column of whole numbers becomes one of fractions when a fraction comes, and a new column is added. So a table is the same whether its rows came at once or bit by bit. A type chosen by hand stays. This was planned for L3 and is here already, because a browser test lost a value without it.
+- **Loading.** All tables of a run are built first and change in one transaction. An update by key also removes rows that came twice in the first load. The first load of a table that grows runs the script from the beginning.
+- **Keys** are replaced by dots in the log, errors, sample rows and what a script remembers, also in the forms that an address, JSON or Base64 gives them. A script that changes a key before it prints it can still show it: this guards against accidents, not against the admin who wrote the script.
+- **What others see:** a failed run says "The script stopped with an error in line 12 (HTTPError)" to editors. The error itself may hold data, so it is for admins.
+
+**What stays possible:** a script can read and change what it finds on your network, as its author can. That is what it is for. In local mode without sign-in, whoever uses the computer is the admin. So the feature is off until you switch it on.
 
 **Not chosen:** running scripts in the worker (they would have the database password, every key and all files); a proxy for outgoing traffic (only web traffic could pass it, and one more service).
 

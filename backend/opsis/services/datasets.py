@@ -7,8 +7,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy.dialects.postgresql import array, distinct_on
 from sqlalchemy.orm import Session
 
 from opsis.auth.principal import Principal
@@ -24,6 +24,7 @@ from opsis.storage import snapshots
 NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")  # same as spec identifier
 REFRESH_JOB = "dataset.refresh"
 BUILD_JOB = "transform.build"  # opsis.services.transforms
+SCRIPT_JOB = "script.run"  # opsis.services.scripts
 MAX_PREVIEW_ROWS = 1000
 
 
@@ -33,6 +34,20 @@ def suggest_name(stream: str) -> str:
     if base[0].isdigit():
         base = f"t_{base}"
     return base[:63]
+
+
+def script_of(db: Session, dataset: Dataset) -> Connection | None:
+    """The script that fills this dataset, if one does (services/scripts.py)."""
+    found = db.get(Connection, dataset.connection_id) if dataset.connection_id else None
+    return found if found is not None and found.connector_id == connections.SCRIPT else None
+
+
+def jobs_of(dataset_ids: list[str]) -> ColumnElement[bool]:
+    """Jobs that refresh or build one of these datasets. A script's run may fill several."""
+    return or_(
+        Job.payload["dataset_id"].astext.in_(dataset_ids),
+        Job.payload["dataset_ids"].has_any(array(dataset_ids)),
+    )
 
 
 def get(db: Session, dataset_id: uuid.UUID) -> Dataset:
@@ -126,19 +141,33 @@ def _build_result(result: Any, *, hidden: bool, blocked: bool) -> Any:
     return result
 
 
+def _script_result(result: Any, *, blocked: set[str] | None, dataset_id: str | None) -> Any:
+    """What a script's run loaded: only the datasets that the caller may use, or one of them."""
+    if not isinstance(result, dict):
+        return None
+    tables = [t for t in result.get("tables") or [] if t.get("datasetId") not in (blocked or set())]
+    if dataset_id is not None:
+        found: dict[str, Any] = next((t for t in tables if t.get("datasetId") == dataset_id), {})
+        return {**found, "seconds": result.get("seconds")}
+    return {"tables": tables, "seconds": result.get("seconds")}
+
+
 def job_dict(
     job: Job,
     *,
     hidden: set[str] | None = None,
     brief: bool = False,
     blocked: set[str] | None = None,
+    dataset_id: str | None = None,
 ) -> dict[str, Any]:
     """A job for the API. A refresh's result holds its data quality report: only
     its count when `brief`, and without sample values for the datasets in `hidden`
     (see samples_hidden_from). A build's failure is shown in full only to people who
     may see every row of the transform and its inputs; when the caller does not say
-    who is looking (`hidden` None), as if they may not."""
-    dataset_id = job.payload.get("dataset_id")
+    who is looking (`hidden` None), as if they may not. `dataset_id` is for a script's
+    run, which fills several: the one that is asked about."""
+    script = job.type == SCRIPT_JOB
+    dataset_id = dataset_id if script else job.payload.get("dataset_id")
     decided = hidden is not None
     hidden = hidden or set()
     result = _quality(job.result, brief=brief, hidden=dataset_id in hidden)
@@ -149,12 +178,16 @@ def job_dict(
             hidden=bool(involved & hidden) or not decided,
             blocked=bool(involved & (blocked or set())),
         )
+    if script:
+        result = _script_result(job.result, blocked=blocked, dataset_id=dataset_id)
     return {
         "id": str(job.id),
         "type": job.type,
         "status": job.status,
         "datasetId": dataset_id,
-        "full": bool(job.payload.get("full")),
+        "scriptId": job.payload.get("script_id") if script else None,
+        "script": job.payload.get("script") if script else None,
+        "full": bool(job.payload.get("full") or job.payload.get("fromStart")),
         "attempts": job.attempts,
         "error": job.error,
         "result": result,
@@ -212,7 +245,26 @@ def _latest_jobs(db: Session, dataset_ids: list[uuid.UUID]) -> dict[str, Job]:
         .order_by(key, Job.created_at.desc())
         .ext(distinct_on(key))
     ).all()
-    return {str(job.payload["dataset_id"]): job for job in rows}
+    found: dict[str, Job] = {str(job.payload["dataset_id"]): job for job in rows}
+    filled = db.execute(
+        select(Dataset.id, Dataset.connection_id)
+        .join(Connection, Connection.id == Dataset.connection_id)
+        .where(Dataset.id.in_(dataset_ids), Connection.connector_id == connections.SCRIPT)
+    ).all()
+    if filled:
+        keys = {f"script:{row.connection_id}" for row in filled}
+        runs = db.scalars(
+            select(Job)
+            .where(Job.type == SCRIPT_JOB, Job.dedupe_key.in_(keys))
+            .order_by(Job.dedupe_key, Job.created_at.desc())
+            .ext(distinct_on(Job.dedupe_key))
+        ).all()
+        by_key = {job.dedupe_key: job for job in runs}
+        for row in filled:
+            job = by_key.get(f"script:{row.connection_id}")
+            if job is not None:
+                found[str(row.id)] = job
+    return found
 
 
 def serialize(
@@ -247,7 +299,11 @@ def serialize(
         "restricted": dataset.restricted,
         "createdBy": str(dataset.created_by) if dataset.created_by else None,
         "snapshot": snapshot_dict(snapshot, True, report=full) if snapshot else None,
-        "lastJob": job_dict(job, brief=not full, hidden=hidden, blocked=blocked) if job else None,
+        "lastJob": job_dict(
+            job, brief=not full, hidden=hidden, blocked=blocked, dataset_id=str(dataset.id)
+        )
+        if job
+        else None,
         "createdAt": dataset.created_at.isoformat(),
     }
 
@@ -282,6 +338,23 @@ def detail(
     return serialize(dataset, connection, current, job, full=True, hidden=hidden, blocked=blocked)
 
 
+def name_problems(db: Session, name: str) -> list[dict[str, Any]]:
+    """What is wrong with a new dataset's name. One that is taken raises at once."""
+    if not NAME_RE.match(name):
+        return [
+            {
+                "path": "/name",
+                "message": "Use lower-case letters, digits and underscores, starting with a "
+                "letter (for example gifts or donor_gifts).",
+            }
+        ]
+    if name.startswith("__opsis") or name == "prev":
+        return [{"path": "/name", "message": f"{name!r} is a name Opsis keeps for itself."}]
+    if db.scalar(select(Dataset).where(Dataset.name == name)) is not None:
+        raise ApiError(409, "name_taken", f"A dataset called {name!r} already exists.")
+    return []
+
+
 def create(
     db: Session,
     settings: Settings,
@@ -296,20 +369,7 @@ def create(
     primary_key: list[str],
     columns: list[str] | None,
 ) -> Dataset:
-    details: list[dict[str, Any]] = []
-    if not NAME_RE.match(name):
-        details.append(
-            {
-                "path": "/name",
-                "message": "Use lower-case letters, digits and underscores, starting with a "
-                "letter (for example gifts or donor_gifts).",
-            }
-        )
-    elif name.startswith("__opsis") or name == "prev":
-        details.append({"path": "/name", "message": f"{name!r} is a name Opsis keeps for itself."})
-    elif db.scalar(select(Dataset).where(Dataset.name == name)) is not None:
-        raise ApiError(409, "name_taken", f"A dataset called {name!r} already exists.")
-
+    details = name_problems(db, name)
     connection = connections.get(db, connection_id)
     spec = next((s for s in connections.discover(settings, connection) if s.name == stream), None)
     if spec is None:
@@ -380,12 +440,17 @@ def create(
 
 
 def request_refresh(db: Session, actor: Principal, dataset: Dataset, *, full: bool = False) -> Job:
-    """Queue a refresh (for a transform, a build). A dataset has at most one queued or
-    running refresh."""
+    """Queue a refresh (for a transform, a build; for a script's dataset, a run of the
+    script). A dataset has at most one queued or running refresh."""
     if dataset.kind == "transform":
         from opsis.services import transforms  # avoids an import cycle
 
         return transforms.request_build(db, dataset, actor)
+    script = script_of(db, dataset)
+    if script is not None:  # its script fills it, and every other dataset of the script
+        from opsis.services import scripts  # avoids an import cycle
+
+        return scripts.request_run(db, script, actor, from_start=full)
     payload: dict[str, Any] = {"dataset_id": str(dataset.id)}
     if full:
         payload["full"] = True
@@ -443,9 +508,9 @@ def set_overrides(
         raise ApiError(
             409, "no_data", "Refresh the dataset first: its columns are known after a refresh."
         )
-    running = db.scalars(
-        select(Job).where(Job.dedupe_key == f"dataset:{dataset.id}", Job.status == "running")
-    ).first()
+    script = script_of(db, dataset)
+    key = f"script:{script.id}" if script is not None else f"dataset:{dataset.id}"
+    running = db.scalars(select(Job).where(Job.dedupe_key == key, Job.status == "running")).first()
     if running is not None:
         raise ApiError(
             409,
@@ -499,7 +564,7 @@ def set_overrides(
     db.commit()
     # The stored types change, so an incremental refresh could not add to the old files.
     job = request_refresh(db, actor, dataset, full=True)
-    if job.status == "queued" and not job.payload.get("full"):
+    if script is None and job.status == "queued" and not job.payload.get("full"):
         job.payload = {**job.payload, "full": True}  # one was already waiting: rebuild instead
         db.commit()
     return job
@@ -599,6 +664,8 @@ def _hidden_for(
         return set(), set()
     reported: set[str] = set()
     for job in jobs:
+        if job.type == SCRIPT_JOB and isinstance(job.result, dict):
+            reported |= {str(t.get("datasetId")) for t in job.result.get("tables") or []}
         if not job.payload.get("dataset_id") or not isinstance(job.result, dict):
             continue
         if job.result.get("dataQuality"):
@@ -622,10 +689,11 @@ def list_jobs(
     in full lose their sample values."""
     query = select(Job).order_by(Job.created_at.desc()).limit(max(1, min(limit, 200)))
     if dataset_id is not None:
-        query = query.where(Job.payload["dataset_id"].astext == str(dataset_id))
+        query = query.where(jobs_of([str(dataset_id)]))
     jobs = list(db.scalars(query).all())
     hidden, blocked = _hidden_for(db, jobs, settings, principal)
-    return [job_dict(job, hidden=hidden, blocked=blocked) for job in jobs]
+    about = str(dataset_id) if dataset_id else None
+    return [job_dict(job, hidden=hidden, blocked=blocked, dataset_id=about) for job in jobs]
 
 
 def get_job(

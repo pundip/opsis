@@ -120,11 +120,15 @@ def _with_seq(batch: pa.RecordBatch, start: int) -> pa.RecordBatch:
     )
 
 
-def _merge(previous: Path, incoming: Path, target: Path, primary_key: tuple[str, ...]) -> None:
-    """Old rows plus new rows, keeping the newest row for each primary key."""
+def _merge(
+    previous: Path | None, incoming: Path, target: Path, primary_key: tuple[str, ...]
+) -> None:
+    """Old rows (if any) plus new rows, keeping the newest row for each primary key."""
     keys = ", ".join(_ident(k) for k in primary_key)
-    old = _sql_str(previous / "part-*.parquet")
-    new = _sql_str(incoming / "part-*.parquet")
+    new = f"SELECT *, 1 AS _src FROM read_parquet({_sql_str(incoming / 'part-*.parquet')})"
+    if previous is not None:
+        old = f"read_parquet({_sql_str(previous / 'part-*.parquet')})"
+        new = f"SELECT *, 0 AS _src, 0 AS {SEQ} FROM {old} UNION ALL BY NAME {new}"
     conn = duckdb.connect()
     try:
         conn.execute("SET memory_limit = '1GB'")
@@ -136,11 +140,7 @@ def _merge(previous: Path, incoming: Path, target: Path, primary_key: tuple[str,
               SELECT * EXCLUDE (_src, {SEQ}, _rn) FROM (
                 SELECT *, row_number() OVER (
                          PARTITION BY {keys} ORDER BY _src DESC, {SEQ} DESC) AS _rn
-                FROM (
-                  SELECT *, 0 AS _src, 0 AS {SEQ} FROM read_parquet({old})
-                  UNION ALL BY NAME
-                  SELECT *, 1 AS _src FROM read_parquet({new})
-                )
+                FROM ({new})
               ) WHERE _rn = 1
             ) TO {_sql_str(target / "part-00000.parquet")} (FORMAT parquet, COMPRESSION zstd)
             """
@@ -158,12 +158,16 @@ def build_snapshot(
     mode: RefreshMode,
     previous: Path | None,
     primary_key: tuple[str, ...] = (),
+    one_per_key: bool = False,
 ) -> BuiltSnapshot:
     """Write a new snapshot and return its details. Nothing is visible until it is complete.
 
     FULL (or no previous snapshot): the new rows are the snapshot.
     APPEND: previous files are hard-linked, new rows are added as extra files.
     MERGE: previous and new rows are combined, newest row per primary key wins.
+
+    With `one_per_key`, a FULL load keeps only the last row for each primary key too: a
+    script may come across a row twice, on two pages of an API.
     """
     snapshot_id = uuid.uuid4()
     final = snapshot_dir(settings, dataset_id, snapshot_id)
@@ -174,8 +178,8 @@ def build_snapshot(
         mode = RefreshMode.FULL
     batches = with_distinct_names(batches)
     try:
-        if mode == RefreshMode.MERGE:
-            assert previous is not None
+        if mode == RefreshMode.MERGE or (one_per_key and mode == RefreshMode.FULL):
+            old = previous if mode == RefreshMode.MERGE else None
             if not primary_key:
                 raise SnapshotError("Merge refresh needs a primary key.")
             incoming = tmp / "_incoming"
@@ -184,15 +188,15 @@ def build_snapshot(
             for batch in batches:
                 writer.write(_with_seq(batch, writer.rows))
             writer.close()
-            previous_schema = pq.read_schema(parts(previous)[0])
             if writer.schema is None:
                 raise SnapshotError("The source returned no data and no schema.")
-            if not _same_shape(writer.schema.remove(len(writer.schema) - 1), previous_schema):
+            new_schema = writer.schema.remove(len(writer.schema) - 1)
+            if old is not None and not _same_shape(new_schema, pq.read_schema(parts(old)[0])):
                 raise SnapshotError(_schema_changed())
-            if writer.rows:
-                _merge(previous, incoming, tmp, primary_key)
+            if writer.rows or old is None:
+                _merge(old, incoming, tmp, primary_key)
             else:
-                for part in parts(previous):
+                for part in parts(old):
                     _link_or_copy(part, tmp / part.name)
             shutil.rmtree(incoming)
         else:
@@ -278,7 +282,9 @@ def remove_dataset(settings: Settings, dataset_id: uuid.UUID) -> None:
 
 
 def sweep_temp(settings: Settings) -> None:
-    """Delete half-built snapshots left behind by a crash. Called at runner start."""
+    """Delete half-built snapshots, and the files of script runs, left behind by a crash.
+    Called at runner start."""
+    shutil.rmtree(settings.data_dir / "incoming", ignore_errors=True)
     root = settings.data_dir / "datasets"
     if root.is_dir():
         for leftover in root.glob("*/*.tmp"):

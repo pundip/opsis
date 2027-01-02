@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     feature_sql_lab: bool | None = None
     # PDF and PNG exports (V7), made by the renderer service (Compose profile "render").
     feature_static_export: bool = False
+    # Python scripts as sources (v3 L1), run by the scriptrunner service (Compose profile
+    # "scripts").
+    feature_scripts: bool = False
     bind_address: str = "127.0.0.1"
     http_port: int = Field(default=8080, ge=1, le=65535)
     # The externally visible URL. Its path, if any, becomes the base path (3.1).
@@ -198,6 +201,12 @@ class Settings(BaseSettings):
     # how long the renderer may take over a PDF or a PNG.
     export_max_mb: int = Field(default=25, ge=1, le=200)
     export_render_seconds: float = Field(default=60, ge=5, le=600)
+    # Scripts (v3 L1): the longest that a script may be given, and what one run may use. Two
+    # can run at once (a job and a test), so SCRIPT_MEMORY_LIMIT, the service's own limit in
+    # compose.yml, is twice as much.
+    script_max_minutes: int = Field(default=120, ge=1, le=1440)
+    script_memory_mb: int = Field(default=2048, ge=128, le=1_000_000)
+    script_disk_mb: int = Field(default=10_000, ge=10, le=1_000_000)
 
     # Paths inside the container
     data_dir: Path = Path("/data")
@@ -211,6 +220,7 @@ class Settings(BaseSettings):
     guide_dir: Path = Path("/app/guide")  # the user guide: docs/guide in the source
     offline_dir: Path = Path("/app/offline")  # the viewer in exported files: frontend/
     renderer_socket: Path = Path("/run/renderer/render.sock")
+    script_socket: Path = Path("/run/scripts/run.sock")
 
     log_level: Literal["debug", "info", "warning", "error"] = "info"
 
@@ -419,6 +429,12 @@ class Settings(BaseSettings):
                     "FEATURE_STATIC_EXPORT=true needs the renderer container, which is in the "
                     "'render' Compose profile. Add render to COMPOSE_PROFILES or set "
                     "FEATURE_STATIC_EXPORT=false."
+                )
+            if self.feature_scripts and "scripts" not in profiles:
+                problems.append(
+                    "FEATURE_SCRIPTS=true needs the scriptrunner container, which is in the "
+                    "'scripts' Compose profile. Add scripts to COMPOSE_PROFILES or set "
+                    "FEATURE_SCRIPTS=false."
                 )
         if server:
             if looks_like_placeholder(self.postgres_password.get_secret_value()):

@@ -25,6 +25,7 @@ ADMIN_PERMISSIONS = frozenset(
         Permission.AUDIT_VIEW,
         Permission.CONNECTIONS_MANAGE,
         Permission.VISUALS_MANAGE,
+        Permission.SCRIPTS_MANAGE,
     }
 )
 

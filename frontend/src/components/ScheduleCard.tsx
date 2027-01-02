@@ -1,5 +1,5 @@
-// A dataset's refresh schedule (FEATURE_SCHEDULED_REFRESH): a preset or a cron
-// expression, in the workspace timezone, with the next runs shown before saving.
+// When a dataset is refreshed or a script runs (FEATURE_SCHEDULED_REFRESH): a preset or a
+// cron expression, in the workspace timezone, with the next runs shown before saving.
 import { useState } from "react";
 import { errorText } from "../lib/api";
 import { type Schedule, formatRun, usePresets, useSchedulePreview, useSetSchedule } from "../lib/operations";
@@ -8,9 +8,16 @@ import { Button, Card, ErrorNote, Field, Input, Select } from "./ui";
 const CUSTOM = "custom";
 const OFF = "off";
 
-export function ScheduleCard({ datasetId, schedule }: { datasetId: string; schedule: Schedule | null | undefined }) {
+interface Props {
+  id: string;
+  /** What is scheduled: the refresh of a dataset, unless it is a script. */
+  script?: boolean;
+  schedule: Schedule | null | undefined;
+}
+
+export function ScheduleCard({ id, script = false, schedule }: Props) {
   const presets = usePresets();
-  const save = useSetSchedule(datasetId);
+  const save = useSetSchedule(script ? "scripts" : "datasets", id);
   const initial = schedule ? (schedule.preset ?? CUSTOM) : OFF;
   const [choice, setChoice] = useState<string | null>(null);
   const [custom, setCustom] = useState<string | null>(null);
@@ -23,11 +30,11 @@ export function ScheduleCard({ datasetId, schedule }: { datasetId: string; sched
 
   return (
     <Card className="mb-5 p-4">
-      <h2 className="mb-1 font-medium">Refresh schedule</h2>
+      <h2 className="mb-1 font-medium">{script ? "Schedule" : "Refresh schedule"}</h2>
       <p className="mb-3 text-xs text-zinc-500">
         {schedule
-          ? `Next refresh ${formatRun(schedule.nextRunAt, timezone)} (${timezone}).`
-          : `Not refreshed on a schedule. Times are in ${timezone}.`}
+          ? `Next ${script ? "run" : "refresh"} ${formatRun(schedule.nextRunAt, timezone)} (${timezone}).`
+          : `Not ${script ? "run" : "refreshed"} on a schedule. Times are in ${timezone}.`}
       </p>
       {schedule?.paused && (
         <p role="alert" className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
@@ -35,9 +42,9 @@ export function ScheduleCard({ datasetId, schedule }: { datasetId: string; sched
         </p>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="When" htmlFor={`schedule-${datasetId}`}>
+        <Field label="When" htmlFor={`schedule-${id}`}>
           <Select
-            id={`schedule-${datasetId}`}
+            id={`schedule-${id}`}
             value={picked}
             onChange={(event) => {
               setChoice(event.target.value);
@@ -54,9 +61,9 @@ export function ScheduleCard({ datasetId, schedule }: { datasetId: string; sched
           </Select>
         </Field>
         {picked === CUSTOM && (
-          <Field label="Cron expression" htmlFor={`cron-${datasetId}`} hint="Minute, hour, day, month, weekday. At most every 15 minutes.">
+          <Field label="Cron expression" htmlFor={`cron-${id}`} hint="Minute, hour, day, month, weekday. At most every 15 minutes.">
             <Input
-              id={`cron-${datasetId}`}
+              id={`cron-${id}`}
               className="font-mono"
               value={custom ?? ""}
               onChange={(event) => setCustom(event.target.value)}
