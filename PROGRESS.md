@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-02 (v2: V6 built, the names in its charts fixed, ready for review; your stack runs V6)
+Last updated: 2027-01-02 (v2: V6 built, the names in its charts fixed, ready for review; your stack runs it)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -14,7 +14,7 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V3 Data prep | Done, reviewed (ADR-040 accepted); no result changed on your stack |
 | V4 Slicers | Done, reviewed (ADR-041 accepted); your stack upgraded, no result changed |
 | V5 Visual SDK | Done, reviewed (ADR-042 accepted); your stack upgraded, no result changed |
-| V6 Mobile | Built, awaiting review (ADR-043 proposed); your stack upgraded, no result changed |
+| V6 Mobile | Built, awaiting review (ADR-043 proposed); your stack upgraded, the fixed names included, no result changed |
 | V7 Export | Not started |
 
 ## v2, V6: Opsis on a phone (ready for review)
@@ -99,6 +99,22 @@ Done at your go-ahead. The review of V6 itself (ADR-043) is still open.
 
 ```
 docker tag opsis/app:pre-v6 opsis/app:dev
+docker compose up -d --no-build --wait api
+```
+
+### Your stack updated with the fixed names (2027-01-02)
+
+The same day, with the fix you asked for.
+
+- **Before:** no job was running. `python -m opsis backup` wrote `/backups/opsis-20270102-113826.tar` (16.3 MB) into your `opsis_backups` volume; a copy with the same SHA-256 (`f24ff906...130114`) is in `C:\Users\prakashm\opsis-backups\v6-before-names\`. What every dashboard shows was recorded in `/data/upgrade/results-digest-20270102-003847.json`.
+- **Rebuilt** from `main` at 4afc88f, with the same layers as the build that was tested. Only the pages are new: the server's code and packages are the same files, and there is no migration. Your stack was away for 16 seconds. Only the api and config-check containers were recreated, and the log has no errors.
+- **`results-digest --compare`:** "No result changed" for all 25 results, and for the 23 that are also in the digest from before V2. Kept beside it: `results-compared-20270102-003953.json` and `results-compared-v6-names-with-20261128.json`, each with its `.md`.
+- **Opened read-only through the API:** all 6 dashboards, with no warning, and all 21 saved versions. The MCP server answers.
+- **Your charts, counted** on a copy restored from a backup and removed afterwards, 14 of them at each size. Of the names they write, 19 were cut on a phone and 17 on a computer, 26 of these to nothing that can be read. Now it is 2 and 3, all of them the long ids in "Members by Segment" on The Bucket.
+- **Going back:** the version before the fix is kept as `opsis/app:v6-before-names`.
+
+```
+docker tag opsis/app:v6-before-names opsis/app:dev
 docker compose up -d --no-build --wait api
 ```
 
@@ -839,7 +855,7 @@ From v1, still open:
 
 ## Exact next step
 
-1. **Your review of V6** (ADR-043, "To report at the review" above, and the demo at http://localhost:24080). Your stack runs V6 already. Then V7 (export).
+1. **Your review of V6** (ADR-043, "To report at the review" above, and the demo at http://localhost:24080). Your stack runs it already, the fixed names included. Then V7 (export).
 2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
 3. **Still yours from M8**, unchanged: the three steps below.
 
