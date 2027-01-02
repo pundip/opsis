@@ -1,6 +1,7 @@
 // What a visual and a slicer have in common, on the canvas and on a phone.
-import { type ReactNode, useId } from "react";
+import { type ReactNode, createContext, useId } from "react";
 import { ApiError } from "../../lib/api";
+import type { Item } from "../../lib/dashboard";
 import { Badge } from "../ui";
 
 export function TileMessage({ children, tone = "muted" }: { children: ReactNode; tone?: "muted" | "error" }) {
@@ -14,6 +15,22 @@ export function TileMessage({ children, tone = "muted" }: { children: ReactNode;
   );
 }
 
+/** A page that is made into a PDF or PNG is ready when it has nothing left that waits. */
+export const Loading = () => (
+  <TileMessage>
+    <span data-waiting>Loading...</span>
+  </TileMessage>
+);
+
+/** What is said under each tile: in an exported file, who made it and how old its data is. */
+export const Captions = createContext<(item: Item) => string | null>(() => null);
+
+export const Caption = ({ children }: { children: string }) => (
+  <p data-caption className="px-1 pt-1 text-[10px]/[13px] text-balance text-zinc-500 dark:text-zinc-400">
+    {children}
+  </p>
+);
+
 export function TileError({ error }: { error: Error }) {
   const details = error instanceof ApiError ? error.details : [];
   return (
@@ -25,6 +42,16 @@ export function TileError({ error }: { error: Error }) {
         </span>
       ))}
     </TileMessage>
+  );
+}
+
+/** In place of a filter's or a slicer's control, where an exported file keeps its choice. */
+export function KeptAsItWas({ chosen }: { chosen: string | null }) {
+  return (
+    <>
+      <p className="text-sm break-words">{chosen ?? "All"}</p>
+      <p className="mt-0.5 text-xs text-zinc-500">Kept as it was when this file was made.</p>
+    </>
   );
 }
 

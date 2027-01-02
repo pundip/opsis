@@ -9,9 +9,19 @@ import {
   type SetViewState,
   type Spec,
   type ViewState,
+  isFixed,
   useFilterOptions,
 } from "../../lib/dashboard";
-import { type DateChoice, choose, chosenIn, filterName, isChosen, unseenSelections, withoutChoices } from "../../lib/filters";
+import {
+  type DateChoice,
+  choose,
+  chosenIn,
+  filterLabel,
+  filterName,
+  isChosen,
+  unseenSelections,
+  withoutChoices,
+} from "../../lib/filters";
 import { isSlicer } from "../../lib/interactions";
 import { RELATIVE_RANGES } from "../../lib/semantic";
 
@@ -159,8 +169,9 @@ export interface FiltersProps {
 
 export function FiltersBar({ dashboardId, spec, page, source, state, onState, calendar }: FiltersProps) {
   const controls = spec.filters ?? [];
-  const unseen = unseenSelections(spec, page, state, calendar);
-  const chosen = isChosen(state);
+  const fixed = (id: string) => isFixed(source, id);
+  const unseen = unseenSelections(spec, page, state, calendar, { fixed });
+  const chosen = isChosen(state, fixed);
   // With slicers the row is always there: the page would jump at the first selection.
   const sliced = spec.items.some(isSlicer);
   if (controls.length + unseen.length === 0 && !sliced) return null;
@@ -174,6 +185,16 @@ export function FiltersBar({ dashboardId, spec, page, source, state, onState, ca
           value: chosenIn(state, control),
           onChange: (value) => onState((now) => choose(now, control, value)),
         };
+        if (fixed(control.id)) {
+          return (
+            <div key={control.id} title="Kept as it was when this file was made">
+              <p className="mb-0.5 text-xs text-zinc-600 dark:text-zinc-400">{filterName(control)} (fixed)</p>
+              <p className="max-w-80 truncate rounded-md border border-dashed border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700">
+                {filterLabel(control, props.value, calendar) ?? "All"}
+              </p>
+            </div>
+          );
+        }
         return (
           <div key={control.id}>
             <label htmlFor={`filter-${control.id}`} className="mb-0.5 block text-xs text-zinc-600 dark:text-zinc-400">
@@ -192,7 +213,7 @@ export function FiltersBar({ dashboardId, spec, page, source, state, onState, ca
           className="py-1 text-xs text-brand underline touch:min-h-11 disabled:cursor-default disabled:text-zinc-500 disabled:no-underline"
           disabled={!chosen}
           title="Back to what the dashboard starts with"
-          onClick={() => onState(withoutChoices)}
+          onClick={() => onState((now) => withoutChoices(now, fixed))}
         >
           Reset filters
         </button>

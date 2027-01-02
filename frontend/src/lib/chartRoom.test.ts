@@ -7,7 +7,7 @@ import { LabelLayout } from "echarts/features";
 import { SVGRenderer } from "echarts/renderers";
 import { describe, expect, it } from "vitest";
 import { type ChartResult, cartesianOption, pieOption } from "./chartOptions";
-import { cut, placeNames, placeSlices, type Room, textWidth } from "./chartRoom";
+import { cut, placeNames, placeSlices, type Room, textWidth, withWholeLegend } from "./chartRoom";
 import type { Item, ItemData } from "./dashboard";
 import type { ResultColumn } from "./semantic";
 import { resolveTheme } from "./theme";
@@ -39,9 +39,10 @@ interface Drawn {
 }
 
 /** Every text in the chart, and where it is. A text at a slant has the box of its middle. */
-function textsIn(result: ChartResult, room: Room): Drawn[] {
+function textsIn(result: ChartResult, room: Room, printed = false): Drawn[] {
   const chart = echarts.init(null, null, { renderer: "svg", ssr: true, ...room });
-  chart.setOption({ ...(result.fit?.(room) ?? result.option), animation: false });
+  const option = result.fit?.(room) ?? result.option;
+  chart.setOption({ ...(printed ? withWholeLegend(option, room) : option), animation: false });
   const found = chart.getZr().storage.getDisplayList(true).flatMap((element): Drawn[] => {
     const text = (element as unknown as { style: { text?: string } }).style.text;
     if (element.type !== "tspan" || !text) return [];
@@ -165,6 +166,83 @@ describe("the names under bars", () => {
     periods.data = { ...periods.data, columns: [{ ...columns[0]!, role: "time", grain: "month" }, columns[1]!] };
     expect(cartesianOption("bar", periods).fit).toBeUndefined();
     expect(cartesianOption("bar", inputOf("bar", funds, { orientation: "horizontal" })).fit).toBeUndefined();
+  });
+});
+
+describe("a value of a line that has no neighbour", () => {
+  const split: ResultColumn[] = [
+    { name: "g.month", label: "Month", type: "string", role: "dimension", format: null, grain: null },
+    { name: "g.who", label: "Who", type: "string", role: "dimension", format: null, grain: null },
+    { name: "g.total", label: "Total", type: "float", role: "measure", format: null, grain: null },
+  ];
+  // "Both" has a gap in February, so its first value stands alone as well.
+  const rows = [["Jan", "Alone", 5], ["Jan", "Both", 2], ["Feb", "Pair", 3], ["Mar", "Pair", 4], ["Mar", "Both", 7], ["Apr", "Both", 8]];
+  const lines = (visual: "line" | "area", of: unknown[][], config = {}) =>
+    cartesianOption(visual, {
+      data: { itemId: "v", columns: split, rows: of, rowCount: of.length, truncated: false, rlsBypassed: false } as ItemData,
+      item: { id: "v", visual, position: { x: 0, y: 0, w: 6, h: 6 }, bindings: { x: ["g.month"], y: ["g.total"], series: ["g.who"] } } as Item,
+      config, theme, calendar,
+    });
+  /** The values, by category and height, at which a dot can be seen. */
+  function dotsIn(result: ChartResult, at: [category: number, height: number][], pointedAt?: { seriesIndex: number; dataIndex: number }): typeof at {
+    const chart = echarts.init(null, null, { renderer: "svg", ssr: true, width: 460, height: 290 });
+    chart.setOption({ ...result.option, animation: false });
+    if (pointedAt) chart.dispatchAction({ type: "highlight", ...pointedAt });
+    chart.getZr().animation.update(); // a frame, in which it shows what is highlighted
+    const seen = chart.getZr().storage.getDisplayList(true).flatMap((element) => {
+      const { shape, style, transform } = element as unknown as { shape?: { symbolType?: string }; style: { opacity?: number }; transform?: number[] };
+      return shape?.symbolType === "circle" && style.opacity !== 0 && transform ? [[transform[4]!, transform[5]!] as const] : [];
+    });
+    const places = at.map((place) => ({ place, pixel: chart.convertToPixel({ gridIndex: 0 }, place) as number[] }));
+    chart.dispose();
+    const found = seen.map(([x, y]) => places.find(({ pixel }) => Math.hypot(pixel[0]! - x, pixel[1]! - y) < 1.5)?.place ?? [x, y]);
+    return found.sort(([a, b], [c, d]) => a! - c! || b! - d!) as typeof at;
+  }
+  const all: [number, number][] = [[0, 2], [0, 5], [1, 3], [2, 4], [2, 7], [3, 8]];
+
+  it("has a dot, and the others have none until they are pointed at", () => {
+    const chart = lines("line", rows);
+    expect(dotsIn(chart, all)).toEqual([[0, 2], [0, 5]]);
+    expect(dotsIn(chart, all, { seriesIndex: 1, dataIndex: 2 })).toContainEqual([2, 7]); // "Both", in March
+    expect(dotsIn(lines("line", rows.filter(([, who]) => who === "Pair")), all)).toEqual([]);
+    expect(dotsIn(lines("line", rows, { showMarkers: true }), all)).toEqual(all);
+  });
+
+  it("has it on top of what it is stacked on", () => {
+    expect(dotsIn(lines("area", rows, { stacked: true }), [[0, 2], [0, 5], [0, 7]])).toEqual([[0, 5], [0, 7]]);
+  });
+
+  it("has it among so many periods that few are named", () => {
+    const many = Array.from({ length: 90 }, (_, i) => [`${2019 + Math.floor(i / 12)}-${(i % 12) + 1}`, "Steady", 5]);
+    many.splice(38, 0, [many[37]![0]!, "Alone", 9]);
+    for (const config of [{}, { showMarkers: true }]) expect(dotsIn(lines("line", many, config), [[37, 9]])).toContainEqual([37, 9]);
+  });
+});
+
+describe("the legend of a chart that is printed", () => {
+  const split = { ...inputOf("bar", states.slice(0, 3).flatMap(([state], i) => channels.map(([channel, value]) => [state, channel, (value as number) + i]))) };
+  split.data = { ...split.data, columns: [columns[0]!, { ...columns[0]!, name: "g.channel", label: "Channel" }, columns[1]!] };
+  split.item = { ...split.item, bindings: { category: ["g.fund"], series: ["g.channel"], value: ["g.total"] } };
+  const result = cartesianOption("bar", split);
+  const paged = (texts: Drawn[]) => texts.some(({ text }) => /^\d\/\d$/.test(text)); // "1/3", between the arrows
+
+  it("has every name, clear of the others and of the chart, where a screen would have arrows", () => {
+    const names = channels.map(([name]) => String(name));
+    for (const room of sizes.filter(({ height }) => height > 200)) {
+      const at = `${room.width} x ${room.height}`;
+      const texts = textsIn(result, room, true);
+      const legend = texts.filter(({ text }) => names.includes(text));
+      expect(legend.map(({ text }) => text).sort(), at).toEqual([...names].sort());
+      expect(paged(texts), at).toBe(false);
+      expect(touching(texts.filter(({ text }) => names.includes(text) || /^\d+$/.test(text))), at).toEqual([]);
+      expect(outside(legend, room), at).toEqual([]);
+    }
+    expect(paged(textsIn(result, { width: 316, height: 290 }))).toBe(true);
+  });
+
+  it("changes nothing of a chart that has none", () => {
+    const { option } = cartesianOption("bar", inputOf("bar", states));
+    expect(withWholeLegend(option, { width: 300, height: 200 })).toBe(option);
   });
 });
 

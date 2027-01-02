@@ -14,14 +14,12 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from opsis.api.assistant import person
 from opsis.api.deps import get_db, get_settings, require
 from opsis.assistant import choices, providers
 from opsis.auth.principal import Permission, Principal
-from opsis.db.models import Group, GroupMember, User
 from opsis.errors import ApiError
 from opsis.services import api_keys, grants, workspace_settings
 from opsis.settings import Settings
@@ -214,46 +212,21 @@ def key_models(
 # ---- admins: who may use the workspace key, and personal keys on or off ------------
 
 
-def _effective(user_id: str, memberships: dict[str, list[str]], rows: dict[str, bool]) -> bool:
-    """grants.allowed, worked out from rows already read (one person of many)."""
-    own = rows.get(f"user:{user_id}")
-    if own is not None:
-        return own
-    by_group = [rows[f"group:{g}"] for g in memberships.get(user_id, []) if f"group:{g}" in rows]
-    if any(value is False for value in by_group):
-        return False
-    return bool(by_group) or grants.DEFAULTS[grants.WORKSPACE_KEY]
-
-
 @access_router.get("/assistant-access")
 def get_access(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _: Principal = Depends(manage),
 ) -> dict[str, Any]:
-    rows = grants.rows(db, grants.WORKSPACE_KEY)
-    memberships: dict[str, list[str]] = {}
-    for user_id, group_id in db.execute(select(GroupMember.user_id, GroupMember.group_id)).all():
-        memberships.setdefault(str(user_id), []).append(str(group_id))
     keys = api_keys.providers_by_person(db)
+    found, groups = grants.overview(db, grants.WORKSPACE_KEY)
     people = [
         {
-            "id": str(user.id),
-            "displayName": user.display_name,
-            "email": user.email,
-            "role": user.role,
-            "isActive": user.is_active,
-            "grant": rows.get(f"user:{user.id}"),
-            "workspaceKey": _effective(str(user.id), memberships, rows),
-            "keys": keys.get(str(user.id), {}),
+            **{key: value for key, value in person.items() if key != "may"},
+            "workspaceKey": person["may"],
+            "keys": keys.get(str(person["id"]), {}),
         }
-        for user in db.scalars(
-            select(User).where(User.is_builtin.is_(False)).order_by(User.display_name, User.email)
-        )
-    ]
-    groups = [
-        {"id": str(group.id), "name": group.name, "grant": rows.get(f"group:{group.id}")}
-        for group in db.scalars(select(Group).order_by(Group.name))
+        for person in found
     ]
     return {
         "byoKeys": api_keys.byo_on(db),
@@ -279,25 +252,6 @@ def put_access_settings(
 def put_grant(
     body: GrantIn, db: Session = Depends(get_db), actor: Principal = Depends(manage)
 ) -> dict[str, Any]:
-    kind, _, raw = body.grantee.partition(":")
-    try:
-        target = uuid.UUID(raw)
-    except ValueError:
-        target = None
-    found = (
-        db.get(User, target)
-        if kind == "user" and target
-        else db.get(Group, target)
-        if kind == "group" and target
-        else None
-    )
-    if found is None:
-        raise ApiError(
-            404,
-            "not_found",
-            "Name a person (user:<id>) or a group (group:<id>) that exists.",
-            [{"path": "/grantee", "message": "No such person or group."}],
-        )
-    grantee = f"{kind}:{target}"
+    grantee = grants.grantee_named(db, body.grantee)
     grants.set_grant(db, actor, grants.WORKSPACE_KEY, grantee, body.allowed)
     return {"grantee": grantee, "allowed": body.allowed}

@@ -1,9 +1,10 @@
-// Admin settings: backups, the email check, the demo data, and which features this
-// install has on.
-// Everything here is set in .env; the page shows it and runs the on-demand parts.
+// Admin settings: backups, the email check, exported files, the demo data, and which
+// features this install has on. Most of it is set in .env: the page shows it and runs the
+// on-demand parts. What can be changed here takes effect at once.
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ExportSettingsCard } from "../components/ExportAccess";
 import { Button, Card, Empty, ErrorNote, PageHeader, ROW, TD, TH } from "../components/ui";
 import { apiPost } from "../lib/api";
 import type { AppConfig, Features } from "../lib/config";
@@ -17,6 +18,7 @@ const FLAGS: { key: keyof Features; env: string; label: string }[] = [
   { key: "email", env: "FEATURE_EMAIL", label: "Email" },
   { key: "publicShareLinks", env: "FEATURE_PUBLIC_SHARE_LINKS", label: "Public share links" },
   { key: "assistant", env: "FEATURE_ASSISTANT", label: "Assistant in the editor" },
+  { key: "staticExport", env: "FEATURE_STATIC_EXPORT", label: "PDF and PNG exports" },
 ];
 
 /** Follow a job started from this page; when it succeeds, refresh what it changed. */
@@ -147,9 +149,13 @@ function DemoCard() {
 export function Settings({ config }: { config: AppConfig }) {
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Settings" description="Set in .env on the server; restart the stack after a change." />
+      <PageHeader
+        title="Settings"
+        description="Set in .env on the server, apart from what you can change here. Restart the stack after a change to .env."
+      />
       {config.features.backups && <BackupsCard config={config} />}
       {config.features.email && <EmailCard />}
+      <ExportSettingsCard signIn={config.authMode !== "none"} />
       <DemoCard />
       <Card className="p-4">
         <h2 className="mb-2 font-medium">This install</h2>

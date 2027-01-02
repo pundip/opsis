@@ -9,6 +9,8 @@ export interface Features {
   backups: boolean;
   /** SQL Lab: on locally, off on a server unless FEATURE_SQL_LAB says. */
   sqlLab: boolean;
+  /** Dashboards as PDF and PNG files, which needs the renderer service. */
+  staticExport: boolean;
 }
 
 export interface AppConfig {

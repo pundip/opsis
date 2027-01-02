@@ -76,6 +76,7 @@ def test_base_path_is_derived_from_public_base_url(url: str, base_path: str) -> 
         ({"trusted_proxies": "10.0.0.1, 999.1.1.1"}, "is not an IP address or CIDR range"),
         ({"job_runner": "worker", "compose_profiles": ""}, "JOB_RUNNER=worker needs the worker"),
         ({"job_runner": "worker", "compose_profiles": "caddy"}, "JOB_RUNNER=worker needs"),
+        ({"feature_static_export": True, "compose_profiles": "server"}, "'render' Compose profile"),
         ({"public_base_url": "localhost:8080"}, "PUBLIC_BASE_URL"),
         ({"public_base_url": "http://localhost:8080/a?b=1"}, "query string"),
         ({"public_base_url": "http://localhost:8080/a b"}, "base path"),

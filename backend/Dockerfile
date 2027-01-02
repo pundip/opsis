@@ -41,7 +41,9 @@ RUN apt-get update \
 RUN groupadd --gid 10001 opsis \
     && useradd --uid 10001 --gid opsis --create-home opsis \
     && mkdir -p /app /data /backups \
-    && chown opsis:opsis /data /backups
+    && chown opsis:opsis /data /backups \
+    # The folder of the renderer's socket, as in renderer/Dockerfile.
+    && install -d -o root -g opsis -m 0750 /run/renderer
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --frozen --no-dev
@@ -58,6 +60,8 @@ COPY sdk/visuals/AUTHORING_PROMPT.md ./
 # The libraries an imported visual may ask for (backend/opsis/visuals/frame.py).
 COPY --from=frontend /out/visual-libs ./visual-libs
 COPY --from=frontend /src/frontend/dist ./static
+# What an exported dashboard is opened with (backend/opsis/exports/page.py).
+COPY --from=frontend /src/frontend/dist-offline ./offline
 EXPOSE 8080
 ENTRYPOINT ["python", "-m", "opsis"]
 CMD ["api"]

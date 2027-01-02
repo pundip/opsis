@@ -29,6 +29,7 @@ flowchart LR
   end
 
   worker["worker container (server profile): jobs, schedules, backups, email"]
+  renderer["renderer container (render profile): headless Chromium, no network"]
   pg[("Postgres 16: metadata, sessions, jobs, audit")]
   data[("opsisdata volume: Parquet snapshots")]
   sources["Sources: CSV/Excel, Postgres, MySQL, Google Sheets, Salesforce"]
@@ -46,6 +47,7 @@ flowchart LR
   assistant --> services
   assistant --> llm
   services --> compiler --> cache --> engine
+  services -. "Unix socket" .-> renderer
   services --> pg
   engine --> data
   inline --> services
@@ -297,7 +299,39 @@ A phone shows the same dashboards through the same routes: nothing on the server
 - **What loads first** (`lib/loadOrder.ts`): what is on the screen or near it, and then the rest, for every page and selection.
 - **Dialogs** (`components/Sheet.tsx`): the browser's own `<dialog>`, from the bottom or over the whole screen.
 
-## 10. Contracts to review
+## 10. Exported dashboards (V7)
+
+An interactive file has to answer for every choice a person can make in it, without a server. So it holds, for each tile, its data grouped by every field that something on the dashboard filters it by, and an engine that filters and adds that up (ADR-044).
+
+```mermaid
+sequenceDiagram
+  participant P as Page (React)
+  participant S as Service layer (services/exports.py)
+  participant C as Compiler (semantic/cube.py)
+  participant D as DuckDB
+  participant R as Renderer (PDF and PNG)
+  P->>S: format, what is selected, what to keep as it is
+  S->>S: may this person export, and this data?
+  S->>S: plan: what filters each tile, and with which fields (exports/plan.py)
+  S->>C: one query for each cube, as this person (RLS applied)
+  C->>D: SQL
+  D-->>S: rows
+  S->>S: pack (exports/pack.py), check every table that was read, build the page (exports/page.py)
+  opt PDF or PNG
+    S->>R: the page with the answers only
+    R-->>S: the file, checked to be one
+  end
+  S->>S: audit row
+  S-->>P: the file, kept nowhere
+```
+
+- **The data** comes from the same compiler as the dashboard's own queries, with other columns: `_CubeCompiler` extends `_Compiler`. What a tile cannot work out offline keeps the server's answer.
+- **The engine** (`frontend/src/offline/engine/`) does what `interactions.py`, the compiler and DuckDB do on the server. `tests/offline_cases.json.gz` holds questions with the server's answers, and the engine's tests have to give the same ones; `tests/test_offline_cases.py` fails when the server's change. After a change to selections, the compiler or formats, run `npm run test:backend -- tests/test_offline_cases.py`, which says how to make the cases again.
+- **The viewer** (`frontend/src/offline/`, built by `vite.offline.config.ts` into one script) uses the app's own tiles, charts, slicers and phone layout. Nothing in them asks a server directly: they ask a `DataSource`, which in a file is the engine.
+- **The renderer** (`renderer/server.mjs`) opens the same kind of page in headless Chromium and prints or captures it. It shares a volume with one socket with the api, and has no network. Its tests (`server.test.mjs`) attack it from inside its browser's user; `npm run smoke` runs them.
+- **Hot reload** (`npm run dev`) has no viewer, so an export there says that it is not available.
+
+## 11. Contracts to review
 
 | File | What it defines |
 |---|---|

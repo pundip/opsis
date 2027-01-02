@@ -6,3 +6,4 @@
 *.parquet binary
 *.opsisviz binary
 *.xlsx binary
+*.gz binary

@@ -163,6 +163,13 @@ export async function removeFixture(page: Page, fixture: Fixture | undefined, da
   await api(page, "DELETE", `api/connections/${fixture.connectionId}`).catch(() => undefined);
 }
 
+/** A dashboard as an interactive file, from the API. */
+export async function exportDashboard(page: Page, id: string): Promise<Buffer> {
+  const response = await page.request.post(`api/dashboards/${id}/export`, { headers: await csrf(page), data: { format: "html", source: "draft" } });
+  if (!response.ok()) throw new Error(`The export failed: ${response.status()} ${await response.text()}`);
+  return response.body();
+}
+
 export const tiles = (page: Page) => page.locator("[data-item]");
 
 /** Add a visual from the toolbar, choose its dataset, and bind the first offered field to each named role. */

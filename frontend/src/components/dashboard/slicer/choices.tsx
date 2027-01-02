@@ -228,7 +228,7 @@ export function ValueList({ slicer, inDropdown, onPicked }: { slicer: SlicerProp
           aria-label={`Search ${name}`}
           placeholder="Search"
           // In a sheet it stays in sight while the values under it scroll.
-          className={`${CONTROL} sticky top-0 z-10 w-full shrink-0`}
+          className={`${CONTROL} sticky top-0 z-10 w-full shrink-0 print:hidden`}
           style={controlStyle(theme)}
           value={text}
           // Opening a dropdown is asking for its values, so typing looks for one.

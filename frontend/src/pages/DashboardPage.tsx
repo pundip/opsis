@@ -6,12 +6,14 @@ import { Link, useParams } from "react-router-dom";
 import { Sheet } from "../components/Sheet";
 import { DashboardView } from "../components/dashboard/DashboardView";
 import { EmailPanel } from "../components/dashboard/EmailPanel";
+import { ExportPanel } from "../components/dashboard/ExportPanel";
 import { SharePanel } from "../components/dashboard/SharePanel";
 import { MoreIcon } from "../components/icons";
 import { Badge, Button, ErrorNote, Input, Select } from "../components/ui";
 import { useDirectory } from "../lib/access";
 import type { AppConfig, Me } from "../lib/config";
 import { type DataSource, type ViewAs, useDashboard, useDashboardVersion } from "../lib/dashboard";
+import { currentPage } from "../lib/pages";
 import { usePhone } from "../lib/screen";
 import { useChartTheme } from "../lib/theme";
 import { useUrlViewState } from "../lib/urlState";
@@ -79,6 +81,7 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
   const [showPublished, setShowPublished] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [emailing, setEmailing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const phone = usePhone();
   const [more, setMore] = useState(false);
   const [viewAs, setViewAs] = useState<ViewAs | null>(null);
@@ -119,6 +122,24 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
   const sharePanel = data.canShare && config.authMode !== "none" && (
     <SharePanel dashboardId={id} config={config} me={me} published={data.publishedVersion !== null} canPublish={data.canPublish} />
   );
+  // Not while looking at it as someone else: a file is of what you may see.
+  const mayExport = (data.export.interactive || data.export.static) && !viewAs;
+  const exportButton = mayExport && (
+    <Button aria-expanded={exporting} className="phone:w-full" onClick={() => setExporting(!exporting)}>
+      Export
+    </Button>
+  );
+  const exportPanel = mayExport && exporting && (
+    <ExportPanel
+      dashboardId={id}
+      spec={spec}
+      source={viewingPublished ? "published" : "draft"}
+      state={state}
+      page={currentPage(spec, state)?.id}
+      offered={data.export}
+      calendar={config.calendar}
+    />
+  );
   return (
     <CatalogContext value={catalog}>
       <div className="mb-3 flex flex-wrap items-center gap-2 phone:mb-1 phone:flex-nowrap phone:items-start">
@@ -134,13 +155,14 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
         </div>
         {/* On a phone, what can be done with a dashboard is one tap away, and its visuals come first. */}
         {phone
-          ? (viewAsControl || version || emailPanel || sharePanel) && (
+          ? (viewAsControl || version || exportButton || emailPanel || sharePanel) && (
               <button type="button" aria-haspopup="dialog" aria-label="More" className="grid size-11 shrink-0 place-items-center" onClick={() => setMore(true)}>
                 <MoreIcon />
               </button>
             )
           : viewAsControl}
         {!phone && version}
+        {!phone && exportButton}
         {!phone && emailPanel && (
           <Button aria-expanded={emailing} onClick={() => setEmailing(!emailing)}>
             Email me
@@ -165,6 +187,7 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
           <div className="flex flex-col gap-4 pt-1">
             {version && <p className="flex flex-wrap items-center gap-x-3 text-sm">You see: {version}</p>}
             {viewAsControl}
+            {exportPanel || exportButton}
             {emailPanel}
             {sharePanel}
             {data.canEdit && (
@@ -173,6 +196,7 @@ export function DashboardPage({ config, me }: { config: AppConfig; me: Me }) {
           </div>
         </Sheet>
       )}
+      {!phone && exportPanel}
       {!phone && sharing && sharePanel}
       {!phone && emailing && emailPanel}
       {viewAs && (

@@ -14,7 +14,7 @@ import {
 } from "./chartRoom";
 import type { AppConfig } from "./config";
 import { type Item, type ItemData, bindingAxis, bindingField, bound } from "./dashboard";
-import { formatMeasure } from "./format";
+import { formatMeasure, steady } from "./format";
 import { FADED, partsOf } from "./highlight";
 import type { ResultColumn } from "./semantic";
 import { type ChartTheme, seriesColor } from "./theme";
@@ -51,7 +51,7 @@ export function displayValue(value: unknown, column: ResultColumn | undefined, c
 }
 
 export function compactNumber(value: number): string {
-  return new Intl.NumberFormat("en-AU", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+  return new Intl.NumberFormat("en-AU", { notation: "compact", maximumFractionDigits: 1 }).format(steady(value));
 }
 
 function escapeHtml(text: string): string {
@@ -115,6 +115,9 @@ interface SeriesData {
   /** The part of each value that is selected in another visual or a slicer. */
   selected?: (number | null)[];
 }
+
+/** A value of a line whose dot is only seen when it is pointed at. */
+const UNMARKED = { itemStyle: { opacity: 0 }, emphasis: { itemStyle: { opacity: 1 } } };
 
 /** Bar, line, area and combo charts: one category axis and one value axis.
  * A combo chart gets a second, right-hand value axis when a measure asks for it. */
@@ -278,14 +281,19 @@ export function cartesianOption(kind: "bar" | "line" | "area" | "combo", input: 
           { ...part, data: parts.map(([, rest]) => rest), itemStyle: { ...bar.itemStyle, opacity: FADED } },
         ];
       }
+      // A line goes from one value to the next, so one without a neighbour has a dot instead.
+      const alone = s.values.map((value, at) => value !== null && (s.values[at - 1] ?? null) === null && (s.values[at + 1] ?? null) === null);
+      const dots = alone.includes(true);
       return [{
         ...base,
+        data: dots && !config.showMarkers ? s.values.map((value, at) => (value === null || alone[at] ? value : { value, ...UNMARKED })) : s.values,
         type: "line",
         stack: isArea && stacked ? "total" : undefined,
         smooth: Boolean(config.smooth),
         symbol: "circle",
         symbolSize: 8,
-        showSymbol: Boolean(config.showMarkers) || categories.length === 1,
+        showSymbol: Boolean(config.showMarkers) || dots,
+        showAllSymbol: dots ? true : "auto", // also where the name under it has no room
         lineStyle: { width: 2, color: s.color },
         itemStyle: { color: s.color, borderColor: theme.surface, borderWidth: 2 },
         areaStyle: isArea ? { color: s.color, opacity: stacked ? 0.22 : 0.1 } : undefined,
@@ -354,7 +362,7 @@ export function pieOption(input: ChartInput): ChartResult {
     ].filter((mark) => mark.value > 0);
   });
   const c = chrome(theme);
-  const shareOf = (value: number) => `${Number(((100 * value) / total).toFixed(2))}%`;
+  const shareOf = (value: number) => `${Number(steady((100 * value) / total).toFixed(2))}%`;
   const hole = config.donut === false ? 0 : 0.48 / PIE_RADIUS;
   const percent = (share: number) => `${Math.round(100 * share)}%`;
   const ink = { color: theme.inkSecondary, fontSize: SLICE_FONT };

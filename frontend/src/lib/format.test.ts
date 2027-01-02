@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  formatBytes, formatCell, formatDuration, formatMeasure, authorOf, timeAgo, toIdentifier,
+  formatBytes, formatCell, formatDuration, formatMeasure, authorOf, steady, timeAgo, toIdentifier,
 } from "./format";
 
 describe("format", () => {
@@ -38,6 +38,19 @@ describe("format", () => {
     expect(formatMeasure(1234.567)).toBe("1,234.57");
     expect(formatMeasure(42, "currency_zzzzz")).toBe("42");
     expect(formatMeasure(null, "currency_aud")).toBe("");
+  });
+
+  it("rounds an exact half the same way, whichever way the amounts were added up", () => {
+    for (const sum of [15289.04, 15289.04 - 2e-11, 15289.04 + 2e-11]) {
+      expect(formatMeasure(sum / 16, "currency_aud")).toBe("$955.57");
+      expect(formatMeasure(-sum / 16)).toBe("-955.57");
+    }
+    expect([0.1255, 0.1255 - 1e-16].map((share) => formatMeasure(share, "percent"))).toEqual(["12.6%", "12.6%"]);
+    expect(formatMeasure(955.5649, "currency_aud")).toBe("$955.56");
+    // Of a large amount it changes no cent, and of none nothing.
+    expect(formatMeasure(12_345_678_901.23, "currency_aud")).toBe("$12,345,678,901.23");
+    expect(formatMeasure(987_654_321_098.76)).toBe("987,654,321,098.76");
+    expect([0, Infinity, -Infinity].map((value) => steady(value))).toEqual([0, Infinity, -Infinity]);
   });
 
   it("formats cells", () => {

@@ -34,9 +34,19 @@ export function filterLabel(control: FilterControl, value: unknown, calendar: Ca
   return value.length === 0 ? null : value.length <= 2 ? value.join(", ") : `${value.length} selected`;
 }
 
+/** What cannot be changed, as in parts of an exported file: a filter or a visual by its id,
+ * and a slicer by what its selection is kept under. */
+type Fixed = (id: string) => boolean;
+const nothing: Fixed = () => false;
+
 /** Whether a viewer has chosen anything, which Reset filters undoes. */
-export const isChosen = (state: ViewState): boolean => [state.filters, state.slicers, state.cross].some((part) => Object.keys(part).length > 0);
-export const withoutChoices = (now: ViewState): ViewState => ({ ...now, filters: {}, slicers: {}, cross: [] });
+export const isChosen = (state: ViewState, fixed: Fixed = nothing): boolean =>
+  [...Object.keys(state.filters), ...Object.keys(state.slicers), ...state.cross.map(({ source }) => source)].some((id) => !fixed(id));
+
+export function withoutChoices(now: ViewState, fixed: Fixed = nothing): ViewState {
+  const left = (chosen: Record<string, unknown>) => Object.fromEntries(Object.entries(chosen).filter(([id]) => fixed(id)));
+  return { ...now, filters: left(now.filters), slicers: left(now.slicers), cross: now.cross.filter(({ source }) => fixed(source)) };
+}
 
 /** A selection that filters the page and is made where it may not be seen. */
 export interface Unseen {
@@ -47,12 +57,19 @@ export interface Unseen {
 }
 
 /** In slicers that the page does not show, and then in its visuals. */
-export function unseenSelections(spec: Spec, page: string | undefined, state: ViewState, calendar: Calendar, phone = false): Unseen[] {
+export function unseenSelections(
+  spec: Spec,
+  page: string | undefined,
+  state: ViewState,
+  calendar: Calendar,
+  { phone = false, fixed = nothing }: { phone?: boolean; fixed?: Fixed } = {},
+): Unseen[] {
   const pageOf = new Map(spec.items.map((item) => [item.id, item.page]));
   const elsewhere = slicersElsewhere(spec, page, phone).flatMap((slicer): Unseen[] => {
     const label = selectionLabel(slicer, selectedIn(spec, state, slicer), calendar);
     if (label === null) return [];
-    const without = slicer.slicer?.showClear === false ? undefined : (now: ViewState) => withSelection(spec, now, slicer, null);
+    const stays = slicer.slicer?.showClear === false || fixed(slicer.id);
+    const without = stays ? undefined : (now: ViewState) => withSelection(spec, now, slicer, null);
     return [{ key: slicer.id, label: `${slicerName(slicer)}: ${label}`, without }];
   });
   // One from an item that is gone (an old link) still filters, so it is shown.
@@ -61,7 +78,7 @@ export function unseenSelections(spec: Spec, page: string | undefined, state: Vi
     .map(({ source, field, label }) => ({
       key: source,
       label: `${fieldName(field)}: ${label}`,
-      without: (now: ViewState) => ({ ...now, cross: now.cross.filter((c) => c.source !== source) }),
+      without: fixed(source) ? undefined : (now: ViewState) => ({ ...now, cross: now.cross.filter((c) => c.source !== source) }),
     }));
   return [...elsewhere, ...cross];
 }

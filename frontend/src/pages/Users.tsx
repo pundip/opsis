@@ -17,6 +17,7 @@ import {
   useUsers,
 } from "../lib/access";
 import { AssistantAccess } from "../components/AssistantAccess";
+import { ExportAccess } from "../components/ExportAccess";
 import { type Me, useConfig } from "../lib/config";
 import { timeAgo } from "../lib/format";
 
@@ -372,7 +373,7 @@ function Groups({ groups, users }: { groups: Group[]; users: UserRow[] }) {
   );
 }
 
-const TABS = { people: "People", groups: "Groups", assistant: "AI assistant" } as const;
+const TABS = { people: "People", groups: "Groups", assistant: "AI assistant", export: "Export" } as const;
 
 export function Users({ me }: { me: Me }) {
   const [tab, setTab] = useState<keyof typeof TABS>("people");
@@ -401,6 +402,7 @@ export function Users({ me }: { me: Me }) {
       {tab === "people" && <People me={me} groups={groups.data ?? []} />}
       {tab === "groups" && <Groups groups={groups.data ?? []} users={users.data ?? []} />}
       {tab === "assistant" && <AssistantAccess />}
+      {tab === "export" && <ExportAccess />}
     </div>
   );
 }

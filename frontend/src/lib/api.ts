@@ -48,7 +48,7 @@ export async function errorOf(response: Response): Promise<ApiError> {
   return new ApiError(response.status, code, message, details);
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") Object.assign(headers, writeHeaders());
   let payload: BodyInit | undefined;
@@ -65,8 +65,26 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     credentials: "same-origin",
   });
   if (!response.ok) throw await errorOf(response);
+  return response;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await send(method, path, body);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
+}
+
+/** The name a server gives to a file, with letters of every language where it has any. */
+export function fileNameIn(disposition: string | null): string | null {
+  const any = /filename\*=UTF-8''([^;]+)/i.exec(disposition ?? "");
+  if (any) return decodeURIComponent(any[1]!);
+  return /filename="([^"]+)"/i.exec(disposition ?? "")?.[1] ?? null;
+}
+
+/** An answer that is a file. */
+export async function apiDownload(path: string, body?: unknown): Promise<{ name: string | null; content: Blob }> {
+  const response = await send("POST", path, body);
+  return { name: fileNameIn(response.headers.get("Content-Disposition")), content: await response.blob() };
 }
 
 export const apiGet = <T>(path: string) => request<T>("GET", path);

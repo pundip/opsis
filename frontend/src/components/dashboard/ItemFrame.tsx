@@ -10,6 +10,7 @@ import {
   type ViewState,
   bindingGrain,
   can,
+  isFixed,
   useItemData,
 } from "../../lib/dashboard";
 import { onSpread } from "../../lib/fingers";
@@ -23,7 +24,7 @@ import { renderers } from "../../visuals/registry";
 import type { Selection } from "../../visuals/sandbox/messages";
 import { Modal } from "../Sheet";
 import { CloseIcon, ExpandIcon } from "../icons";
-import { RlsBadge, TileError, TileMessage } from "./Tile";
+import { Caption, Captions, Loading, RlsBadge, TileError, TileMessage } from "./Tile";
 
 const ImportedVisual = lazy(() => import("./ImportedVisual"));
 
@@ -64,6 +65,8 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
   const { dashboardId, item, spec, source, state, onState, theme, calendar, editing, inPanel } = props;
   const manifest = useCatalog().of(item);
   const needsData = Object.keys(manifest?.roles ?? {}).length > 0;
+  const fixed = isFixed(source, item.id);
+  const caption = useContext(Captions)(item);
   const [asTable, setAsTable] = useState(false);
   const [open, setOpen] = useState(false);
   const touch = useTouch();
@@ -82,12 +85,12 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
   const baseGrain = grainBinding ? bindingGrain(grainBinding) : undefined;
   const grain = state.grains[item.id] ?? baseGrain;
   const ladder = baseGrain?.startsWith("fiscal") ? FISCAL_LADDER : CALENDAR_LADDER;
-  const canDrill = Boolean(baseGrain && can(manifest, "drill"));
+  const canDrill = Boolean(baseGrain && can(manifest, "drill") && !fixed);
 
   const drill = (next: Grain) => onState((now) => ({ ...now, grains: { ...now.grains, [item.id]: next } }));
 
   const own = state.cross.find((c) => c.source === item.id);
-  const crossEnabled = Boolean(spec.interactions?.crossFilter && can(manifest, "crossFilter"));
+  const crossEnabled = Boolean(spec.interactions?.crossFilter && can(manifest, "crossFilter") && !fixed);
   const select = (field: string, value: unknown, label: string) =>
     onState((now) => {
       const rest = now.cross.filter((c) => c.source !== item.id);
@@ -123,14 +126,14 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
   } else if (data.isError) {
     body = <TileError error={data.error} />;
   } else if (!shown || (hasPicture && !seen)) {
-    body = <TileMessage>Loading...</TileMessage>;
+    body = <Loading />;
   } else if (shown.empty && needsData) {
     body = <TileMessage>{editing ? "Choose fields for this visual in the panel on the right." : "This visual has no fields yet."}</TileMessage>;
   } else if (!shown.empty && shown.rows.length === 0) {
     body = <TileMessage>No data for the current filters.</TileMessage>;
   } else if (!Renderer) {
     body = (
-      <Suspense fallback={<TileMessage>Loading...</TileMessage>}>
+      <Suspense fallback={<Loading />}>
         <ImportedVisual
           manifest={manifest}
           item={item}
@@ -149,7 +152,7 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
     );
   } else {
     body = (
-      <Suspense fallback={<TileMessage>Loading...</TileMessage>}>
+      <Suspense fallback={<Loading />}>
         <Renderer
           data={shown}
           item={item}
@@ -166,7 +169,7 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
 
   const colours = { borderColor: theme.axis, color: theme.inkSecondary };
   const control = (sides: string) =>
-    `rgl-no-drag rounded border text-xs ${view === "full" ? "min-h-11 px-3" : `${sides} py-0.5 touch:min-h-10 touch:px-2.5`}`;
+    `rgl-no-drag rounded border text-xs print:hidden ${view === "full" ? "min-h-11 px-3" : `${sides} py-0.5 touch:min-h-10 touch:px-2.5`}`;
   const updating = data.isFetching && data.data && <span className="text-xs text-zinc-500">Updating</span>;
   const controls = (
     <>
@@ -234,12 +237,14 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
               className="-my-3 flex min-h-11 w-full items-center gap-2 py-3 text-left"
               onClick={() => setOpen(true)}
             >
-              <span className="mr-auto line-clamp-3">{title}</span>
+              <span className="mr-auto line-clamp-3 print:line-clamp-none">{title}</span>
               {updating}
-              <ExpandIcon />
+              <span className="print:hidden">
+                <ExpandIcon />
+              </span>
             </button>
           ) : (
-            <span className="line-clamp-3">{title}</span>
+            <span className="line-clamp-3 print:line-clamp-none">{title}</span>
           )}
         </h3>
         {data.data?.rlsBypassed && <RlsBadge />}
@@ -248,7 +253,11 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
   } else {
     header = (title || canDrill || data.data?.rlsBypassed) && (
       <div className="mb-1.5 flex min-h-5 items-center gap-2">
-        <h3 className="mr-auto truncate text-sm font-medium touch:line-clamp-2 touch:whitespace-normal" style={{ color: theme.inkSecondary }} title={title}>
+        <h3
+          className="mr-auto truncate text-sm font-medium print:overflow-visible print:whitespace-normal touch:line-clamp-2 touch:whitespace-normal"
+          style={{ color: theme.inkSecondary }}
+          title={title}
+        >
           {title}
         </h3>
         {data.data?.rlsBypassed && <RlsBadge />}
@@ -259,7 +268,7 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
             type="button"
             aria-label={`${title}: full screen`}
             aria-haspopup="dialog"
-            className="rgl-no-drag -my-1 -mr-2 grid size-10 shrink-0 place-items-center"
+            className="rgl-no-drag -my-1 -mr-2 grid size-10 shrink-0 place-items-center print:hidden"
             style={{ color: theme.inkSecondary }}
             onClick={() => setOpen(true)}
           >
@@ -275,6 +284,7 @@ export function ItemFrame({ view, heading, onClose, ...props }: FrameProps) {
       {header}
       {/* Two fingers open it, and do not zoom the page. */}
       <div className={`rgl-no-drag min-h-0 flex-1 ${canOpen ? "[touch-action:pan-x_pan-y]" : ""}`}>{body}</div>
+      {view === "full" && caption && <Caption>{caption}</Caption>}
       {open && <FullScreen {...props} onClose={() => setOpen(false)} />}
     </div>
   );

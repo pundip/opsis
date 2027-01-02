@@ -16,7 +16,11 @@ from opsis.services import audit
 
 # May people use API keys of their own in the assistant (v2 V1)? On by default.
 BYO_KEYS = "assistant.byo_keys"
-DEFAULTS: dict[str, Any] = {BYO_KEYS: True}
+# May dashboards be exported as interactive files (v2 V7), and how large may one be, in
+# megabytes? None: EXPORT_MAX_MB.
+EXPORT_INTERACTIVE = "export.interactive"
+EXPORT_MAX_MB = "export.max_mb"
+DEFAULTS: dict[str, Any] = {BYO_KEYS: True, EXPORT_INTERACTIVE: True, EXPORT_MAX_MB: None}
 
 
 def get(db: Session, key: str) -> Any:

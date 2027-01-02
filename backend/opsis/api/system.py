@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 from typing import Any
 
@@ -15,16 +14,12 @@ from sqlalchemy.orm import Session
 from opsis import __version__
 from opsis.api.deps import get_db, get_principal, get_settings
 from opsis.auth.principal import Principal
+from opsis.branding import load_branding
 from opsis.db.models import User
 from opsis.settings import Settings
 
 health_router = APIRouter()
 router = APIRouter(prefix="/api")
-
-DEFAULT_BRANDING: dict[str, Any] = {
-    "tagline": "See your data clearly",
-    "colors": {"primary": "#2f5fd0", "primaryDark": "#8fb0ff"},
-}
 
 
 @health_router.get("/healthz", include_in_schema=False)
@@ -34,14 +29,6 @@ def healthz(db: Session = Depends(get_db)) -> JSONResponse:
     except SQLAlchemyError:
         return JSONResponse({"status": "unavailable", "db": "down"}, status_code=503)
     return JSONResponse({"status": "ok", "db": "ok"})
-
-
-def load_branding(settings: Settings) -> dict[str, Any]:
-    branding = dict(DEFAULT_BRANDING)
-    with contextlib.suppress(OSError, ValueError):
-        branding.update(json.loads(settings.branding_file.read_text(encoding="utf-8")))
-    branding["name"] = settings.app_name  # APP_NAME always wins
-    return branding
 
 
 def public_config(settings: Settings) -> dict[str, Any]:
@@ -65,6 +52,7 @@ def public_config(settings: Settings) -> dict[str, Any]:
             "assistant": settings.feature_assistant,
             "backups": settings.feature_backups,
             "sqlLab": settings.sql_lab_on,
+            "staticExport": settings.feature_static_export,
         },
         "calendar": {
             "timezone": settings.workspace_timezone,

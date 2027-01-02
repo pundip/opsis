@@ -54,6 +54,7 @@ __all__ = [
     "blank_spec",
     "bounds_queries",
     "comparison_query",
+    "days_of",
     "item_queries",
     "item_query",
     "resolve_field",
@@ -545,7 +546,7 @@ def comparison_query(
     start: date | None = None
     end: date | None = None
     for index in same_field:
-        ends = _days_of(filters[index]["range"], calendar, today)
+        ends = days_of(filters[index]["range"], calendar, today)
         if ends is None:
             return None
         start = max(filter(None, (start, ends[0])), default=None)
@@ -566,9 +567,11 @@ def comparison_query(
     return {**query, "filters": kept}, period
 
 
-def _days_of(
+def days_of(
     spec: Mapping[str, Any], calendar: CalendarConfig, today: date
 ) -> tuple[date | None, date | None] | None:
+    """The first and the last day of a range (None: it has none), or None when it has a day
+    that is not one."""
     if "relative" in spec:
         return resolve_relative_range(spec["relative"], today, calendar)
     ends = {end: parse_day(spec[end]) for end in ("from", "to") if end in spec}

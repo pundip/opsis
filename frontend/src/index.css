@@ -1,9 +1,18 @@
 @import "tailwindcss";
 
 /* The kinds of screen, as in lib/screen.ts: a phone (one column), one with no room for the
-   menu beside the page, and one that is touched. */
-@custom-variant phone (@media (width < 768px), ((height < 500px) and (pointer: coarse)));
-@custom-variant compact (@media (width < 1024px), ((height < 500px) and (pointer: coarse)));
+   menu beside the page, and one that is touched. The first two have a block each: in the
+   short form, Tailwind takes what comes after a comma for another selector. */
+@custom-variant phone {
+  @media (width < 768px), ((height < 500px) and (pointer: coarse)) {
+    @slot;
+  }
+}
+@custom-variant compact {
+  @media (width < 1024px), ((height < 500px) and (pointer: coarse)) {
+    @slot;
+  }
+}
 @custom-variant touch (@media (pointer: coarse));
 
 /* Brand colours are set at runtime from /api/config (branding.json). */

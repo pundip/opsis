@@ -54,7 +54,12 @@ class QueryRuntime:
     def __post_init__(self) -> None:
         self.slots = threading.BoundedSemaphore(self.max_concurrent)
 
-    def execute(self, compiled: CompiledQuery, wait_seconds: float) -> QueryResult:
+    def execute(
+        self, compiled: CompiledQuery, wait_seconds: float, *, keep: bool = True
+    ) -> QueryResult:
+        """Run a query, or take its result from the cache. Without `keep` (a large result
+        that nobody asks for twice), past the cache."""
+
         def run() -> QueryResult:
             if not self.slots.acquire(timeout=wait_seconds):
                 raise ApiError(
@@ -65,7 +70,7 @@ class QueryRuntime:
             finally:
                 self.slots.release()
 
-        return self.cache.get_or_run(compiled.cache_key(), run)
+        return self.cache.get_or_run(compiled.cache_key(), run) if keep else run()
 
 
 def load_workspace(db: Session, settings: Settings) -> Workspace:

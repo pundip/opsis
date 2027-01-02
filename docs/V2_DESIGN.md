@@ -299,6 +299,8 @@ To verify in V5 in Chrome, Firefox and Safari: importing a module from a `blob:`
 
 ## 6. Export (ADR-035, built in V7)
 
+What was built differs from this plan in some points, such as how the size is found: ADR-044 has them.
+
 ### 6.1 Each tile's data
 
 For a tile T, the fields it is grouped by are: its own bound fields at their grain; the field of every filter bar control and slicer that can reach it (section 4.1); and the grouped fields of every visual whose cross-filter can reach it. Fixed filters and segments are applied on the server, at export. Date fields are grouped by day when a control can choose single days; if that makes T too big, by month, and the export's date controls then choose months.

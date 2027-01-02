@@ -4,6 +4,7 @@
 .env.*
 **/node_modules
 **/dist
+**/dist-offline
 **/__pycache__
 **/.pytest_cache
 **/.mypy_cache

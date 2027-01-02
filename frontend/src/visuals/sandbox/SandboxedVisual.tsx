@@ -209,7 +209,7 @@ function Frame(props: FrameProps) {
       <iframe
         ref={frame}
         sandbox="allow-scripts"
-        src={url(manifest.package!.frame)}
+        {...(manifest.package!.page === undefined ? { src: url(manifest.package!.frame) } : { srcDoc: manifest.package!.page })}
         title={title}
         referrerPolicy="no-referrer"
         className={`block w-full border-0 ${drawn ? "" : "opacity-0"}`}
@@ -220,7 +220,11 @@ function Frame(props: FrameProps) {
           else latest.current.onReloaded();
         }}
       />
-      {!drawn && <div className="absolute inset-0 grid place-items-center text-xs text-zinc-500">Loading...</div>}
+      {!drawn && (
+        <div data-waiting className="absolute inset-0 grid place-items-center text-xs text-zinc-500">
+          Loading...
+        </div>
+      )}
       {covered && <div data-cover className="absolute inset-0" style={{ height }} />}
       {tip && tip.items.length > 0 && (
         <Tooltip

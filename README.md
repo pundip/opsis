@@ -164,6 +164,26 @@ Dashboards and share links fit a phone by themselves: one column, with every til
 
 An install on a laptop can be opened on that laptop only, so a phone needs Opsis on a [server](#server), with sign-in.
 
+### Exporting a dashboard
+
+**Export**, above a dashboard (on a phone under **More**), saves it as a file, as you see it at that moment:
+
+- **Interactive file (HTML):** opens in any current browser, without Opsis and without a network. Slicers, filters, cross-filtering, tooltips and tables work in it. It holds only rows that you may see: row-level security is applied first, as in the dashboard. The panel shows how large the file will be and what makes it large. Over the limit (25 MB, unless an admin chose another) it is not made: keep a filter or a visual as it is now to make it smaller. Dates such as "last 30 days" count from the day it was made, and each tile says who made it, when, and how old its data is.
+- **PDF and picture (PNG):** every page of the dashboard, or the page you are on, as on a computer or as on a phone. These need one more service, the renderer: set `FEATURE_STATIC_EXPORT=true`, add `render` to `COMPOSE_PROFILES`, and run `docker compose up -d --build`. It adds an image of 1.4 GB with a browser in it (Chromium, without a screen and without any network).
+
+**Whoever has the file can read all of the data in it, and Opsis can no longer control who that is.** So:
+
+- Editors and admins may export, and viewers may not. An admin changes that for a person or a group under **Users**, **Export**. Interactive files can be switched off, and their limit changed, under **Settings**.
+- A dashboard with data of a restricted dataset is exported only by the owner of that dataset or an admin.
+- Every export is in the audit log: who, which dashboard, the format, the rows and the size. Access tokens, share links and AI agents cannot export.
+
+Chromium gets its security fixes when its image is built again. Do that now and then:
+
+```
+docker compose build --pull --no-cache renderer
+docker compose up -d
+```
+
 ### Imported visuals
 
 An admin can add visuals that Opsis does not come with, without changing or rebuilding it. Open **Visuals**:
@@ -312,6 +332,7 @@ TRUSTED_PROXIES=172.16.0.0/12
 |---|---|
 | (none) | `api` and `postgres` |
 | `server` | `worker`, needed for `JOB_RUNNER=worker` |
+| `render` | The renderer, which makes PDF and PNG files of dashboards (with `FEATURE_STATIC_EXPORT=true`) |
 | `caddy` | A bundled Caddy proxy with TLS, for installs with no reverse proxy of their own |
 | `tunnel` | Cloudflare Tunnel |
 | `ollama` | An Ollama container |
@@ -358,6 +379,8 @@ Everything is set in `.env`. The two templates document each value. After a chan
 | `FEATURE_SQL_LAB` | SQL Lab: read-only SQL for editors and admins | `true` | `false` |
 | `SQL_LAB_MAX_ROWS` | Most rows a SQL Lab query returns | `1000` | same |
 | `TRANSFORM_TIMEOUT_SECONDS`, `TRANSFORM_MEMORY_LIMIT_MB` | Limits of one transform build (a transform may set lower ones) | `600`, `2048` | same |
+| `FEATURE_STATIC_EXPORT` | Dashboards as PDF and PNG files, with the `render` profile | `false` | `false` |
+| `EXPORT_MAX_MB`, `EXPORT_RENDER_SECONDS` | How large an interactive file may be until an admin chooses a limit (1 to 200), and how long a PDF or a PNG may take | `25`, `60` | same |
 | `ENCRYPTION_KEY` | Encrypts saved connection passwords, and sign-in cookies for Google and share links | empty (generated and kept in the data volume) | required |
 | `ADMIN_EMAIL`, `ADMIN_INITIAL_PASSWORD` | The first admin, created on the first start (sign-in modes) | not used | required, then ignored |
 | `SESSION_IDLE_HOURS`, `SESSION_MAX_DAYS` | A session ends after this long unused, and after this long anyway | `12`, `14` | same |
@@ -391,11 +414,11 @@ The only tools needed on the host are Docker and Node.js (for the frontend tests
 | `npm run test:scripts` | The guard that keeps tests off your stack (see below) |
 | `npm run test:sdk` | The [visual SDK](sdk/visuals/README.md): its command, the template, the examples and their types |
 | `npx opsis-viz validate <folder or package>` | Check a visual before importing it, as Opsis will. `npx opsis-viz pack <folder>` makes the package |
-| `npm run smoke` | Playwright browser tests at http://localhost:18080, then behind nginx at http://localhost:18088/opsis/, then in server mode at http://localhost:18089/opsis/ with sign-in, a fake Google, share links and access tokens. In each place on a computer's screen, on a phone's (in Chromium and WebKit) and on a tablet's, the last two with fingers only. Pictures of the phone and the tablet are left in `e2e/screenshots/`. Add `-- --no-build` to skip the image rebuild, `-- --root`, `-- --subpath` or `-- --server` for one stage, or `-- --dry-run` to check the test stacks' settings and start nothing |
+| `npm run smoke` | Playwright browser tests at http://localhost:18080, then behind nginx at http://localhost:18088/opsis/, then in server mode at http://localhost:18089/opsis/ with sign-in, a fake Google, share links and access tokens. In each place on a computer's screen, on a phone's (in Chromium and WebKit) and on a tablet's, the last two with fingers only. Exported files are opened from disk, without a network, in Chromium, Firefox and WebKit, and the renderer is also tested on its own, in its container. Pictures of the phone and the tablet are left in `e2e/screenshots/`. Add `-- --no-build` to skip the image rebuild, `-- --root`, `-- --subpath` or `-- --server` for one stage, or `-- --dry-run` to check the test stacks' settings and start nothing |
 | `npm run lock:backend` | Regenerate `backend/uv.lock` after editing `pyproject.toml` |
 | `node scripts/benchmark.mjs --rows 10000000` | Start a test stack of its own (http://localhost:18083), load a synthetic dataset, time ingestion, queries and a typical dashboard, then remove the stack. `--rule` times them again with a row-level security rule on the donors that reaches the gifts through their relationship; `--keep` leaves it running; `--remove` removes it later |
 
-Run `npm install` inside `frontend/` once before the frontend commands. The smoke tests install their own dependencies the first time (in `e2e/`), and the browsers that are missing: Chromium for every test, WebKit (the engine of Safari) for the tests on a phone and the sandbox of imported visuals, and Firefox for that sandbox.
+Run `npm install` inside `frontend/` once before the frontend commands. The smoke tests install their own dependencies the first time (in `e2e/`), and the browsers that are missing: Chromium for every test, WebKit (the engine of Safari) for the tests on a phone, the sandbox of imported visuals and exported files, and Firefox for the last two.
 
 **The tests never touch your own stack** (Compose project `opsis` on port 8080) **and never read your `.env`.** Each command above that needs containers starts a test stack of its own (`scripts/test-stack.mjs`): its own Compose project (`opsis-test`, `opsis-test-server`, `opsis-test-backend`, `opsis-test-bench`), an env file written for it from `.env.local.example` or `.env.server.example` with fresh random secrets, its own ports (the usual ones plus 10000) and its own image tag. It starts from nothing and is removed afterwards, data and all. A test stack that would use the project `opsis`, port 8080 or your `.env`, or that Compose would set up so it could reach your stack, is refused before anything starts, with the reason. Two settings change the defaults, for example in a second checkout whose tests must keep off this one's:
 

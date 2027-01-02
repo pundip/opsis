@@ -3,7 +3,7 @@
 // in a sheet from the bottom. Selections made in the visuals come first, to be taken away.
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { errorText } from "../../lib/api";
-import { type FilterControl, type Item, useFilterOptions } from "../../lib/dashboard";
+import { type FilterControl, type Item, isFixed, useFilterOptions } from "../../lib/dashboard";
 import {
   type DateChoice,
   NO_CHOICE,
@@ -45,11 +45,12 @@ function Pill({ on, children, ...rest }: { on: boolean; children: ReactNode; onC
 }
 
 export function PhoneFilters({ page, slicers, ...shared }: Props) {
-  const { spec, state, onState, calendar } = shared;
+  const { spec, source, state, onState, calendar } = shared;
+  const fixed = (id: string) => isFixed(source, id);
   const [open, setOpen] = useState<FilterControl | Item | null>(null);
   const row = useRef<HTMLDivElement>(null);
   const controls = spec.filters ?? [];
-  const unseen = unseenSelections(spec, page, state, calendar, true);
+  const unseen = unseenSelections(spec, page, state, calendar, { phone: true, fixed });
 
   // What has just been selected in a visual is at the start: bring that into sight.
   const count = useRef(unseen.length);
@@ -59,14 +60,21 @@ export function PhoneFilters({ page, slicers, ...shared }: Props) {
   }, [unseen.length]);
 
   if (controls.length + slicers.length + unseen.length === 0) return null;
-  const pill = (entry: FilterControl | Item, name: string, chosen: string | null) => (
-    <Pill key={entry.id} on={chosen !== null} aria-haspopup="dialog" onClick={() => setOpen(entry)}>
-      <span className="truncate">
-        {name}: {chosen ?? "All"}
-      </span>
-      <span aria-hidden>▾</span>
-    </Pill>
-  );
+  const pill = (entry: FilterControl | Item, name: string, chosen: string | null) =>
+    fixed(entry.id) ? (
+      <Pill key={entry.id} on={chosen !== null}>
+        <span className="truncate">
+          {name}: {chosen ?? "All"} (fixed)
+        </span>
+      </Pill>
+    ) : (
+      <Pill key={entry.id} on={chosen !== null} aria-haspopup="dialog" onClick={() => setOpen(entry)}>
+        <span className="truncate">
+          {name}: {chosen ?? "All"}
+        </span>
+        <span aria-hidden>▾</span>
+      </Pill>
+    );
   return (
     <div className="sticky top-0 z-20 -mx-3 mb-3 border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
       <div
@@ -88,8 +96,8 @@ export function PhoneFilters({ page, slicers, ...shared }: Props) {
         ))}
         {controls.map((control) => pill(control, filterName(control), filterLabel(control, chosenIn(state, control), calendar)))}
         {slicers.map((slicer) => pill(slicer, slicerName(slicer), selectionLabel(slicer, selectedIn(spec, state, slicer), calendar)))}
-        {isChosen(state) && (
-          <button type="button" className="min-h-11 shrink-0 px-2 text-sm text-brand underline" onClick={() => onState(withoutChoices)}>
+        {isChosen(state, fixed) && (
+          <button type="button" className="min-h-11 shrink-0 px-2 text-sm text-brand underline" onClick={() => onState((now) => withoutChoices(now, fixed))}>
             Reset filters
           </button>
         )}

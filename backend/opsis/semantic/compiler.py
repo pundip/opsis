@@ -248,6 +248,33 @@ class _Node:
     children: list[str] = field(default_factory=list)
 
 
+@dataclass
+class _Tree:
+    """The tables that filter a block, each read inside the one it filters."""
+
+    nodes: dict[str, _Node] = field(default_factory=dict)
+    roots: list[str] = field(default_factory=list)  # those that filter the base itself
+
+
+@dataclass
+class _Asked:
+    """What a query asks for, its names looked up."""
+
+    groups: list[_Group] = field(default_factory=list)
+    conditions: list[_Condition] = field(default_factory=list)
+    selected: list[tuple[str, str, Source, Measure]] = field(default_factory=list)
+    measure_filters: list[tuple[int, Mapping[str, Any], Source, Measure]] = field(
+        default_factory=list
+    )
+
+    def measures(self) -> list[tuple[str, Source, Measure]]:
+        """Those it shows and those it filters by, each with its place in the query."""
+        return [(path, source, measure) for _, path, source, measure in self.selected] + [
+            (f"/filters/{index}", source, measure)
+            for index, _, source, measure in self.measure_filters
+        ]
+
+
 class _Compiler:
     def __init__(
         self,
@@ -740,13 +767,23 @@ class _Compiler:
             block.filtered_by = shortest_paths(block.base, steps, blocked=self.restricted)
         return block.filtered_by
 
+    def _node(self, tree: _Tree, block: _Block, table: str) -> _Node | None:
+        """A table's place among those that filter the block, with the tables on the way
+        to it, or None when its filters do not reach the block."""
+        path = self._filtered_by(block).paths.get(table)
+        for step in path or ():
+            if step.end not in tree.nodes:
+                tree.nodes[step.end] = _Node(step.end, self._alias(), step)
+                inside = tree.roots if step.start == block.base else tree.nodes[step.start].children
+                inside.append(step.end)
+        return None if path is None else tree.nodes[table]
+
     def _place(self, block: _Block, conditions: Sequence[_Condition]) -> list[bool]:
         """Add each condition to the block: on the joined tables when the base reaches
         all of its tables many-to-one, or else in a semi-join on the one table it is on.
         Returns, for each, False when it does not reach the block (a condition that
         cannot be placed for another reason has a problem reported)."""
-        nodes: dict[str, _Node] = {}
-        roots: list[str] = []
+        tree = _Tree()
         reached: list[bool] = []
         for condition in conditions:
             reached.append(True)
@@ -782,18 +819,13 @@ class _Compiler:
                     "of the relationships inactive.",
                 )
                 continue
-            path = found.paths.get(table)
-            if path is None:
+            node = self._node(tree, block, table)
+            if node is None:
                 reached[-1] = False
                 continue
-            for step in path:
-                if step.end not in nodes:
-                    nodes[step.end] = _Node(step.end, self._alias(), step)
-                    parent = roots if step.start == block.base else nodes[step.start].children
-                    parent.append(step.end)
-            nodes[table].conditions.extend(condition.build({table: nodes[table].alias}) or [])
-        for table in roots:
-            block.where.append(self._exists(nodes, table, block.base))
+            node.conditions.extend(condition.build({table: node.alias}) or [])
+        for table in tree.roots:
+            block.where.append(self._exists(tree.nodes, table, block.base))
         return reached
 
     def _exists(self, nodes: Mapping[str, _Node], table: str, outer: str) -> exp.Expr:
@@ -835,6 +867,16 @@ class _Compiler:
     def compile(
         self, max_rows: int, timeout_s: float
     ) -> tuple[CompiledQuery, tuple[ResultColumn, ...]]:
+        asked = self._asked()
+        blocks = self._blocks(asked)
+        self._filter(blocks, asked.conditions)
+        groups, selected, filters = asked.groups, asked.selected, asked.measure_filters
+        if len(blocks) == 1:
+            return self._single(blocks[0], groups, selected, filters, max_rows, timeout_s)
+        return self._several(blocks, groups, selected, filters, max_rows, timeout_s)
+
+    def _asked(self) -> _Asked:
+        """The query with every name in it looked up (a problem for each that is not there)."""
         query = self.query
 
         groups: list[_Group] = []
@@ -899,22 +941,23 @@ class _Compiler:
                 self.problems.add(path, f"There is no segment called {ref!r}.")
                 continue
             conditions.append(self._segment_condition(path, ref, source, segment))
+        return _Asked(groups, conditions, selected, measure_filters)
 
-        # One block for each table (and relationship named) whose aggregates are used.
+    def _blocks(self, asked: _Asked) -> list[_Block]:
+        """One block for each table (and relationship named) whose aggregates are used,
+        with the tables it is grouped by joined."""
+        query, groups = self.query, asked.groups
         keys: list[tuple[str, str | None]] = []
-        wanted = [(path, source, measure) for _, path, source, measure in selected] + [
-            (f"/filters/{index}", source, measure) for index, _, source, measure in measure_filters
-        ]
-        for path, source, measure in wanted:
+        for path, source, measure in asked.measures():
             for table, aggregate in self._aggregates(path, source, measure):
                 if (table, aggregate.relationship) not in keys:
                     keys.append((table, aggregate.relationship))
         if not keys:
-            asked = bool(query.get("measures")) or any(
+            measured = bool(query.get("measures")) or any(
                 "field" in spec and self._is_measure(str(spec["field"]))
                 for spec in query.get("filters") or []
             )
-            base = self.named or (None if asked else self._infer_base(groups))
+            base = self.named or (None if measured else self._infer_base(groups))
             if base is not None:
                 keys.append((base, None))
         if not keys:
@@ -931,14 +974,14 @@ class _Compiler:
                     self._join(block, group.table)
                 else:
                     self.problems.add(group.path, self._not_grouped(block, group, len(blocks) > 1))
+        return blocks
+
+    def _filter(self, blocks: Sequence[_Block], conditions: Sequence[_Condition]) -> None:
+        """Put each condition in every block it reaches: at least one of them."""
         placed = [self._place(block, conditions) for block in blocks]
         for index, condition in enumerate(conditions):
             if not any(reached[index] for reached in placed):
                 self.problems.add(condition.path, self._unreached(condition, blocks))
-
-        if len(blocks) == 1:
-            return self._single(blocks[0], groups, selected, measure_filters, max_rows, timeout_s)
-        return self._several(blocks, groups, selected, measure_filters, max_rows, timeout_s)
 
     def _infer_base(self, groups: Sequence[_Group]) -> str | None:
         """With no measures and no `dataset`: the first grouped field's table that

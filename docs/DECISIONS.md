@@ -551,7 +551,7 @@ ADR-030 to ADR-035 were written in milestone V0, the plan, and accepted at the V
 - **Residual risks, accepted with admins as the gate:** a visual can see the rows of its own tile; WebRTC is outside every browser's CSP, so the frame's runtime removes it before the visual loads (best effort); a visual stuck in a loop can freeze the page in browsers that run sandboxed frames on the page's own thread, which the playground preview is there to catch.
 
 ## ADR-035: Export: data per tile, aggregated for its controls, and a renderer for PDF and PNG
-- **Status:** accepted, V0 review (built in V7)
+- **Status:** accepted, V0 review (built in V7, see ADR-044)
 - **Decided at the V0 review:** the renderer container, as proposed. The export cap is 25 MB by default and admins can change it (a workspace setting, ADR-030).
 - **Decision: each tile's data is pre-aggregated** at the grain of its own fields plus every filter, slicer and cross-filter field that can reach it, and a small engine in the file filters and re-aggregates it. Not DuckDB-WASM with Parquet: its WebAssembly alone is tens of megabytes, base64 makes that a third bigger, it needs `wasm-unsafe-eval` and workers, and it would carry row-level data for every table the dashboard reads. Tile data is usually far smaller, opens at once, and needs no eval.
 - **Fidelity:** every control of the dashboard works offline. Sums, counts, minimums, maximums and averages (as sum and count) re-aggregate exactly, and formula measures are worked out from them. Distinct counts are exact while the value lists fit a cap, then approximate (a HyperLogLog sketch, shown with "≈" and a note). Relative dates are resolved when the file is made; the file says so.
@@ -887,3 +887,55 @@ V6 builds section 7 of BUILD_BRIEF_V2 on the phone layout of ADR-033 and `V2_DES
 **Limits**
 - **No real phone has been used.** These are the browsers' own phone modes, on Windows. In Safari on an iPhone a tap that changes the page may send no click, so taps are read from the pointer; that is from its documentation and not tried.
 - Chromium's phone mode draws only a part of a frame that has a process of its own, as imported visuals have in Chrome on a computer. The tests switch that off, which is how Chrome on Android runs them.
+
+## ADR-044: Export, as built in V7
+- **Status:** proposed, for the V7 review.
+
+V7 builds ADR-035 and `V2_DESIGN.md` section 6. These are the choices those left open, and the places it differs from them.
+
+**What is in an interactive file**
+- **Nothing the dashboard could not show through its own controls.** Each tile has its own data (a cube), at the grain of its own fields, every filter, slicer and cross-filter that reaches it, and nothing else. Two tiles share a cube only when tables, fixed filters and fields are all the same. A tile may also read a cube that is in the file anyway, when it holds all it needs. Cubes are never joined into one with more fields, as that would answer questions no tile asks. Fixed filters and segments are applied on the server, and their text is left out of the file.
+- **A value nobody could choose is not named.** A slicer or a visual with filters of its own leaves values out of what it offers. Their rows still count in a tile's total, so they are in the file, as one value without a name.
+- **A cube comes from the compiler the dashboard uses** (`semantic/cube.py` extends `semantic/compiler.py`): the same secured rows, paths and semi-joins, run as the person who exports. There is no second way to read a table.
+- **Measures** are kept as parts that add up: sums, counts, lowest and highest values; an average as its sum and count; a distinct count as a list of numbers that stand for the values (the values themselves are not in the file). When those lists are long and a sketch is much shorter, a HyperLogLog sketch takes their place (4,096 registers, within about 2%, marked "≈" with a note). It is made with a secret of its own for each export, so nobody can test whether a known person is in it. DuckDB's own hash was up to 11% off on plain numbers, so the sketch uses MD5.
+- **Formulas** are kept as a tree of operations from a fixed list, and worked out from the parts with DuckDB's rules for dividing by zero, rounding and blanks. Nothing in a file is ever run as code. DuckDB works with whole numbers and decimals exactly, and a browser does not, so each step says which of the two it is.
+- **Filters that go back along a relationship** (`crossFilter: both`) work too. Each row has the list of combinations of values it is related to, and passes when one of them passes. No keys are in the file.
+- **Dates** are kept by day, or by month, quarter or year when nothing in the dashboard can ask for less.
+- **The server's own answers** for the view it was exported in are in the file as well. So it opens with exactly what was on the screen, and a tile that cannot be worked out again still shows that.
+
+**What a file cannot work out stays as it was, and says so** under the tile, and in the dialog before the export. That is a tile whose formula uses a date or a function of text or dates, casts to anything but DOUBLE, or uses text and numbers as one; and a tile that is limited by a measure that is not a number. A tile with an error has the same message in the file. A filter or slicer that is kept shows its choice, and its other values are not in the file.
+
+**The engine in the file** (`frontend/src/offline/engine`) has no model and no SQL. The server works out which control reaches which tile, in which way, and writes that down. The engine turns selections into the same conditions as the server does, and applies them to the cubes. Only the order of rows can differ, where a visual's own sort leaves it open: DuckDB then gives them in an order that can change from one query to the next, and a file always in the same one. That also holds for two groups with the very same total, as the engine adds amounts exactly, and DuckDB's sums of binary numbers are off by a hair.
+
+**Size**
+- **The size shown is measured, not guessed.** The design was one `COUNT(*)` a tile, multiplied by an estimate for each row. How well data compresses differs too much for that to refuse a file by. So Opsis makes the file and says what it takes. A tile with more than two million rows is measured on its first two million, called "more than" that, and always refused.
+- **Over the cap** nothing leaves. The dialog lists filters, slicers and tiles by size, with what makes each of them big, and offers two ways out: keep a filter or slicer at its current value, or keep a tile as it is now (it shows what it shows, reacts to nothing and filters nothing).
+- The cap is a workspace setting (1 to 200 MB), and `EXPORT_MAX_MB` (25) is what it starts at. From 10 MB the dialog warns that a phone opens such a file slowly and that many mail servers refuse it.
+- **Two files are made at once.** Eight more may wait, for up to 30 seconds and without holding a connection to the database, so a queue of exports does not stop the rest of Opsis. Everyone after that is told to try again in a minute.
+- **Left out:** "by month for dates that are too big" (section 6.1). Keeping the date filter as it is does the same, and says what it does.
+
+**The file itself**
+- One HTML file: the viewer, the data, and a content policy that allows no network, no frames from elsewhere and no forms.
+- **Imported visuals** run in `srcdoc` frames with the same sandbox and script as in the app. In the app, the server also tells Chrome and Edge (from version 152) to let such a frame connect to nothing. A file has no server, so there the policy and the frame's own script do it alone. The sandbox tests attack both, in three browsers: no frame could load or send anything, leave its page or move the page around it.
+- **It asks nobody who they are.** Whoever has the file can read all that is in it. The dialog says so, and says it again when row-level security does not apply to the person who exports.
+- What was selected is where the file starts. Reset goes back to the dashboard's own defaults. Relative dates ("last 30 days") count from the day it was made, and the file says so.
+- **Footers:** every tile and page says who exported it, when, and how old the data is: the oldest refresh of the tables that tile reads. Text and slicers say only who and when. On a phone the line is under the tile, and not in it.
+
+**PDF and PNG**
+- **A service of its own, `renderer`** (Compose profile `render`, flag `FEATURE_STATIC_EXPORT`), as decided. It has no network at all: the api hands it the file over a Unix socket in a small shared volume, and checks what comes back.
+- **It does not trust its browser,** which can have the code of an imported visual in it. The service runs as root with two rights only, to change user and group, and uses them to run each browser as a user that can touch nothing. When a page is done, everything of that user is ended and removed, so nothing of one person's dashboard is there for the next. Whatever a browser says, only its own page fails by it. Chromium's own sandbox needs rights that containers do not have, so it is off: the container is the sandbox, with a read-only disk, no secrets, and limits on memory and processes.
+- **Chromium is not pinned** to a version, as risk V-R9 had it. It comes from Debian when the image is built, because Debian keeps only the current one. So building the image again is what brings its security fixes (README).
+- It gets a file with the answers only, so a PDF or PNG shows the same numbers as the screen. A PDF has every page of the dashboard, each on one page of its own size. A PNG has the page you are on, with two pixels for each of the screen's. Both can have the phone layout, and both are light, whatever the person's own screen is.
+- **Nobody can scroll on paper, or point at anything.** So a table or a text that does not fit is drawn smaller, to half its size at most, and then says what is there ("Rows 1 to 30 of 120"); legends and titles are there in full, and what is selected is written at the top of each page. A table has the rows of its first page.
+- **Very long pages:** a PDF page longer than 19,000 pixels is drawn smaller, as readers open no more than 200 inches. A picture can be 16,384 pixels high, so one of a very long page is less sharp, and a PDF is better for it.
+
+**Who may export**
+- **`dashboards:export`** is a capability of ADR-030 whose default goes by role: editors and admins may, viewers may not. Admins change it for a person or a group, with the same rule as for the workspace key. It is checked with every request.
+- **Restricted data** (directly or through a transform) is exported only by its owner or an admin. The check covers what the dashboard names and every table its queries really read. A restricted table that only a rule of row-level security looks at does not stop an export, as nothing of it is in the file.
+- **Only signed-in people:** no access tokens, no share links, no MCP tool, and not while viewing as someone else.
+- **Audited** as `dashboard.exported`, before the file leaves: who, dashboard, version, format, rows, bytes, the datasets, whether row-level security was passed over, and what was kept. Opsis keeps no copy of the file.
+
+**Three things outside export changed with it**
+- **Exact halves round up everywhere.** An average of exactly 955.565 arrived as 955.5649999 and was $955.56 on the screen; the file had $955.57. What is shown now ignores such a hair, so both say $955.57. The numbers the API gives are unchanged.
+- **A value without a neighbour in a line or area chart has a dot.** A line goes from one value to the next, so such a value was not drawn at all, and only the tooltip told of it. On paper there is none. Now it has the dot it used to get when it was pointed at, in the app as well.
+- **A phone on its side** did not get V6's rules for phones, as the short form of a Tailwind variant drops what comes after a comma (`frontend/src/index.css`). Now it does, and a test holds it there.

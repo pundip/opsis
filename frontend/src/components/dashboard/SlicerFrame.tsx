@@ -3,7 +3,7 @@
 // colours and not in the app's.
 import type { ReactNode } from "react";
 import { useContext, useRef } from "react";
-import { useSlicerOffer } from "../../lib/dashboard";
+import { isFixed, useSlicerOffer } from "../../lib/dashboard";
 import { RestMayLoad, useNear } from "../../lib/loadOrder";
 import { levelsOf, selectedIn, selectionLabel, slicerName, withSelection } from "../../lib/slicers";
 import { Sheet } from "../Sheet";
@@ -12,7 +12,7 @@ import type { TileProps } from "./ItemFrame";
 import { Dropdown, Tiles, ValueList } from "./slicer/choices";
 import { BetweenNumbers, DateRange } from "./slicer/ranges";
 import type { SlicerProps } from "./slicer/shared";
-import { RlsBadge, TileError, TileMessage } from "./Tile";
+import { KeptAsItWas, Loading, RlsBadge, TileError, TileMessage } from "./Tile";
 
 function Body({ slicer, inSheet }: { slicer: SlicerProps; inSheet?: boolean }) {
   switch (slicer.item.slicer?.type) {
@@ -34,9 +34,11 @@ function useSlicer(props: TileProps, { load, inSheet }: { load: boolean; inSheet
   const { dashboardId, item, spec, source, state, onState, calendar, editing } = props;
   const type = item.slicer?.type;
   const bound = levelsOf(item).length > 0;
+  const fixed = isFixed(source, item.id);
   const offer = useSlicerOffer(dashboardId, item, spec, source, state, { enabled: bound && load });
   const selected = selectedIn(spec, state, item);
   const name = slicerName(item, offer.data?.label);
+  const inWords = selectionLabel(item, selected, calendar);
   const select = (next: unknown) => onState((now) => withSelection(spec, now, item, next));
 
   let body: ReactNode;
@@ -44,8 +46,10 @@ function useSlicer(props: TileProps, { load, inSheet }: { load: boolean; inSheet
     body = <TileMessage>{editing ? "Choose a field for this slicer in the panel on the right." : "This slicer has no field yet."}</TileMessage>;
   } else if (offer.isError) {
     body = <TileError error={offer.error} />;
+  } else if (fixed) {
+    body = <KeptAsItWas chosen={inWords} />;
   } else if (offer.data?.kind !== (type === "between" || type === "date" ? "bounds" : "values")) {
-    body = <TileMessage>Loading...</TileMessage>; // or what the slicer offered before its type was changed
+    body = <Loading />; // or what the slicer offered before its type was changed
   } else {
     // A field or a type chosen in the editor starts afresh: nothing half typed stays.
     const key = JSON.stringify([type, item.slicer?.dateMode, item.bindings]);
@@ -55,9 +59,9 @@ function useSlicer(props: TileProps, { load, inSheet }: { load: boolean; inSheet
     name,
     body,
     bypassed: offer.data?.rlsBypassed === true,
-    chosen: selectionLabel(item, selected, calendar) !== null,
+    chosen: inWords !== null,
     /** Absent where the slicer has no Clear. */
-    clear: item.slicer?.showClear === false ? undefined : () => select(null),
+    clear: item.slicer?.showClear === false || fixed ? undefined : () => select(null),
   };
 }
 
@@ -78,7 +82,7 @@ export function SlicerFrame(props: TileProps) {
           <button
             type="button"
             aria-label={`Clear ${name}`}
-            className="rgl-no-drag rounded border px-1.5 py-0.5 text-xs touch:-my-2.5 touch:min-h-10 touch:px-3"
+            className="rgl-no-drag rounded border px-1.5 py-0.5 text-xs print:hidden touch:-my-2.5 touch:min-h-10 touch:px-3"
             // Its place is kept, so nothing moves when something is selected.
             style={{ borderColor: theme.axis, color: theme.inkSecondary, visibility: chosen ? "visible" : "hidden" }}
             onClick={clear}

@@ -176,6 +176,51 @@ def applied(
     return result
 
 
+@dataclass(frozen=True)
+class Reaching:
+    """What can filter an item (or highlight a part of it), whatever is selected."""
+
+    controls: tuple[str, ...] = ()  # of the filter bar
+    # The slicer and how the item reacts, by what its selection is kept under.
+    slicers: Mapping[str, tuple[Item, str]] = field(default_factory=dict)
+    # The fields a click in another visual can filter it by, and how, by that item's id.
+    visuals: Mapping[str, tuple[str, tuple[str, ...]]] = field(default_factory=dict)
+
+
+def reaching(
+    spec: Mapping[str, Any], target: Item, tables: Tables, manifests: Mapping[str, Manifest]
+) -> Reaching:
+    """What `applied` would put conditions on an item for, if something were selected in
+    it. An exported file has no model, so it is told this (ADR-044)."""
+    blocks = item_blocks(target, tables)
+    highlights = capability(target, manifests, "highlight")
+    visuals: dict[str, tuple[str, tuple[str, ...]]] = {}
+    if (spec.get("interactions") or {}).get("crossFilter") and not slicers.is_slicer(target):
+        for source in spec["items"]:
+            how = reaction(spec, source["id"], target["id"])
+            if how == NONE or not within_reach(source, target):
+                continue
+            if not can_cross_filter(source, manifests):
+                continue
+            fields = [
+                ref for ref in selectable_fields(source, tables) if tables.related(blocks, [ref])
+            ]
+            if fields:
+                visuals[source["id"]] = (how if highlights else FILTER, tuple(fields))
+    return Reaching(
+        tuple(
+            control["id"]
+            for control in spec.get("filters") or []
+            if targets_item(control, target, blocks, tables)
+        ),
+        {
+            key: (slicer, how if highlights else FILTER)
+            for key, (slicer, how) in _slicers_on(spec, target, blocks, tables).items()
+        },
+        visuals,
+    )
+
+
 def targets_item(
     control: Mapping[str, Any], target: Item, blocks: Sequence[Block], tables: Tables
 ) -> bool:

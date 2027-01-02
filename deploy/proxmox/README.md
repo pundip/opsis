@@ -503,6 +503,18 @@ cd /opt/opsis && git pull && docker compose up -d --build
 
 Database migrations run when the api starts. Make a backup first (**Back up now**).
 
+### PDF and PNG files of dashboards (optional)
+
+Interactive files (HTML) need nothing more. For PDF and PNG files, set
+`FEATURE_STATIC_EXPORT=true`, add `render` to `COMPOSE_PROFILES` (`server,render`) and run
+`docker compose up -d --build`. That adds a container with headless Chromium: 1.4 GB of
+disk, and up to 2 GB of memory while it makes a file. It has no network and no port. Build
+it again every month or so, for Chromium's security fixes:
+
+```bash
+cd /opt/opsis && docker compose build --pull --no-cache renderer && docker compose up -d
+```
+
 ## 10. Locked out
 
 If no admin can sign in, run on the LXC:

@@ -4,9 +4,10 @@ import { AriaComponent, GridComponent, LegendComponent, TooltipComponent } from 
 import * as echarts from "echarts/core";
 import { LabelLayout } from "echarts/features";
 import { CanvasRenderer } from "echarts/renderers";
-import { useEffect, useRef } from "react";
-import type { Room } from "../lib/chartRoom";
+import { useContext, useEffect, useRef } from "react";
+import { type Room, withWholeLegend } from "../lib/chartRoom";
 import { type Choice, followFingers } from "../lib/fingers";
+import { Printed } from "../lib/printed";
 
 echarts.use([
   BarChart, LineChart, PieChart, ScatterChart,
@@ -30,15 +31,17 @@ export function EChart({ option, label, choiceAt }: Props) {
   const wanted = useRef(option);
   wanted.current = option;
   const drawn = useRef<echarts.EChartsCoreOption | null>(null);
+  const printed = useRef(useContext(Printed)); // for good, or not at all
 
   const draw = (resized = false) => {
     const instance = chart.current;
     const room = { width: instance?.getWidth() ?? 0, height: instance?.getHeight() ?? 0 };
     if (!instance || room.width === 0 || room.height === 0) return; // drawn once it has a size
     const now = typeof wanted.current === "function" ? wanted.current(room) : wanted.current;
-    if (now === drawn.current) return;
+    if (now === drawn.current && !printed.current) return;
+    if (printed.current) instance.setOption({ ...withWholeLegend(now, room), animation: false }, true);
     // Names that take another place as the chart is resized follow it at once.
-    instance.setOption(resized && drawn.current ? { ...now, animation: false } : now, true);
+    else instance.setOption(resized && drawn.current ? { ...now, animation: false } : now, true);
     drawn.current = now;
     fingers.current?.redrawn();
   };

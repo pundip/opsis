@@ -41,6 +41,28 @@ export function fitted<Plan>(plan: (room: Room) => Plan, build: (plan: Plan) => 
   };
 }
 
+// ---- The legend ----
+
+/** The size of its names, and what stands before one and after it. */
+const LEGEND = { font: 12, before: 15, after: 8, padding: 5 };
+const LEGEND_LINE = 20;
+
+/** A chart with its whole legend, on as many lines as that takes. On a screen it has one
+ * line, and arrows to the rest of it. */
+export function withWholeLegend(option: EChartsCoreOption, { width }: Room): EChartsCoreOption {
+  const { legend, grid, series } = option as { legend?: object; grid?: { top: number }; series?: { name: string }[] };
+  if (!legend || !grid || !series) return option;
+  let lines = 1;
+  let end = 0;
+  for (const name of new Set(series.map((one) => one.name))) {
+    const wide = LEGEND.before + textWidth(name, LEGEND.font) + 1;
+    if (end > 0 && end + wide > width - 2 * LEGEND.padding) [lines, end] = [lines + 1, 0];
+    end += wide + LEGEND.after;
+  }
+  const whole = { ...legend, type: "plain", itemGap: LEGEND.after, padding: LEGEND.padding };
+  return { ...option, legend: whole, grid: { ...grid, top: grid.top + (lines - 1) * LEGEND_LINE } };
+}
+
 // ---- The slices of a pie ----
 
 /** The size of their names, and the height of a line of them. */

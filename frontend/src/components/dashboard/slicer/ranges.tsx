@@ -1,7 +1,8 @@
 // Slicers that select a range: two numbers, or dates. What is dragged or typed shows at
 // once, and is selected when it rests, so a drag is one query and not a hundred.
-import { type CSSProperties, type PointerEvent, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type PointerEvent, useContext, useEffect, useRef, useState } from "react";
 import { periodLabel } from "../../../lib/calendar";
+import { Printed } from "../../../lib/printed";
 import {
   type Between,
   type Dates,
@@ -239,6 +240,7 @@ export function DateRange({ slicer }: { slicer: SlicerProps }) {
   const mode = modeOf(item);
   const { shown, hold, settle } = useDraft<Dates>(readDates(item, selected), (next) => select(range(next)));
   const [typed, setTyped] = useState<{ from?: string; to?: string }>({});
+  const printed = useContext(Printed);
   const day = (value: string) => periodLabel(value, "day", calendar);
   if (mode === "relative") return <RelativeDate slicer={slicer} />;
 
@@ -253,15 +255,19 @@ export function DateRange({ slicer }: { slicer: SlicerProps }) {
   const box = (end: "from" | "to", label: string) => {
     const bound = offer[end === "from" ? "min" : "max"];
     const value = typed[end] ?? shown[end];
+    // The first or last day of the data, in a lighter ink, where nothing is selected.
+    const style = { ...controlStyle(theme), ...(value ? {} : { color: theme.muted }) };
+    const date = value ?? (isDay(bound) ? bound : "");
+    // A browser writes dates as its own user does, and the one that prints is nobody's.
+    if (printed) return <span className={`${CONTROL} flex-1`} style={style}>{date && day(date)}</span>;
     return (
       <input
         type="date"
         aria-label={`${name}: ${label}`}
         aria-invalid={crossed || undefined}
         className={`${CONTROL} !min-w-31 flex-1`}
-        // The first or last day of the data, in a lighter ink, where nothing is selected.
-        style={{ ...controlStyle(theme), ...(value ? {} : { color: theme.muted }) }}
-        value={value ?? (isDay(bound) ? bound : "")}
+        style={style}
+        value={date}
         onChange={(event) => {
           const text = event.target.value;
           setTyped({ ...typed, [end]: text });

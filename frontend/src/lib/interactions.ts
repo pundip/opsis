@@ -2,7 +2,7 @@
 // The server works out what each one does to a query, from the model. The browser only
 // follows the rules of pages and of Edit interactions, to leave out of an item's request
 // what cannot change it: a click then refreshes no more than it has to.
-import type { Item, Reaction, Spec, ViewState } from "./dashboard";
+import type { CrossFilter, Item, Reaction, Spec, ViewState } from "./dashboard";
 
 export const SLICER = "slicer";
 export const isSlicer = (item: Item): boolean => item.visual === SLICER;
@@ -24,15 +24,20 @@ export function withinReach(source: Item, target: Item): boolean {
   return source.page === target.page;
 }
 
+export interface RelevantState extends Omit<ViewState, "cross" | "page"> {
+  cross: Omit<CrossFilter, "label">[];
+}
+
 /** The part of the view state that can change an item. What is selected in the item
  * itself is left out: it does not filter itself, so it keeps its values. */
-export function relevantState(spec: Spec, item: Item, state: ViewState) {
+export function relevantState(spec: Spec, item: Item, state: ViewState): RelevantState {
   const sources = spec.items.filter((other) => withinReach(other, item) && reactionOf(spec, other.id, item.id) !== "none");
   const keys = new Set(sources.filter(isSlicer).map(selectionKey));
   if (isSlicer(item)) keys.delete(selectionKey(item));
   const known = new Set(spec.items.map((other) => other.id));
   const reaching = new Set(sources.map((other) => other.id));
   const controls = new Map((spec.filters ?? []).map((control) => [control.id, control]));
+  const grain = state.grains[item.id];
   return {
     filters: Object.fromEntries(
       Object.entries(state.filters).filter(([id]) => controls.get(id)?.targets?.includes(item.id) ?? true),
@@ -44,6 +49,6 @@ export function relevantState(spec: Spec, item: Item, state: ViewState) {
       : state.cross
           .filter((c) => c.source !== item.id && (reaching.has(c.source) || !known.has(c.source)))
           .map(({ field, values, source }) => ({ field, values, source })),
-    grains: state.grains[item.id] ? { [item.id]: state.grains[item.id] } : {},
+    grains: grain ? { [item.id]: grain } : {},
   };
 }

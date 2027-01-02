@@ -2,7 +2,7 @@
 import { keepPreviousData, queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type Dispatch, type SetStateAction, useEffect, useRef } from "react";
 import { CLIENT_ID, apiDelete, apiGet, apiPost, apiPut } from "./api";
-import { isSlicer, relevantState } from "./interactions";
+import { type RelevantState, isSlicer, relevantState } from "./interactions";
 import { url } from "./runtime";
 import type { Field, Grain, ModelDetail, Problem, ResultColumn, SemanticQuery } from "./semantic";
 import type { ThemeSpec } from "./theme";
@@ -123,8 +123,9 @@ export interface Manifest {
   defaultSize?: { w: number; h: number };
   minSize?: { w: number; h: number };
   capabilities?: Capability[];
-  /** Only an imported visual has this: where its page is, and its icon as a data address. */
-  package?: { enabled: boolean; frame: string; icon: string | null };
+  /** Only an imported visual has this: where its page is, and its icon as a data address.
+   * In an exported file the page itself is here. */
+  package?: { enabled: boolean; frame: string; icon: string | null; page?: string };
 }
 
 /** What a visual can do: `resize` is asking for more height, which imported ones may. */
@@ -157,6 +158,8 @@ export interface DashboardDetail extends DashboardSummary {
   warnings?: Problem[];
   /** The imported visuals it uses, each in the version it uses. */
   packages: Manifest[];
+  /** As what this person may save it: an interactive file, and a PDF or PNG. */
+  export: { interactive: boolean; static: boolean };
 }
 
 export interface DashboardVersion {
@@ -223,11 +226,33 @@ export interface SlicerOffer {
 /** Who row-level security sees when an admin uses View as. */
 export type ViewAs = { label: string } & ({ userId: string } | { role: string; attributes: Record<string, unknown> });
 
+export interface FilterOptions {
+  values: (string | number | boolean)[];
+  truncated: boolean;
+}
+
+/** An exported file answers by itself, from the data in it (src/offline). */
+export interface Offline {
+  item(id: string, state: RelevantState): Promise<ItemData>;
+  slicer(asked: SlicerRequest): Promise<SlicerOffer>;
+  options(filterId: string): Promise<FilterOptions>;
+  /** Whether a tile or a filter stays as it was when the file was made, by its id. A
+   * slicer also by what its selection is kept under. */
+  fixed(id: string): boolean;
+}
+
 export type DataSource =
   | { kind: "draft" | "published"; viewAs?: ViewAs | null }
   | { kind: "inline"; spec: Spec }
   // A public share link: the token is all the API needs.
-  | { kind: "link"; token: string };
+  | { kind: "link"; token: string }
+  | { kind: "file"; file: Offline };
+
+/** Whether something cannot be changed here. Only an exported file has such things. */
+export const isFixed = (source: DataSource, id: string): boolean => source.kind === "file" && source.file.fixed(id);
+
+/** How long an answer is good for. What is in a file never changes. */
+const freshFor = (source: DataSource, time: number) => (source.kind === "file" ? Infinity : time);
 
 function viewAsBody(source: DataSource): Record<string, unknown> | undefined {
   if ((source.kind !== "draft" && source.kind !== "published") || !source.viewAs) return undefined;
@@ -448,43 +473,40 @@ export function useItemData(dashboardId: string, item: Item, spec: Spec, source:
   const viewAs = viewAsBody(source);
   return useQuery({
     queryKey: ["item-data", dashboardId, item.id, key, JSON.stringify(relevant), JSON.stringify(viewAs ?? null)],
-    queryFn: () =>
-      source.kind === "link"
-        ? apiPost<ItemData>(`/api/public/links/${source.token}/data`, { itemId: item.id, state: relevant })
-        : apiPost<ItemData>(`/api/dashboards/${dashboardId}/data`, {
-            itemId: item.id,
-            source: source.kind,
-            spec: source.kind === "inline" ? source.spec : undefined,
-            state: relevant,
-            viewAs,
-          }),
+    queryFn: () => {
+      if (source.kind === "file") return source.file.item(item.id, relevant);
+      if (source.kind === "link") return apiPost<ItemData>(`/api/public/links/${source.token}/data`, { itemId: item.id, state: relevant });
+      return apiPost<ItemData>(`/api/dashboards/${dashboardId}/data`, {
+        itemId: item.id,
+        source: source.kind,
+        spec: source.kind === "inline" ? source.spec : undefined,
+        state: relevant,
+        viewAs,
+      });
+    },
     enabled,
     placeholderData: keepPreviousData,
     retry: false,
-    staleTime: 30_000,
+    staleTime: freshFor(source, 30_000),
   });
 }
 
 export function useFilterOptions(dashboardId: string, filter: FilterControl, source: DataSource, enabled: boolean) {
   return useQuery({
     queryKey: ["filter-options", dashboardId, filter.id, filter.field, source.kind, JSON.stringify(viewAsBody(source) ?? null)],
-    queryFn: () =>
-      apiPost<{ values: (string | number | boolean)[]; truncated: boolean }>(
-        source.kind === "link"
-          ? `/api/public/links/${source.token}/filter-options`
-          : `/api/dashboards/${dashboardId}/filter-options`,
-        source.kind === "link"
-          ? { filterId: filter.id }
-          : {
-              filterId: filter.id,
-              source: source.kind,
-              spec: source.kind === "inline" ? source.spec : undefined,
-              viewAs: viewAsBody(source),
-            },
-      ),
+    queryFn: () => {
+      if (source.kind === "file") return source.file.options(filter.id);
+      if (source.kind === "link") return apiPost<FilterOptions>(`/api/public/links/${source.token}/filter-options`, { filterId: filter.id });
+      return apiPost<FilterOptions>(`/api/dashboards/${dashboardId}/filter-options`, {
+        filterId: filter.id,
+        source: source.kind,
+        spec: source.kind === "inline" ? source.spec : undefined,
+        viewAs: viewAsBody(source),
+      });
+    },
     enabled,
     retry: false,
-    staleTime: 60_000,
+    staleTime: freshFor(source, 60_000),
   });
 }
 
@@ -492,6 +514,12 @@ interface OfferRequest {
   /** A value of each level above, for a hierarchy. */
   path?: unknown[];
   search?: string;
+}
+export interface SlicerRequest {
+  slicerId: string;
+  path: unknown[];
+  search?: string;
+  state: RelevantState;
 }
 
 /** The request for what a slicer offers, narrowed by the filter bar and the other slicers. */
@@ -505,20 +533,21 @@ export function slicerOffer(
 ) {
   const key = source.kind === "inline" ? dataFingerprint(spec, item) : source.kind;
   const viewAs = viewAsBody(source);
-  const asked = { slicerId: item.id, path, search: search || undefined, state: relevantState(spec, item, state) };
+  const asked: SlicerRequest = { slicerId: item.id, path, search: search || undefined, state: relevantState(spec, item, state) };
   return queryOptions({
     queryKey: ["slicer-options", dashboardId, item.id, key, JSON.stringify(asked), JSON.stringify(viewAs ?? null)],
-    queryFn: () =>
-      source.kind === "link"
-        ? apiPost<SlicerOffer>(`/api/public/links/${source.token}/slicer-options`, asked)
-        : apiPost<SlicerOffer>(`/api/dashboards/${dashboardId}/slicer-options`, {
-            ...asked,
-            source: source.kind,
-            spec: source.kind === "inline" ? source.spec : undefined,
-            viewAs,
-          }),
+    queryFn: () => {
+      if (source.kind === "file") return source.file.slicer(asked);
+      if (source.kind === "link") return apiPost<SlicerOffer>(`/api/public/links/${source.token}/slicer-options`, asked);
+      return apiPost<SlicerOffer>(`/api/dashboards/${dashboardId}/slicer-options`, {
+        ...asked,
+        source: source.kind,
+        spec: source.kind === "inline" ? source.spec : undefined,
+        viewAs,
+      });
+    },
     retry: false,
-    staleTime: 30_000,
+    staleTime: freshFor(source, 30_000),
   });
 }
 

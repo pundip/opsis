@@ -27,12 +27,14 @@ from opsis.errors import ApiError
 from opsis.semantic.compiler import Scan, UserContext, Workspace
 from opsis.semantic.model import Problem
 from opsis.services import access as acl
-from opsis.services import audit, events, schedules, visuals
+from opsis.services import audit, events, export_access, schedules, visuals
 from opsis.services import query as queries
 from opsis.services.query import QueryRuntime
 from opsis.settings import Settings
 
 MAX_FILTER_OPTIONS = 500  # values a filter or a slicer lists (a search finds the rest)
+# The workspace as it is now, its tables, and a spec as specVersion 2.
+Opened = tuple[Workspace, specs.Tables, Mapping[str, Any]]
 
 
 def tables_of(workspace: Workspace, blocked: Collection[str] = ()) -> specs.Tables:
@@ -154,10 +156,19 @@ def _stored_spec(
     db: Session, dashboard: Dashboard, principal: Principal, source: str
 ) -> dict[str, Any]:
     """The version a caller may see, as stored. Only those who may edit read the draft."""
+    return version_seen(db, dashboard, principal, source)[1]
+
+
+def version_seen(
+    db: Session, dashboard: Dashboard, principal: Principal, source: str
+) -> tuple[int, dict[str, Any]]:
+    """The number of the version a caller may see, and its spec as stored."""
     access = acl.require_dashboard(db, dashboard, principal, "view")
     if source == "draft" and access.edit:
-        return _version_row(db, dashboard, dashboard.version).spec
-    return published_spec(db, dashboard)
+        return dashboard.version, _version_row(db, dashboard, dashboard.version).spec
+    spec = published_spec(db, dashboard)
+    assert dashboard.published_version is not None
+    return dashboard.published_version, spec
 
 
 def spec_for(
@@ -248,6 +259,7 @@ def detail(
         "canPublish": access.publish,
         "canShare": access.share,
         "isOwner": access.via == "owner",
+        "export": export_access.offered(db, settings, principal),
     }
     if tables is not None:
         result["warnings"] = [*notes, *checks.warnings(spec, known, tables)]
@@ -608,13 +620,15 @@ def data_for_spec(
     today: date | None = None,
     scan: Scan | None = None,
     known: Mapping[str, Manifest] | None = None,
+    opened: Opened | None = None,
 ) -> dict[str, Any]:
     """Rows for one item of an already authorised spec, as `user` may see them.
 
     `today` fixes the day relative dates count from, and `scan` how each dataset is
     read for the user; the upgrade check (services.results_digest) sets both. With a
     selection the item highlights, `highlight` has the rows of the selected part. `known`
-    has the visuals there are, when they are not just those installed (the playground)."""
+    has the visuals there are, when they are not just those installed (the playground), and
+    `opened` the workspace, when it is open already (an export, which asks for every item)."""
     known = known if known is not None else visuals.manifests(db, settings)
     state = interactions.view_state(state)
     if state["cross"]:
@@ -637,7 +651,7 @@ def data_for_spec(
     bound = [table_of(ref) for ref, _ in bound_fields(item)]
     if not manifest["roles"] or not bound:
         return {"itemId": item_id, "empty": True}
-    workspace, tables, spec = _open(db, settings, spec, known)
+    workspace, tables, spec = opened or open_spec(db, settings, spec, known)
     _require_tables(workspace, [item["dataset"]] if "dataset" in item else bound)
     query, part = specs.item_queries(
         spec, item, manifest, tables, state, calendar=settings.calendar
@@ -671,9 +685,9 @@ def data_for_spec(
     return body
 
 
-def _open(
+def open_spec(
     db: Session, settings: Settings, spec: Mapping[str, Any], known: Mapping[str, Manifest]
-) -> tuple[Workspace, specs.Tables, Mapping[str, Any]]:
+) -> Opened:
     """The workspace, its tables, and a spec (as stored or as sent) as specVersion 2."""
     workspace = queries.load_workspace(db, settings)
     db.rollback()
@@ -751,6 +765,7 @@ def options_for_spec(
     search: str | None,
     *,
     user: UserContext,
+    opened: Opened | None = None,
 ) -> dict[str, Any]:
     control = next((f for f in spec.get("filters") or [] if f["id"] == filter_id), None)
     if control is None:
@@ -765,8 +780,11 @@ def options_for_spec(
     }
     if search:
         query["filters"] = [{"field": field, "op": "contains", "values": [search[:200]]}]
-    workspace = queries.load_workspace(db, settings)
-    db.rollback()
+    if opened is not None:
+        workspace = opened[0]
+    else:
+        workspace = queries.load_workspace(db, settings)
+        db.rollback()
     if dataset not in workspace.sources:
         return {"values": [], "truncated": False}
     queries.check_query(settings, query)
@@ -809,6 +827,7 @@ def slicer_options_for_spec(
     path: Sequence[Any] = (),
     search: str | None = None,
     user: UserContext,
+    opened: Opened | None = None,
 ) -> dict[str, Any]:
     """What a slicer of an already authorised spec offers, narrowed by the filter bar and
     the other slicers that filter it: the values of its field (in a hierarchy, those
@@ -822,7 +841,9 @@ def slicer_options_for_spec(
     if len(path) >= len(fields):
         raise ApiError(422, "invalid_request", f"{slicer_id!r} has no level below this one.")
     state = interactions.view_state(state)
-    workspace, tables, spec = _open(db, settings, spec, visuals.manifests(db, settings))
+    workspace, tables, spec = opened or open_spec(
+        db, settings, spec, visuals.manifests(db, settings)
+    )
     _require_tables(workspace, [table_of(level.field) for level in fields])
     if not item_bases(slicer, tables) or any(tables.dimension(f.field) is None for f in fields):
         names = ", ".join(dict.fromkeys(level.field for level in fields))

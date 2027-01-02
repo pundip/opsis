@@ -70,6 +70,14 @@ export function toIdentifier(text: string): string {
   return safe.slice(0, 63);
 }
 
+/** A number to round for display, so that two ways of adding up the same amounts give the same
+ * text. A computer's sum of fractions is off by a hair, up or down: an average of exactly
+ * 955.565 can come as 955.5649999999999, and would be a cent less in the app than in a file
+ * exported from it, or the other way round. So a hair is added, away from zero: about as much as
+ * such sums are off by, and at most a thousandth of the last digit shown. */
+export const steady = (value: number, decimals = 2): number =>
+  value + Math.sign(value) * Math.min(Math.abs(value) * 1e-12, 10 ** -decimals / 1000);
+
 /** A measure value for display. `format` is the model's format name. */
 export function formatMeasure(value: unknown, format?: string | null): string {
   if (value === null || value === undefined) return "";
@@ -77,16 +85,17 @@ export function formatMeasure(value: unknown, format?: string | null): string {
   if (format?.startsWith("currency_")) {
     const currency = format.slice("currency_".length).toUpperCase();
     try {
-      return new Intl.NumberFormat("en-AU", { style: "currency", currency }).format(value);
+      return new Intl.NumberFormat("en-AU", { style: "currency", currency }).format(steady(value));
     } catch {
       // Unknown currency code: fall through to a plain number.
     }
   }
-  if (format === "percent") {
-    return new Intl.NumberFormat("en-AU", { style: "percent", maximumFractionDigits: 1 }).format(value);
-  }
-  return new Intl.NumberFormat("en-AU", { maximumFractionDigits: 2 }).format(value);
+  return format === "percent" ? formatShare(value) : new Intl.NumberFormat("en-AU", { maximumFractionDigits: 2 }).format(steady(value));
 }
+
+/** 0.256 as "25.6%". */
+export const formatShare = (value: number): string =>
+  new Intl.NumberFormat("en-AU", { style: "percent", maximumFractionDigits: 1 }).format(steady(value, 3));
 
 export function formatCell(value: unknown, type?: string): string {
   if (value === null || value === undefined) return "";

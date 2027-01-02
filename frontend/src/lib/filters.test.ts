@@ -42,7 +42,7 @@ describe("selections made out of sight", () => {
     slicers: { s: ["VIC"], t: ["NSW"] },
     cross: [{ field: "gifts.fund", values: ["General"], source: "a", label: "General" }, { field: "gifts.channel", values: ["Web"], source: "gone", label: "Web" }],
   };
-  const shown = (phone: boolean) => unseenSelections(spec, undefined, state, calendar, phone);
+  const shown = (phone: boolean) => unseenSelections(spec, undefined, state, calendar, { phone });
 
   it("are those in visuals, and on a phone those in slicers it leaves out", () => {
     expect(shown(false).map((entry) => entry.label)).toEqual(["Fund: General", "Channel: Web"]);
@@ -56,5 +56,14 @@ describe("selections made out of sight", () => {
     expect(fund!.without!(state).cross.map((c) => c.source)).toEqual(["gone"]);
     expect([isChosen(state), isChosen(EMPTY_STATE), isChosen(withoutChoices({ ...state, page: "two" }))]).toEqual([true, false, false]);
     expect(withoutChoices({ ...state, page: "two", grains: { a: "year" } })).toEqual({ ...EMPTY_STATE, page: "two", grains: { a: "year" } });
+  });
+
+  it("stay where an exported file keeps them", () => {
+    const fixed = (id: string) => ["s", "a", "f"].includes(id);
+    const removable = unseenSelections(spec, undefined, state, calendar, { phone: true, fixed }).map((entry) => entry.without !== undefined);
+    expect(removable).toEqual([false, false, false, true]);
+    const left = withoutChoices({ ...state, filters: { f: "x", g: "y" } }, fixed);
+    expect([left.filters, left.slicers, left.cross.map((c) => c.source)]).toEqual([{ f: "x" }, { s: ["VIC"] }, ["a"]]);
+    expect([isChosen(left, fixed), isChosen(left)]).toEqual([false, true]);
   });
 });

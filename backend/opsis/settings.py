@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     feature_backups: bool = False
     # SQL Lab (V3): unset means on locally and off on a server.
     feature_sql_lab: bool | None = None
+    # PDF and PNG exports (V7), made by the renderer service (Compose profile "render").
+    feature_static_export: bool = False
     bind_address: str = "127.0.0.1"
     http_port: int = Field(default=8080, ge=1, le=65535)
     # The externally visible URL. Its path, if any, becomes the base path (3.1).
@@ -192,6 +194,10 @@ class Settings(BaseSettings):
     transform_timeout_seconds: int = Field(default=600, ge=10, le=86_400)
     transform_memory_limit_mb: int = Field(default=2048, ge=64, le=1_000_000)
     sql_lab_max_rows: int = Field(default=1000, ge=1, le=100_000)
+    # Exports (V7): how large an interactive file may be until an admin says otherwise, and
+    # how long the renderer may take over a PDF or a PNG.
+    export_max_mb: int = Field(default=25, ge=1, le=200)
+    export_render_seconds: float = Field(default=60, ge=5, le=600)
 
     # Paths inside the container
     data_dir: Path = Path("/data")
@@ -203,6 +209,8 @@ class Settings(BaseSettings):
     visual_libs_dir: Path = Path("/app/visual-libs")  # ECharts and D3 for imported visuals
     visual_prompt: Path = Path("/app/AUTHORING_PROMPT.md")  # sdk/visuals/ in the source
     guide_dir: Path = Path("/app/guide")  # the user guide: docs/guide in the source
+    offline_dir: Path = Path("/app/offline")  # the viewer in exported files: frontend/
+    renderer_socket: Path = Path("/run/renderer/render.sock")
 
     log_level: Literal["debug", "info", "warning", "error"] = "info"
 
@@ -399,12 +407,18 @@ class Settings(BaseSettings):
                 "is empty. Set TRUSTED_PROXIES to the proxy's IP address (or CIDR range) so "
                 "forwarded headers are accepted from it and from nowhere else."
             )
-        if self.job_runner == "worker" and self.compose_profiles is not None:
+        if self.compose_profiles is not None:
             profiles = {p.strip() for p in self.compose_profiles.split(",")}
-            if "server" not in profiles:
+            if self.job_runner == "worker" and "server" not in profiles:
                 problems.append(
                     "JOB_RUNNER=worker needs the worker container, which is in the 'server' "
                     "Compose profile. Add server to COMPOSE_PROFILES or set JOB_RUNNER=inline."
+                )
+            if self.feature_static_export and "render" not in profiles:
+                problems.append(
+                    "FEATURE_STATIC_EXPORT=true needs the renderer container, which is in the "
+                    "'render' Compose profile. Add render to COMPOSE_PROFILES or set "
+                    "FEATURE_STATIC_EXPORT=false."
                 )
         if server:
             if looks_like_placeholder(self.postgres_password.get_secret_value()):

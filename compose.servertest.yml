@@ -1,7 +1,7 @@
 # Server mode on the laptop, for the smoke tests (scripts/smoke.mjs): sign-in with
 # local accounts and a fake Google, share links, access tokens for MCP, the
-# worker container, refresh schedules, backups, email (to a fake mail server whose
-# messages the tests read), and the assistant on Claude's API (answered by a
+# worker container, refresh schedules, backups, PDF and PNG files, email (to a fake mail
+# server whose messages the tests read), and the assistant on Claude's API (answered by a
 # scripted fake model), behind the proxytest nginx at http://localhost:18089/opsis/.
 #
 # smoke.mjs runs it as a test stack of its own (project opsis-test-server), with an
@@ -12,7 +12,7 @@ x-server: &server
   AUTH_MODE: full
   MCP_AUTH: token
   JOB_RUNNER: worker
-  COMPOSE_PROFILES: server,proxytest
+  COMPOSE_PROFILES: server,proxytest,render
   PUBLIC_BASE_URL: http://localhost:${PROXYTEST_PORT:-8088}/opsis
   TRUSTED_PROXIES: 172.16.0.0/12
   POSTGRES_USER: ${POSTGRES_USER}
@@ -28,6 +28,7 @@ x-server: &server
   FEATURE_SCHEDULED_REFRESH: "true"
   FEATURE_BACKUPS: "true"
   FEATURE_EMAIL: "true"
+  FEATURE_STATIC_EXPORT: "true"
   SMTP_HOST: fake-smtp
   SMTP_PORT: "2525"
   SMTP_SECURITY: none

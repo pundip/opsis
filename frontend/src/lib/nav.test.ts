@@ -21,6 +21,7 @@ const config: AppConfig = {
     assistant: true,
     backups: false,
     sqlLab: false,
+    staticExport: false,
   },
   calendar: {
     timezone: "Australia/Melbourne",

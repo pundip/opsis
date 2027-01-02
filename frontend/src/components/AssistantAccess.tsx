@@ -1,30 +1,9 @@
 // Admins: who may use the workspace's Claude key (off for everyone until allowed, per
 // person or per group), and whether people may bring their own API keys. Admins see
 // which providers someone has keys for, never the keys.
-import { useState } from "react";
 import { type AssistantAccess as Access, useAssistantAccess, useSetByoKeys, useSetGrant } from "../lib/assistant";
+import { SavedCheckbox } from "./Saved";
 import { Badge, Card, Empty, ErrorNote, ROW, TD, TH } from "./ui";
-
-/** A checkbox saved at once: it shows the click while the save runs, and goes back
- * if the save fails (the error is shown above). */
-function SavedCheckbox({ checked, save, label, disabled }: { checked: boolean; save: (value: boolean) => Promise<unknown>; label?: string; disabled?: boolean }) {
-  const [shown, setShown] = useState<boolean | null>(null);
-  return (
-    <input
-      type="checkbox"
-      aria-label={label}
-      checked={shown ?? checked}
-      disabled={disabled}
-      onChange={(event) => {
-        const value = event.target.checked;
-        setShown(value);
-        save(value)
-          .catch(() => undefined)
-          .finally(() => setShown(null));
-      }}
-    />
-  );
-}
 
 function keysOf(keys: Access["people"][number]["keys"]): string {
   const parts = [

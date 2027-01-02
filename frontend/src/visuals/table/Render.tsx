@@ -3,6 +3,7 @@ import { displayValue } from "../../lib/chartOptions";
 import { formatMeasure } from "../../lib/format";
 import type { ResultColumn } from "../../lib/semantic";
 import type { RenderProps } from "../types";
+import { useFit } from "./fit";
 
 interface Rule {
   field: string;
@@ -46,7 +47,15 @@ export default function Render({ data, config, theme, calendar, onSelect }: Rend
   }, [data.rows, sort]);
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const current = Math.min(page, pages - 1);
-  const visible = rows.slice(current * pageSize, (current + 1) * pageSize);
+  const [box, fit] = useFit();
+  const columns = data.columns.slice(0, fit?.columns);
+  const onPage = rows.slice(current * pageSize, (current + 1) * pageSize);
+  const visible = onPage.slice(0, fit?.rows);
+  const extent = [
+    (pages > 1 || visible.length < onPage.length) &&
+      `Rows ${current * pageSize + 1} to ${current * pageSize + visible.length} of ${rows.length}${data.truncated ? " (more exist)" : ""}`,
+    columns.length < data.columns.length && `${columns.length} of ${data.columns.length} columns`,
+  ].filter(Boolean);
 
   const text = (value: unknown, column: ResultColumn) =>
     column.role === "measure" ? formatMeasure(value, column.format) : displayValue(value, column, calendar);
@@ -58,11 +67,11 @@ export default function Render({ data, config, theme, calendar, onSelect }: Rend
 
   return (
     <div className="flex h-full flex-col text-sm" style={{ color: theme.ink }}>
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full border-separate border-spacing-0">
+      <div ref={box} className="min-h-0 flex-1 overflow-auto">
+        <table className="w-full border-separate border-spacing-0" style={{ zoom: fit?.zoom }}>
           <thead>
             <tr>
-              {data.columns.map((column, index) => {
+              {columns.map((column, index) => {
                 const active = sort?.index === index;
                 return (
                   <th
@@ -92,8 +101,8 @@ export default function Render({ data, config, theme, calendar, onSelect }: Rend
           <tbody>
             {visible.map((row, rowIndex) => (
               <tr key={rowIndex}>
-                {row.map((cell, index) => {
-                  const column = data.columns[index]!;
+                {columns.map((column, index) => {
+                  const cell = row[index];
                   const format = styleFor(cell, column);
                   const clickable = onSelect && column.role === "dimension" && cell !== null;
                   return (
@@ -125,18 +134,19 @@ export default function Render({ data, config, theme, calendar, onSelect }: Rend
           </tbody>
         </table>
       </div>
-      {pages > 1 && (
+      {extent.length > 0 && (
         <div className="flex items-center justify-end gap-2 pt-1 text-xs" style={{ color: theme.inkSecondary }}>
-          <span>
-            Rows {current * pageSize + 1} to {Math.min(rows.length, (current + 1) * pageSize)} of {rows.length}
-            {data.truncated && " (more exist)"}
-          </span>
-          <button type="button" className="rounded border px-2 py-0.5 touch:min-h-11 touch:px-4 disabled:opacity-40" style={{ borderColor: theme.axis }} disabled={current === 0} onClick={() => setPage(current - 1)}>
-            Previous
-          </button>
-          <button type="button" className="rounded border px-2 py-0.5 touch:min-h-11 touch:px-4 disabled:opacity-40" style={{ borderColor: theme.axis }} disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
-            Next
-          </button>
+          <span>{extent.join(", ")}</span>
+          {pages > 1 && (
+            <>
+              <button type="button" className="rounded border px-2 py-0.5 print:hidden touch:min-h-11 touch:px-4 disabled:opacity-40" style={{ borderColor: theme.axis }} disabled={current === 0} onClick={() => setPage(current - 1)}>
+                Previous
+              </button>
+              <button type="button" className="rounded border px-2 py-0.5 print:hidden touch:min-h-11 touch:px-4 disabled:opacity-40" style={{ borderColor: theme.axis }} disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
+                Next
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>

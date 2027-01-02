@@ -87,6 +87,16 @@ def db(migrated_db: Settings) -> Iterator[Session]:
     engine.dispose()
 
 
+def _viewer(tmp_path: Path) -> Path:
+    """Stands in for the viewer in exported files, which the image gets from the frontend."""
+    folder = tmp_path / "offline"
+    if not folder.exists():
+        folder.mkdir()
+        (folder / "viewer.js").write_text("document.title += '';\n")
+        (folder / "viewer.css").write_text("body { margin: 0 }\n")
+    return folder
+
+
 @pytest.fixture
 def client_for(db: Session, tmp_path: Path) -> Iterator[Callable[..., TestClient]]:
     """Build a TestClient for an app with the given settings overrides.
@@ -98,6 +108,7 @@ def client_for(db: Session, tmp_path: Path) -> Iterator[Callable[..., TestClient
 
     def factory(*, csrf: bool = True, **overrides: Any) -> TestClient:
         overrides.setdefault("data_dir", tmp_path / "data")
+        overrides.setdefault("offline_dir", _viewer(tmp_path))
         settings = make_settings(**overrides)
         scheme = "https" if settings.is_https else "http"
         client = TestClient(

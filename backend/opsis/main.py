@@ -27,6 +27,7 @@ from opsis.api import (
     auth,
     connection_auth,
     dashboards,
+    exports,
     ingestion,
     operations,
     semantic,
@@ -186,6 +187,7 @@ def register_feature_routers(api: APIRouter, settings: Settings) -> None:
     if settings.sql_lab_on:
         api.include_router(sql_lab.router)
     api.include_router(dashboards.router)
+    api.include_router(exports.router)
     api.include_router(visuals.router)
     api.include_router(visuals.frames_router)
     api.include_router(tokens.router)

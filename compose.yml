@@ -2,6 +2,7 @@
 # Copy .env.local.example or .env.server.example to .env, then: docker compose up -d
 # COMPOSE_PROFILES inside .env decides which optional services start:
 #   server     worker container (JOB_RUNNER=worker)
+#   render     headless Chromium, for PDF and PNG files (FEATURE_STATIC_EXPORT=true)
 #   caddy      bundled reverse proxy with TLS, for installs without their own proxy
 #   tunnel     Cloudflare Tunnel
 #   ollama     Ollama container
@@ -26,6 +27,7 @@ x-app: &app
   volumes:
     - opsisdata:/data
     - backups:/backups
+    - render:/run/renderer:ro # the renderer's socket, when it runs
   restart: unless-stopped
 
 services:
@@ -80,6 +82,36 @@ services:
         condition: service_completed_successfully
       api:
         condition: service_healthy # api runs the migrations
+
+  # Makes PDF and PNG files of dashboards (renderer/server.mjs). What it opens can have the
+  # code of imported visuals in it, so it has no network, no secrets, a read-only disk and
+  # two rights: to run the browser as a user with none. The api reaches it over a socket.
+  renderer:
+    image: opsis/renderer:${OPSIS_VERSION:-dev}
+    build: ./renderer
+    profiles: ["render"]
+    network_mode: none
+    read_only: true
+    cap_drop: ["ALL"]
+    cap_add: ["SETUID", "SETGID"]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    mem_limit: 2g
+    pids_limit: 300
+    shm_size: 512m
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /page:size=256m,mode=0755
+    volumes:
+      - render:/run/renderer
+    healthcheck:
+      test: ["CMD", "node", "server.mjs", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+      start_interval: 1s
+    restart: unless-stopped
 
   caddy:
     image: caddy:2-alpine
@@ -152,6 +184,7 @@ volumes:
   pgdata:
   opsisdata:
   backups:
+  render:
   caddy_data:
   caddy_config:
   ollama:

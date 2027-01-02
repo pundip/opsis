@@ -29,7 +29,8 @@ export function DashboardView({ empty, editing, arranging, pageEditing, ...share
   const page = currentPage(spec, state)?.id;
   const items = itemsOn(spec, page);
   const tabbed = pages.length > 1 || Boolean(pageEditing && page);
-  const rest = useRestMayLoad(dashboardId, JSON.stringify([state, source.kind === "inline" ? null : source]));
+  const asked = source.kind === "inline" || source.kind === "file" ? null : source;
+  const rest = useRestMayLoad(dashboardId, JSON.stringify([state, asked]));
   const note = (text: ReactNode) => (
     <p className="rounded-lg border border-dashed border-zinc-300 p-10 text-center text-sm text-zinc-500 dark:border-zinc-700">{text}</p>
   );

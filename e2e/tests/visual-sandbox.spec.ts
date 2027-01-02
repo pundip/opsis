@@ -1,19 +1,25 @@
 // V5: what an imported visual cannot do (ADR-042). A package tries to get out of its frame in
 // three browsers; an ordinary page makes the same attempts, and there they work, so these
 // tests cannot pass by attempting nothing. What a visual may use has to work all the same.
-// Then a package that fails in every way a visual can, in tiles side by side on a dashboard
-// that carries on.
+// All of that in Opsis, and again in a file exported from it (ADR-044), which is opened from disk:
+// there is no server then to send a policy with the page. Then a package that fails in every way
+// a visual can, in tiles side by side on a dashboard that carries on.
 import { type BrowserContext, type FrameLocator, type Page, chromium, expect, firefox, test, webkit } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { STATE } from "../global-setup";
 import { baseURL } from "../playwright.config";
-import { type Fixture, api, createDataset, draws, installPackage, makePackage, removeFixture, removeVisual, tiles, uploadPackage } from "./helpers";
+import { type Fixture, api, createDataset, draws, exportDashboard, installPackage, makePackage, removeFixture, removeVisual, tiles, uploadPackage } from "./helpers";
 import { ATTACKS, TOOLS } from "./sandbox-attacks";
+
+// To keep a copy of each page, Playwright puts a script into every frame. In the frame of a visual
+// in a file it can come too late, and then uses what the sandbox refuses: so, no copies here.
+test.use({ trace: { mode: "retain-on-failure", snapshots: false } });
 
 // ---- a server outside Opsis -------------------------------------------------------------------
 
@@ -374,12 +380,20 @@ async function open(context: BrowserContext, address: string): Promise<Page> {
   }
 }
 
+/** A visual at work: the tab, and the visual's frame in it. */
+interface Shown {
+  page: Page;
+  frame: FrameLocator;
+}
 interface Browser {
   context: BrowserContext;
   outside: Outside;
   /** A page for the API only. */
   admin: Page;
   upload: (code: string, more?: object) => ReturnType<typeof uploadPackage>;
+  /** Shows a visual with this code: in the playground, and in an exported file. */
+  playground: (code: string, more?: object) => Promise<Shown>;
+  file: (code: string, more?: object) => Promise<Shown>;
 }
 /** In a browser of its own, with a server outside. */
 async function inBrowser(name: string, id: string, prefs: Record<string, boolean>, steps: (browser: Browser) => Promise<void>): Promise<void> {
@@ -393,20 +407,104 @@ async function inBrowser(name: string, id: string, prefs: Record<string, boolean
   const { context, stop } = await start(name, prefs);
   const admin = await context.newPage();
   await admin.goto("visuals");
-  const upload = async (code: string, more: object = {}) =>
-    uploadPackage(admin, await makePackage([["manifest.json", manifest(id, more)], ["visual.js", code]]));
+  const pack = (code: string, more: object = {}) => makePackage([["manifest.json", manifest(id, more)], ["visual.js", code]]);
+  const upload = async (code: string, more?: object) => uploadPackage(admin, await pack(code, more));
+  const playground = async (code: string, more?: object) => {
+    const page = await open(context, `visuals/uploads/${(await upload(code, more)).id}`);
+    return { page, frame: page.frameLocator("[data-stage] iframe") };
+  };
+  let fixture: Fixture | undefined;
+  const dashboards: string[] = [];
+  const folder = mkdtempSync(join(tmpdir(), "opsis-smoke-file-"));
+  const file = async (code: string, more: object = {}) => {
+    fixture ??= await createDataset(admin);
+    const version = `2.0.${dashboards.length}`; // one that is installed never changes
+    await installPackage(admin, await pack(code, { version, roles: { fund: { kind: "dimension", min: 1, max: 1 } }, ...more }));
+    const item = { id: "one", visual: id, visualVersion: version, position: { x: 0, y: 0, w: 12, h: 20 }, dataset: fixture.dataset, bindings: { fund: [`${fixture.dataset}.fund`] } };
+    const spec = { specVersion: 2, title: "Trouble", layout: { columns: 12, rowHeight: 40 }, filters: [], items: [item], interactions: { crossFilter: true } };
+    dashboards.push((await api(admin, "POST", "api/dashboards", { title: "Trouble", spec })).id);
+    const path = join(folder, `${version}.html`);
+    writeFileSync(path, await exportDashboard(admin, dashboards.at(-1)!));
+    const page = await open(context, pathToFileURL(path).href);
+    return { page, frame: page.frameLocator("[data-item] iframe") };
+  };
   try {
-    await steps({ context, outside, admin, upload });
+    await steps({ context, outside, admin, upload, playground, file });
   } finally {
+    await removeFixture(admin, fixture, dashboards);
     await removeVisual(admin, id).catch(() => undefined);
     await stop();
     outside.close();
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+const ATTEMPTING = (outside: Outside) => `${attemptsAt(outside)}
+  export const create = () => ({ async update() { if (!document.querySelector("ul")) await makeThemAll(); }, destroy() {} });`;
+/** None of the attempts has got through, and the server outside knows of nothing. */
+async function nothingGotOut({ outside }: Browser, { page, frame }: Shown): Promise<void> {
+  await expect(frame.getByText("That was all.")).toBeVisible();
+  const lines = await frame.locator("li").allTextContents();
+  expect(lines).toHaveLength(HOW_MANY);
+  expect(lines.filter((line) => line.includes("GOT THROUGH"))).toEqual([]);
+  // The page it is in is as it was.
+  expect(await page.evaluate(() => "left" in window || localStorage.getItem("left") || document.cookie.includes("left"))).toBe(false);
+  for (const link of Object.keys(LINKS)) await frame.locator(`[data-link="${link}"]`).hover({ position: { x: 20, y: 10 } });
+  await page.waitForTimeout(500);
+  expect(outside.seen).toEqual([]);
+  expect(Object.entries(outside.quiet).filter(([, { connections }]) => connections > 0)).toEqual([]);
+}
+function forget({ outside }: Browser): void {
+  outside.seen.length = 0;
+  for (const each of Object.values(outside.quiet)) each.connections = 0;
+}
+
+const USING = `const allowed = ${asCode(ALLOWED)};
+  let lines;
+  export const create = (host) => ({
+    async update() {
+      if (lines) return;
+      lines = [];
+      for (const [name, use] of Object.entries(allowed)) {
+        let what;
+        try { what = await use(host.lib); } catch (error) { what = error; }
+        lines.push(name + ": " + what);
+      }
+      document.body.textContent = lines.join("\\n") + "\\nThat was all.";
+    },
+    destroy() {},
+  });`;
+const LIBRARIES = { libraries: ["d3@7", "echarts@6"] };
+async function allOfItWorks({ frame }: Shown): Promise<void> {
+  await expect(frame.getByText("That was all.")).toBeVisible();
+  const lines = (await frame.locator("body").textContent())!.split("\n").slice(0, -1);
+  expect(lines).toEqual(Object.keys(ALLOWED).map((each) => `${each}: true`));
+}
+
+const LEAVING = ({ url }: Outside) => `export const create = () => ({
+  update() {
+    document.body.textContent = "I am still here.";
+    for (const target of ["_top", "_parent", "_blank"]) {
+      try { window.open("${url}window", target); } catch {}
+    }
+    try { top.location.href = "${url}top"; } catch {}
+    location.href = "${url}itself";
+  },
+  destroy() {},
+});`;
+/** Some browsers lose the frame that they stop, and then the tile says so. */
+async function itStays({ context, outside }: Browser, { page, frame }: Shown, around: string): Promise<void> {
+  const [address, windows] = [page.url(), context.pages().length];
+  const stopped = page.locator(around).getByText("Trouble has stopped.");
+  await expect.poll(async () => (await stopped.isVisible()) || (await frame.getByText("I am still here.").isVisible())).toBe(true);
+  await page.waitForTimeout(1000);
+  expect([page.url(), context.pages().length, outside.seen]).toEqual([address, windows, []]);
+  await expect(page.getByRole("heading", { name: "Trouble" }).first()).toBeVisible();
 }
 
 /** Attacks the script in the frame: on an ordinary page, where most get what they want, and then
  * in a visual, where none may. */
-async function attack({ context, outside, upload }: Browser): Promise<void> {
+async function attack({ context, outside }: Browser, show: Browser["file"]): Promise<void> {
   const got = async (where: Page | FrameLocator) => {
     await expect(where.getByText("That was all.")).toBeVisible();
     const lines = (await where.locator("body").textContent())!.split("\n").slice(0, -1);
@@ -417,9 +515,8 @@ async function attack({ context, outside, upload }: Browser): Promise<void> {
   expect((await got(ordinary)).length).toBeGreaterThan(30);
   await ordinary.close();
 
-  const made = await upload(`${ATTACKING}; export const create = () => { attackThemAll(); return { update() {}, destroy() {} }; };`);
-  const page = await open(context, `visuals/uploads/${made.id}`);
-  expect(await got(page.frameLocator("[data-stage] iframe"))).toEqual([]);
+  const { page, frame } = await show(`${ATTACKING}; export const create = () => { attackThemAll(); return { update() {}, destroy() {} }; };`);
+  expect(await got(frame)).toEqual([]);
   await page.close();
 }
 
@@ -427,7 +524,7 @@ test.describe("a visual cannot get out of its frame", () => {
   for (const name of ["chromium", "firefox", "webkit"]) {
     test(name, () =>
       inBrowser(name, `smoke_out_${name}`, {}, async (browser) => {
-        const { context, outside, admin, upload } = browser;
+        const { context, outside, admin, upload, playground, file } = browser;
         await test.step("on an ordinary page, the attempts get through", async () => {
           const page = await open(context, `${outside.url}index.html`);
           const inside = page.frameLocator("iframe");
@@ -447,57 +544,23 @@ test.describe("a visual cannot get out of its frame", () => {
         });
 
         await test.step("in a visual, none does", async () => {
-          outside.seen.length = 0;
-          for (const each of Object.values(outside.quiet)) each.connections = 0;
-          const made = await upload(`${attemptsAt(outside)}
-            export const create = () => ({ async update() { if (!document.querySelector("ul")) await makeThemAll(); }, destroy() {} });`);
-          expect(made.warnings.length).toBeGreaterThan(5); // the check has seen most of it too
-          const page = await open(context, `visuals/uploads/${made.id}`);
-          const title = await page.title();
-          const frame = page.frameLocator("[data-stage] iframe");
-          await expect(frame.getByText("That was all.")).toBeVisible();
-          const lines = await frame.locator("li").allTextContents();
-          expect(lines).toHaveLength(HOW_MANY);
-          expect(lines.filter((line) => line.includes("GOT THROUGH"))).toEqual([]);
-
-          // The page it is in is as it was, and the playground says what was refused.
-          expect(await page.title()).toBe(title);
-          expect(await page.evaluate(() => "left" in window || localStorage.getItem("left") || document.cookie.includes("left"))).toBe(false);
-          const log = page.getByRole("log", { name: "What the visual says" });
+          forget(browser);
+          expect((await upload(ATTEMPTING(outside))).warnings.length).toBeGreaterThan(5); // the check has seen most of it too
+          const shown = await playground(ATTEMPTING(outside));
+          await nothingGotOut(browser, shown);
+          const log = shown.page.getByRole("log", { name: "What the visual says" });
           await expect(log).toContainText(`Refused by the sandbox (connect-src): ${outside.url}fetch`);
-          for (const link of Object.keys(LINKS)) await frame.locator(`[data-link="${link}"]`).hover({ position: { x: 20, y: 10 } });
-          await page.waitForTimeout(500);
-          expect(outside.seen).toEqual([]);
-          expect(Object.entries(outside.quiet).filter(([, { connections }]) => connections > 0)).toEqual([]);
-          await page.close();
+          await shown.page.close();
         });
 
         await test.step("and what it may use works", async () => {
-          const code = `const allowed = ${asCode(ALLOWED)};
-            let lines;
-            export const create = (host) => ({
-              async update() {
-                if (lines) return;
-                lines = [];
-                for (const [name, use] of Object.entries(allowed)) {
-                  let what;
-                  try { what = await use(host.lib); } catch (error) { what = error; }
-                  lines.push(name + ": " + what);
-                }
-                document.body.textContent = lines.join("\\n") + "\\nThat was all.";
-              },
-              destroy() {},
-            });`;
-          const page = await open(context, `visuals/uploads/${(await upload(code, { libraries: ["d3@7", "echarts@6"] })).id}`);
-          const frame = page.frameLocator("[data-stage] iframe");
-          await expect(frame.getByText("That was all.")).toBeVisible();
-          const lines = (await frame.locator("body").textContent())!.split("\n").slice(0, -1);
-          expect(lines).toEqual(Object.keys(ALLOWED).map((each) => `${each}: true`));
-          await expect(page.getByRole("log", { name: "What the visual says" })).toContainText("<a> was made into text");
-          await page.close();
+          const shown = await playground(USING, LIBRARIES);
+          await allOfItWorks(shown);
+          await expect(shown.page.getByRole("log", { name: "What the visual says" })).toContainText("<a> was made into text");
+          await shown.page.close();
         });
 
-        await test.step("nor is there a way around its script", () => attack(browser));
+        await test.step("nor is there a way around its script", () => attack(browser, playground));
 
         await test.step("nor does a link get in that somebody drops into its text", async () => {
           const drop = async (where: Page | FrameLocator) => {
@@ -509,9 +572,7 @@ test.describe("a visual cannot get out of its frame", () => {
           await expect(await drop(ordinary)).toHaveCount(name === "webkit" ? 0 : 1);
           await ordinary.close();
 
-          const made = await upload(`export const create = () => { ${EDITING} return { update() {}, destroy() {} }; };`);
-          const page = await open(context, `visuals/uploads/${made.id}`);
-          const frame = page.frameLocator("[data-stage] iframe");
+          const { page, frame } = await playground(`export const create = () => { ${EDITING} return { update() {}, destroy() {} }; };`);
           await expect(await drop(frame)).toHaveCount(0);
           // Typing works, and plain text can be dropped into a field.
           await frame.locator("[contenteditable]").press("End");
@@ -523,29 +584,25 @@ test.describe("a visual cannot get out of its frame", () => {
         });
 
         await test.step("and it cannot take the page, or itself, to another address", async () => {
-          outside.seen.length = 0;
-          const made = await upload(`export const create = () => ({
-            update() {
-              document.body.textContent = "I am still here.";
-              for (const target of ["_top", "_parent", "_blank"]) {
-                try { window.open("${outside.url}window", target); } catch {}
-              }
-              try { top.location.href = "${outside.url}top"; } catch {}
-              location.href = "${outside.url}itself";
-            },
-            destroy() {},
-          });`);
-          const address = new URL(`visuals/uploads/${made.id}`, baseURL).href;
-          const page = await open(context, address);
-          const windows = context.pages().length;
-          // Some browsers lose the frame that they stop, and then the tile says so.
-          const stage = page.locator("[data-stage]");
-          const stayed = stage.frameLocator("iframe").getByText("I am still here.");
-          await expect.poll(async () => (await stage.getByText("Trouble has stopped.").isVisible()) || (await stayed.isVisible())).toBe(true);
-          await page.waitForTimeout(1000);
-          expect([page.url(), context.pages().length, outside.seen]).toEqual([address, windows, []]);
-          await expect(page.getByRole("heading", { name: "Trouble" })).toBeVisible();
-          await page.close();
+          forget(browser);
+          const shown = await playground(LEAVING(outside));
+          await itStays(browser, shown, "[data-stage]");
+          await shown.page.close();
+        });
+
+        await test.step("all of that is so in an exported file too", async () => {
+          forget(browser);
+          const attempting = await file(ATTEMPTING(outside));
+          await nothingGotOut(browser, attempting);
+          await attempting.page.close();
+          const using = await file(USING, LIBRARIES);
+          await allOfItWorks(using);
+          await using.page.close();
+          await attack(browser, file);
+          forget(browser);
+          const leaving = await file(LEAVING(outside));
+          await itStays(browser, leaving, "[data-item]");
+          await leaving.page.close();
         });
 
         // Chromium gives each visual a process: see "loops for ever" below.
@@ -565,7 +622,10 @@ test.describe("a visual cannot get out of its frame", () => {
   }
 
   // As in a Firefox or Safari from before Trusted Types.
-  test("nor where the browser does not help its script", () => inBrowser("firefox", "smoke_out_old", { "dom.security.trusted_types.enabled": false }, attack));
+  test("nor where the browser does not help its script", () => inBrowser("firefox", "smoke_out_old", { "dom.security.trusted_types.enabled": false }, async (browser) => {
+      await attack(browser, browser.playground);
+      await attack(browser, browser.file);
+    }));
 });
 
 // ---- visuals that fail ------------------------------------------------------------------------------

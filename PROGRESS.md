@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-02 (v2: V6 reviewed; V7 in progress; your stack runs V6)
+Last updated: 2027-01-02 (v2: V7 built, waiting for your review; your stack runs V6)
 
 Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2.md` (v2, milestones V0 to V7). A fresh session resumes v2 from this file, `BUILD_BRIEF_V2.md` and `docs/V2_DESIGN.md`.
 
@@ -15,7 +15,70 @@ Two briefs: `BUILD_BRIEF.md` (v1, milestones M0 to M8, done) and `BUILD_BRIEF_V2
 | V4 Slicers | Done, reviewed (ADR-041 accepted); your stack upgraded, no result changed |
 | V5 Visual SDK | Done, reviewed (ADR-042 accepted); your stack upgraded, no result changed |
 | V6 Mobile | Done, reviewed (ADR-043 accepted); your stack upgraded, the fixed names included, no result changed |
-| V7 Export | In progress |
+| V7 Export | Built, waiting for your review (ADR-044 proposed); your stack is not upgraded |
+
+## v2, V7: export (built, waiting for your review)
+
+V7 saves a dashboard as a file: an interactive one that works without Opsis and without a network, a PDF, or a picture (BUILD_BRIEF_V2 section 8, on ADR-035). The choices made while building it, and the places it differs from the plan, are in ADR-044, proposed. It adds no database migration. Your stack is untouched and runs V6.
+
+### How to run it
+
+A demo on made-up data runs beside your stack at **http://localhost:24080/** (Compose project `opsis-v7-demo`, no sign-in, PDF and PNG on). To remove it, with its data: `docker compose -p opsis-v7-demo down -v --remove-orphans`.
+
+- **Interactive file:** open **Giving overview (demo)**, choose something in its slicers, and press **Export** above the dashboard, then **Export** in the panel. Open the saved file with a double-click, with the network off if you like. It starts with what you had chosen; slicers, bars, tables and **Reset filters** work.
+- **A smaller file:** in the panel, **Keep parts as they are now** lists what makes the file large and what can stay as it is.
+- **PDF and picture:** the same panel, also **As a phone shows it**. The dashboard **Every visual (V7)** has each kind of visual and slicer.
+- **The limit, and interactive files on or off:** the card **Exported files** under **Settings**.
+- **Not in the demo:** who may export is set under **Users**, **Export**, and that page is there with sign-in only. The tests in server mode use it.
+
+On your own stack, interactive files work after the upgrade without any setting. PDF and PNG also need `FEATURE_STATIC_EXPORT=true` and `render` in `COMPOSE_PROFILES` in your `.env`, and an image of 1.4 GB (README, "Exporting a dashboard").
+
+### What V7 built
+
+- **The interactive file** is one HTML file with a small engine of its own. It holds each tile's numbers for every choice that its slicers, filters and cross-filters allow, and nothing the dashboard could not show. All six kinds of slicers work in it, filters, clicks on charts and tables, highlighting, the levels of dates, sorting, pages, full screen, the phone layout, and imported visuals in the same sandbox. Every tile and page says who exported it, when, and how old the data is.
+- **The data in it is yours:** it is read as the person who exports, through the same secured queries as their dashboard. Fixed filters, formulas as text, SQL and the keys of rows are not in it.
+- **The Export panel** shows the size as measured, with the limit (25 MB, which an admin can change), warns from 10 MB, and says what makes the file large. Over the limit nothing is made, and parts can be kept as they are now to make it smaller. It also says when row-level security does not apply to you, so that the file has every row.
+- **PDF and PNG** come from a service of its own, the renderer: a browser without a screen, in a container without a network, secrets or a disk to write on. A PDF has every page of the dashboard and a picture the one you are on, as on a computer or a phone. What a reader would have to scroll to is drawn smaller, or counted.
+- **Who may export:** editors and admins, unless an admin says otherwise for a person or a group. Restricted data is exported only by its owner or an admin. No access tokens, share links or agents.
+- **The audit log** has each export: who, which dashboard and version, the format, the rows, the size, the datasets, and what was kept.
+
+### How V7 was checked
+
+- **The brief's "done when":**
+  - **A file works offline with its slicers and cross-filtering.** One test opens the same file from disk, without a network, in Chromium, Firefox and WebKit, beside the dashboard in the app. It then does 28 things in all four at once (every kind of slicer and filter, clicks on a bar and in tables, levels of dates, sorting, pages, resets), and after each one every tile has to say the same everywhere. One of the files is opened with the clock 40 days later. Another test exports from a phone and uses the file with fingers, upright and on its side, in both phone browsers.
+  - **Somebody with row-level security has only their own data in their file.** In server mode, an editor who may see one region exports, and everything in the file is unpacked and searched: the people of that region are in it, and nobody else, nor the other regions.
+  - **A restricted dashboard cannot be exported by somebody who is not allowed:** not by an editor it is shared with, also when the restricted data comes through a transform. Its owner and an admin can.
+- **Backend:** 736 pytest tests pass (712 after V6). `ruff check`, `ruff format --check` and `mypy --strict` pass.
+- **Frontend:** typecheck, lint and 307 unit tests (212 after V6). The visual SDK's 70 and the scripts' 16 tests pass.
+- **The engine against the server:** the same numbers on more than 450 random dashboards, with random tables, relationships, rules, formulas and choices, 80 of them on the final code. 16 are now among the tests of both sides, so a rule that changes on one side only is found.
+- **Smoke tests in all three places** (`npm run smoke`): at the root 42 passed (6 skipped), under `/opsis` 42 passed (6 skipped), in server mode 47 passed (1 skipped). New, besides the above: parts that are kept, an imported visual in a file, the limit, who may export and what the audit log says, and PDF and PNG files that are opened and read (pages, sizes, words, colours).
+- **The sandbox of imported visuals,** attacked again in all three browsers, now also from inside an exported file: nothing gets out.
+- **The renderer on its own:** 10 tests in its container, which also act as a page that got the better of its browser: no network, nothing it can read or change, nothing left for the next page.
+- **On a copy of your stack's data** (your backup from before the V6 upgrade):
+  - **`results-digest --compare`: "No result changed"**, counting relative dates from 2027-01-02, 2026-12-15 and 2026-07-15.
+  - **Your six dashboards,** each exported in every format. The interactive files were compared with the app, tile by tile, as they open, as tables, and after a click in each table: the same numbers everywhere. In some tables the rows came in another order where the sort leaves it open. The files are 1.1 to 1.2 MB, made in less than a second, and open in about a quarter of a second. I also looked at each PDF and picture, which is how the last two faults below were found.
+- **The checks did not touch your stack.** The tests, the copy and the demo run in projects of their own. The backup file was only read.
+- **Found by these checks and fixed:**
+  - A queue of exports could have used up the connections to the database and held up everyone. Now ten may be in line, and those that wait hold none.
+  - One senseless message from its browser stopped the renderer. Now it stops only that page.
+  - A page that arrived too late could be opened in the turn of the next one, and what was ended after a page was not waited for.
+  - The choices in the Export panel were too small for a finger.
+  - The picture of a short dashboard had an empty part below it.
+  - Single values in line charts could not be seen (the first point under "To report at the review").
+- **Not checked:** a real phone, Safari itself (WebKit here is the test browser for Windows), the renderer on Proxmox, and a screen reader.
+
+### To report at the review
+
+- **Single values in line and area charts now have a dot,** in the app too, so some of your charts will look different. A line goes from one value to the next, so a value with none beside it was not drawn at all: only the tooltip and the table told of it, and on paper there is no tooltip. On your own dashboards that concerns one chart above all, which my message for the review names. This is as old as the charts (M4). The demo has an example, **Single values (V7)**.
+- **A phone held sideways did not get V6's phone layout in full:** titles, margins and some buttons stayed those of a computer. **Your stack has this fault** until it is upgraded. Now there is a test for it.
+- **Amounts of exactly half a cent are now rounded up everywhere,** in the app too. An average of exactly $955.565 was shown as $955.56 and is now $955.57. The numbers behind it did not change.
+- **Differences from the plan** (all in ADR-044): the size is measured and not estimated; "by month when dates are too big" was left out, as keeping the date filter does the same; the renderer runs as root with two rights, so that its browser can run as a user who has none; and its Chromium is the newest at the time the image is built, and not a pinned one.
+- **Limits:**
+  - A tile whose formula uses text, dates or an unusual conversion always shows what it showed when it was exported, and says so.
+  - Distinct counts over very many values are within about 2% in a file, marked with "≈".
+  - Rows that a visual's own sort leaves equal, or that it does not sort at all, can come in another order in the file (V4-Q1 is about the same thing in the app).
+  - A table in a PDF has the rows of its first page. A picture of a very long page is less sharp, and a PDF is better for it.
+  - Large files open slowly on a phone. The panel warns from 10 MB.
 
 ## v2, V6: Opsis on a phone (reviewed)
 
@@ -23,7 +86,7 @@ V6 makes every dashboard usable on a phone, with fingers, and adds a phone layou
 
 ### How to run it
 
-Your stack at http://localhost:8080 runs V6. The demo on made-up data that stood beside it for the review is removed.
+Your stack at http://localhost:8080 runs V6.
 
 - **As a phone:** in Chrome or Edge press F12, then Ctrl+Shift+M, and choose a phone in the list at the top; then reload the page. The mouse is now a finger. Or make the window narrower than half a screen: that gives the phone's layout, with a mouse.
 - **Phone layout:** open a dashboard in the editor, and choose it in the toolbar.
@@ -408,7 +471,7 @@ The in-app guide (`docs/guide`) is not edited in v2 runs (brief v2, rule 7). Wha
 - **V4:** chapter 4 (the assistant may propose only measures, relationships and the properties of tables and fields); chapter 6 (slicers: the six types and their options, "It filters", "Also show it on", "Start with what is selected now", Select all, what narrows the values a slicer offers; Edit interactions: Filter, Highlight, None and "Not related"; pages: the tabs at the bottom, a page's menu, a visual's Page; "Applies to" on a filter; the warnings after a save; "Reset filters"; links that keep the page and what slicers select; the JSON tab with `specVersion` 2; a KPI's comparison with more than one date filter; emailed dashboards page by page, without slicers); chapter 7 (the wider-access warning for a replacement rule wherever it is saved from, and its entry in the audit log); chapter 8 (MCP: slicers in `list_visuals`, each item's page and `notRelated` in `get_dashboard`, warnings with every save; the assistant knows the page on your screen). New screenshots of the editor (its toolbar has Edit interactions, and page tabs at the bottom), a slicer's settings and Edit interactions.
 - **V5:** a new chapter on imported visuals (the **Visuals** page: the prompt with your description in it, importing a package, its files or an AI's answer as text, what the check says and **Copy for the AI**, the installed versions, switching off, removing; the playground: sample data or a dataset, sizes, light and dark, options, selected values, what the visual says; what an imported visual can and cannot do); chapter 6 (imported visuals in the toolbar; in the editor the first click selects the tile and only then reaches the visual; **Use version ...**; what a tile says when its visual is switched off, removed or stopped, and **Reload**); chapter 7 (the permission `visuals:manage`, which admins have; the entries in the audit log; imported visuals on share links and, as tables, in emails); chapter 8 (`list_visuals` has the installed visuals, and the assistant can use them); chapter 9 (migration 0016; backups have the installed visuals in them; a proxy must pass on the headers of `/visual-frames/` and must not add a `Content-Security-Policy`; what browsers differ in: Chrome and Edge from version 137 give each visual a process of its own, from 152 they let it connect to nothing, and in Firefox and Safari an endless loop freezes the page once). New screenshots of the Visuals page, the playground and a dashboard with the candlestick chart.
 - **V6:** chapter 1 (using Opsis on a phone and a tablet: the menu button, the list of dashboards, **More**, the home-screen icon and its `https://` address; the demo dashboard's picture and text, which now has three slicers); chapter 6 (**Phone layout**: moving, heights, hiding, **Back to automatic**; what a phone does without it; filters and slicers as buttons at the top with sheets; tapping charts and tapping again, full screen; that dashboards are not edited on a phone; the list of names and shares beside or below a donut that is narrow, on a computer too; the rest of a pie is called "All others" where the data has an "Other" of its own); chapter 7 (sharing from a phone, and what a share link looks like on one); the chapter on imported visuals asked for under V5 (what a tap does in one, and that its title opens it full screen); chapter 9 (the app's files are compressed and kept by browsers, so a proxy need not do that).
-- **V7:** chapters 6 and 7 (export, its permission and audit), chapter 9 (the renderer service).
+- **V7:** chapter 1 (**Export** above a dashboard, and under **More** on a phone; opening a file that somebody sent you, and that it works offline); chapter 6 (the Export panel: the three formats, the size, the limit and what makes a file large, **Keep parts as they are now**, the page you are on or all of them, **As a phone shows it**; what an interactive file does and does not do: relative dates count from the day it was made, a tile whose formula uses text or dates stays as it was, distinct counts marked "≈"; the line under each tile; exact halves are rounded up everywhere; a value without a neighbour in a line or area chart has a dot); chapter 7 (who may export: **Users**, **Export**, per person and per group; the card **Exported files** under **Settings**; restricted data only by its owner or an admin; what row-level security means for a file, and that whoever has it can read it; the entry `dashboard.exported` in the audit log); chapter 8 (agents and access tokens cannot export); chapter 9 (the renderer: the profile `render`, `FEATURE_STATIC_EXPORT`, `EXPORT_MAX_MB`, `EXPORT_RENDER_SECONDS`, its size, and building it again for Chromium's fixes); the chapter on imported visuals asked for under V5 (they work in an exported file, in the same sandbox). New screenshots of the Export panel, a file open in a browser, and the Export tab on Users.
 
 ## v1 milestone status
 
@@ -645,8 +708,16 @@ Run: `copy .env.local.example .env`, `docker compose up -d`, open http://localho
 - The section "fingers" in `opsis/visuals/frame.js`, for imported visuals.
 - `e2e/tests/phone.spec.ts` (two browsers), `tablet.spec.ts`, `phone-layout.spec.ts` and `touch.ts`; pictures in `e2e/screenshots/`.
 
+**Exported dashboards (V7)**
+- `opsis/exports/`: `plan.py` (what filters each tile, and with which fields), `formulas.py` (formulas as a tree of operations), `build.py` (everything a file holds), `pack.py` (columns, compressed), `page.py` (the HTML), `renderer.py` (asking for a PDF or a PNG). `opsis/semantic/cube.py`: the compiler's queries, with the columns a file needs.
+- `opsis/services/exports.py` (who may, how many at once, the audit entry) and `export_access.py` (the settings and grants); `opsis/api/exports.py`: `POST /api/dashboards/{id}/export` and `/export/estimate`, `/api/export-access`. Capability `dashboards:export`.
+- `frontend/src/offline/`: the file's engine (`engine/`), its viewer, and the page that is printed; built by `vite.offline.config.ts` into `dist-offline/`.
+- Frontend in the app: `components/dashboard/ExportPanel.tsx`, `components/ExportAccess.tsx`, `lib/exports.ts`.
+- `renderer/`: the service that makes PDF and PNG files, and its tests. Compose profile `render`.
+- `backend/tests/offline_cases.py` makes the questions both sides are tested with (`offline_cases.json.gz`); `e2e/tests/export.spec.ts` and `export-phone.spec.ts`.
+
 **Platform (M1 and catch-up)**
-- `compose.yml` profiles: `server` (worker), `caddy`, `tunnel`, `ollama`, `proxytest`, `sample`. A one-shot `config-check` service gates `api` and `worker`.
+- `compose.yml` profiles: `server` (worker), `render` (PDF and PNG), `caddy`, `tunnel`, `ollama`, `proxytest`, `sample`. A one-shot `config-check` service gates `api` and `worker`.
 - `opsis/settings.py`: all flags, fail-fast rules (ADR-014), `base_path` derived from `PUBLIC_BASE_URL`, `TRUSTED_PROXIES`.
 - `opsis/main.py`: everything mounted under the base path; `index.html` served with a runtime `<base href>` and JSON config block; security headers; CSRF check (`opsis/auth/cookies.py`).
 - `opsis/auth/principal.py`: `Principal`, roles, permissions. `AUTH_MODE=none` uses a built-in admin. Other modes return 401 until M6.
@@ -795,6 +866,7 @@ Not verified:
 - **v2, proposed in V2 (ADR-039):** a table's page shows the workspace versions in which that table changed; the v1 per-dataset history stays in the database, unchanged, but is no longer shown (the drafts README said it would stay readable; V2-Q2). The in-app assistant gets `get_workspace_model` and `suggest_relationships` but not `patch_workspace_model`, and keeps v1's `patch_semantic_model` for one table. The per-table pages stay, at `/models`, beside the Model view. The YAML tab highlights YAML but leaves checking to the server's Check (no YAML language worker).
 - **v2, approved at the V5 review (ADR-042):** imported visuals are kept in the metadata database, not in `/data/visual-packages`, so that every backup has them; the contract has two additions to "nothing else" (`host.lib` for ECharts or D3, as decided in V0, and `context.canSelect`); an AI's whole answer can be pasted as text, beside importing files; a visual cannot have links.
 - **v2, approved at the V6 review (ADR-043):** on a phone, slicers are buttons at the top of the page and not tiles; what is off the screen loads after what is on it, and not only when it comes near; a phone on its side counts as a phone too. Added: compressed files that the browser keeps, and slicers in the demo dashboard.
+- **v2, proposed in V7 (ADR-044):** the Export panel shows the size as measured and not an estimate; a dashboard whose dates take too much room is made smaller by keeping its date filter, and not by month; some tiles (formulas with text or dates) stay as they were in a file, and say so; the renderer's Chromium is the one that Debian has when its image is built. Changed in the app as well: exact halves are rounded up everywhere, and single values in line and area charts have a dot.
 
 ## Open issues and notes
 
@@ -805,14 +877,18 @@ Not verified:
 - The MCP SDK is on 2.3, a new major version, used through its low-level API.
 - The live event hub lives in the single api process; several processes would need Postgres LISTEN/NOTIFY (R5).
 - A right-hand axis showing counts can have decimal tick labels.
-- Bundle size: main chunk 1,145 kB (347 kB gzipped): 962 kB after V2, 1,039 kB after V3, 1,088 kB after V4, 1,101 kB after V5. ECharts (572 kB), Monaco (3.4 MB), the Model view's canvas (React Flow and dagre, 304 kB) and the Visuals pages are lazy.
+- Bundle size: main chunk 1,162 kB (348 kB gzipped): 962 kB after V2, 1,039 kB after V3, 1,088 kB after V4, 1,101 kB after V5, 1,145 kB after V6. The viewer inside an exported file is 1,067 kB, so a file is never smaller than about 1.1 MB. ECharts (572 kB), Monaco (3.4 MB), the Model view's canvas (React Flow and dagre, 304 kB) and the Visuals pages are lazy.
 - The query builder has one filter row.
-- A visual with no sort ("Default order") shows its bars, slices or rows in the order DuckDB returns them, which can differ from one run to the next (in V3 too): see V4-Q1.
+- A visual with no sort ("Default order") shows its bars, slices or rows in the order DuckDB returns them, which can differ from one run to the next (in V3 too): see V4-Q1. An exported file always shows them in one order, which need not be the one on the screen.
 - An imported visual in an endless loop freezes the whole page once in Firefox and Safari. Opsis then leaves it undrawn in that browser until someone presses Reload.
 - In a Chrome or Edge from before version 152, an imported visual that sends its own frame to another server is stopped, but the browser connects to that server first, without asking it for anything.
 - On a phone, two fingers that move apart inside an imported visual are not heard: its title opens it over the whole screen. One that is drawn with ECharts selects with the first tap.
 - A bar chart names only the bars it has room for when each has less than 14 pixels, or when the chart is less than 120 pixels high. A name longer than about 20 letters is cut at its end under bars and beside them. A chart over time names some of its periods. The pointer or a tap names each.
 - No real phone has opened Opsis yet: that needs the server install. The tests use the phone modes of Chromium and WebKit.
+- An exported file shows some tiles only as they were when it was made: those whose formula uses text, dates or an unusual conversion. Each says so, and the Export panel says it before.
+- A table in a PDF or a picture has the rows of its first page only, and a picture of a page longer than about 8,000 pixels is less sharp.
+- The renderer's Chromium gets security fixes only when its image is built again (README).
+- No PDF or PNG with hot reload (`npm run dev`), and no interactive file either: the viewer is made by the build.
 - A repeated join key is found by comparing the values as stored: two that differ only after the join casts one side's type are not seen.
 - Merge refresh does not remove rows deleted in the source (Salesforce included) until a full rebuild. One job runs at a time, so a long refresh delays a scheduled backup or email. Datasets cannot be edited after creation.
 - Google Sheets refresh in full only (a sheet has no change marker). Dates in sheets must be formatted as dates to be read as dates. With an OAuth app in Testing status, Google ends the sign-in after 7 days (reconnect, or publish the app). Picking a spreadsheet from the list needs the Google Drive API enabled in the OAuth client's project.
@@ -846,11 +922,11 @@ From the V4 review, still open:
 
 From v1, still open:
 
-- **Q1. Emailed dashboards carry numbers, not pictures of charts** (ADR-026): a KPI's value and its comparison, the first 10 rows of each other visual with a bar beside a chart's first measure, and a link to the dashboard. Pictures would need a headless browser in the image (a few hundred MB more, and a browser to keep patched), while tables show reliably in every mail client. Is that enough for v1? (V7's renderer service, if you approve it, could later add them.)
+- **Q1. Emailed dashboards carry numbers, not pictures of charts** (ADR-026): a KPI's value and its comparison, the first 10 rows of each other visual with a bar beside a chart's first measure, and a link to the dashboard. Pictures would need a headless browser in the image (a few hundred MB more, and a browser to keep patched), while tables show reliably in every mail client. Is that enough for v1? (V7's renderer can draw them, so pictures in emails are now possible where it runs.)
 
 ## Exact next step
 
-1. **V7 (export)** is being built, on ADR-035 and `docs/V2_DESIGN.md` section 6. Then your review. It is the last milestone of v2.
+1. **V7 (export)** is built and waits for your review: ADR-044, and the points under "To report at the review". After your approval I upgrade your stack, with a backup and a comparison as before. PDF and PNG there need two lines in your `.env`, which I leave to you. V7 is the last milestone of v2.
 2. **V4-Q1** (under "Questions for review") is still open. Nothing waits for it.
 3. **Still yours from M8**, unchanged: the three steps below.
 

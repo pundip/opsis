@@ -1,18 +1,22 @@
 // What is on the screen loads first, and the rest of the page when that is done (ADR-043).
 import { useIsFetching } from "@tanstack/react-query";
-import { type RefObject, createContext, useEffect, useState } from "react";
+import { type RefObject, createContext, useContext, useEffect, useState } from "react";
+import { Printed } from "./printed";
 
 /** Whether the tiles that are not on the screen may load too. */
 export const RestMayLoad = createContext(true);
 
-/** Whether an element is on the screen, or within half a screen of it. */
+/** Whether an element is on the screen, or within half a screen of it. What is printed is
+ * all on it. */
 export function useNear(element: RefObject<Element | null>): boolean {
-  const [near, setNear] = useState(false);
+  const printed = useContext(Printed);
+  const [near, setNear] = useState(printed);
   useEffect(() => {
+    if (printed) return;
     const watcher = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), { rootMargin: "50% 0px" });
     watcher.observe(element.current!);
     return () => watcher.disconnect();
-  }, [element]);
+  }, [element, printed]);
   return near;
 }
 
